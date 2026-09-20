@@ -1,0 +1,221 @@
+"""Expanding a config into the task list: inputs x programs x factor levels.
+
+Three properties here are load-bearing, each because getting it wrong has
+already cost somebody a result.  They are enforced, not documented-and-hoped:
+
+1. **Instance-major ordering.**  All variants of one input, then the next input.
+   Program-major ordering makes every program a contiguous block, so
+   ``submit`` (which slices this list in order into array chunks) puts each
+   program in its own job array, submitted at its own time, landing on its own
+   nodes -- confounding program with hardware exactly.  It silently destroyed
+   an in-out ablation: identical iteration counts, yet j60/j90 ran 2.5-3x
+   slower per iteration in the arm that happened to draw the later array.
+
+2. **The rightmost factor varies fastest** (``itertools.product`` semantics),
+   so the factor whose levels you want *adjacent in the array* goes last.
+   Adjacency is what makes a paired comparison a comparison of neighbours
+   rather than of two separately-scheduled populations.
+
+3. **Run names are unique by construction**, derived from the input path
+   relative to the fixed prefix of its glob.  Naming by stem collapsed
+   ``testset_ubo500/PSP7.dzn`` and ``testset_ubo1000/PSP7.dzn`` into one
+   directory and the second silently overwrote the first.  A collision is a
+   hard refusal at build time.
+"""
+from __future__ import annotations
+
+import glob
+import itertools
+import os
+import string
+import sys
+from pathlib import Path
+
+from loguru import logger
+
+from .config import die, program_spec
+
+WILDCARD = "*?["
+
+
+def glob_base(pattern: str) -> Path:
+    """The leading run of path components in `pattern` containing no wildcard.
+
+    Everything below this is what the glob itself selected, so it is exactly
+    the part that distinguishes one match from another and must survive into
+    the run name.
+    """
+    parts = Path(pattern).parts
+    for i, part in enumerate(parts):
+        if any(ch in part for ch in WILDCARD):
+            return Path(*parts[:i])
+    return Path(*parts[:-1])          # no wildcard: anchor on the file's directory
+
+
+def run_name(pattern: str, fpath: str) -> Path:
+    base = glob_base(pattern)
+    path = Path(fpath)
+    try:
+        rel = path.relative_to(base)
+    except ValueError:
+        logger.warning(f"{fpath!r} is not under the glob base {str(base)!r}; "
+                       f"naming it by filename alone, which may not be unique")
+        rel = Path(path.name)
+    return rel.with_suffix("")
+
+
+def expand_input_args(raw_args: list[str]):
+    kind = raw_args[0]
+    pattern = next((a[len("path|"):] for a in raw_args[1:] if a.startswith("path|")), None)
+    if pattern is None:
+        die(f"Arguments {raw_args} do not have any path segments")
+    matches = sorted(glob.glob(pattern, recursive=True))
+    logger.debug(f"pattern {pattern!r} matched {len(matches)} file(s)")
+    if not matches:
+        logger.warning(f"pattern {pattern!r} matched 0 files — check the path substitution")
+    for f in matches:
+        yield kind, f, run_name(pattern, f)
+
+
+def factor_combinations(factors: dict) -> list[dict]:
+    """Cartesian product, rightmost factor fastest.  No factors -> one empty combo."""
+    if not factors:
+        return [{}]
+    names = list(factors)
+    return [dict(zip(names, values))
+            for values in itertools.product(*(factors[n] for n in names))]
+
+
+def variant_slug(combo: dict) -> str:
+    """``master=bnc+minimise=maxsat`` -- greppable, shell-safe, and it says what
+    the cell *is* rather than making the reader decode a positional code."""
+    return "+".join(f"{k}={v}" for k, v in combo.items())
+
+
+def _resolve(tokens: list[str], values: dict) -> list[str]:
+    out = []
+    for tok in tokens:
+        try:
+            out.append(string.Template(tok).substitute(**values))
+        except KeyError as e:
+            die(f"command token {tok!r} references ${{{e.args[0]}}}, which is neither "
+                f"a factor nor an input placeholder")
+    return out
+
+
+def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
+    """-> (tasks, variants_per_instance).
+
+    ``variants_per_instance`` is the size of one input's block of adjacent
+    tasks; ``submit`` keeps array chunks a multiple of it so an input's arms are
+    never split across two job arrays.
+    """
+    factors = cfg.get("factors", {})
+    combos = factor_combinations(factors)
+    programs = list(cfg["program"].items())
+
+    # Globbing sits outside the variant loop: each pattern is expanded once
+    # rather than once per variant, and the expansions must agree for the arms
+    # to pair up at all.
+    inputs = [(iname, list(expand_input_args(icfg["arguments"])))
+              for iname, icfg in cfg["input"].items()]
+
+    tasks: list[dict] = []
+    claimed_by: dict[str, str] = {}
+
+    for iname, matches in inputs:
+        for kind, fpath, name in matches:
+            for pname, pcfg in programs:
+                spec = program_spec(pcfg)
+                for combo in combos:
+                    slug = variant_slug(combo)
+                    task_id = "/".join(x for x in (pname, slug, iname, str(name)) if x)
+                    if task_id in claimed_by:
+                        die(f"task id {task_id!r} is claimed by two inputs:\n"
+                            f"  {claimed_by[task_id]}\n  {fpath}\n"
+                            f"run names must be unique; narrow the fixed prefix of the "
+                            f"glob in [input.{iname}] so the differing directories are "
+                            f"matched rather than hard-coded")
+                    claimed_by[task_id] = fpath
+
+                    values = {**combo, "input": fpath, "kind": kind,
+                              "name": str(name)}
+                    command = _resolve(spec["command"], values)
+                    # An explicit ${input} wins; otherwise the input's kind and
+                    # path are appended, which is the contract every existing
+                    # experiment program was written against.
+                    if not any("${input}" in t or "$input" in t
+                               for t in spec["command"]):
+                        command = command + [kind, fpath]
+
+                    parts = [pname] + ([slug] if slug else []) + [iname, str(name)]
+                    tasks.append({
+                        "id": task_id,
+                        "program": pname, "factors": combo,
+                        "command": command,
+                        "parser": spec["parser"], "redirect": spec["redirect"],
+                        "wrapped": spec["wrapped"],
+                        "kind": kind, "file": fpath,
+                        "run_dir": str(experiments_folder.joinpath(*parts)),
+                        "status": "pending", "slurm_job_id": None,
+                    })
+
+    if not tasks:
+        die("expansion produced 0 tasks — check your -D values and glob patterns")
+    return tasks, len(programs) * len(combos)
+
+
+def wrapper_invocation() -> dict:
+    """How the array will start the wrapper, resolved once at build time.
+
+    The wrapper runs under a **system** ``python3``, not the tool's own venv
+    and not the experiment's: it is stdlib-only precisely so that it can, and
+    a batch job should not have to have scut's environment active to run its
+    own program.  Resolving it here (rather than at submit time) means
+    ``tasks.json`` records which interpreter and which wrapper file a campaign
+    actually used.
+    """
+    return {"wrapper_python": _system_python3(),
+            "wrapper_path": str(Path(__file__).with_name("wrap.py"))}
+
+
+def _system_python3() -> str:
+    """A python3 that is *not* the currently-active virtualenv's.
+
+    ``shutil.which`` alone is wrong here: scut is normally invoked through
+    ``uv run`` or a tool venv, which puts its own ``bin`` first on PATH, so the
+    obvious lookup returns the very interpreter we are trying not to depend on.
+    A batch job that inherits it breaks the moment that venv is rebuilt,
+    relocated, or simply not on the node.
+    """
+    venv = Path(sys.prefix).resolve()
+    for path_dir in os.environ.get("PATH", "").split(os.pathsep):
+        if not path_dir:
+            continue
+        candidate = Path(path_dir) / "python3"
+        try:
+            # Compare where the *entry* lives, not where it points: a venv's
+            # python3 is typically a symlink to the system interpreter, so
+            # resolving first would make every venv look like /usr/bin.
+            if Path(path_dir).resolve().is_relative_to(venv):
+                continue
+        except (OSError, ValueError):
+            continue
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
+    logger.warning("no system python3 found outside the active environment; "
+                   "falling back to sys.executable, which a compute node may "
+                   "not have")
+    return sys.executable
+
+
+def task_argv(task: dict, wrapper: dict) -> list[str]:
+    """The exact argv the array runs for `task`."""
+    if not task.get("wrapped", True):
+        return list(task["command"])          # legacy: already a wrapper invocation
+    argv = [wrapper["wrapper_python"], wrapper["wrapper_path"], "run"]
+    if task.get("parser"):
+        argv += ["--parser", task["parser"]]
+    if task.get("redirect", True):
+        argv += ["--redir"]
+    return argv + ["--"] + list(task["command"])

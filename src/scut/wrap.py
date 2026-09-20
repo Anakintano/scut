@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""The per-run wrapper: run one command, tee it, parse it, record it.
+
+**This module is stdlib-only, on purpose, and must stay that way.**  It is
+started by a *system* ``python3`` on the compute node -- not scut's own venv and
+not the experiment's -- so that a batch job never has to have scut's environment
+active in order to run its own program.  Importing anything third-party here
+would silently couple the two.  (It is also why this file is executable and
+carries a shebang: it can always be run directly.)
+
+Users do not normally invoke this.  ``scut submit`` starts it; ``scut run`` is
+the same thing by hand, for debugging one cell.
+
+What it produces in the run directory:
+
+    stdout, stderr        the raw streams (with ``--redir``)
+    events/events-<ts>.jsonl   one JSON object per event, **flushed per line**
+    argv.json             exactly what was run
+    env.txt               the environment (with ``--output-envs``)
+
+The flush is not incidental: the runs you most want to inspect are the ones
+killed at the wall clock, and an unflushed buffer is exactly what you lose.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+class Context:
+    """What a parser is handed: the run directory, and a way to emit events."""
+
+    def __init__(self, run_dir, argv):
+        self.run_dir = Path(run_dir)
+        self.argv = argv
+        self.start_time = time.time()
+        self.events_path = self._init_events_file()
+
+    def _init_events_file(self):
+        events_dir = self.run_dir / "events"
+        events_dir.mkdir(parents=True, exist_ok=True)
+        path = events_dir / f"events-{int(self.start_time)}.jsonl"
+        return open(path, "a", buffering=1)      # line-buffered: see module docstring
+
+    def emit(self, event: dict) -> None:
+        event = dict(event)
+        event["_ts"] = time.time()
+        self.events_path.write(json.dumps(event) + "\n")
+
+    def close(self) -> None:
+        self.events_path.close()
+
+
+def load_parser(path):
+    spec = importlib.util.spec_from_file_location("parser", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Failed to read Python module spec from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _call(parser, hook, *args):
+    if parser is not None and hasattr(parser, hook):
+        getattr(parser, hook)(*args)
+
+
+def run_live(ctx, parser, cmd, redir: bool) -> int:
+    stdout_f = stderr_f = None
+    if redir:
+        stdout_f = open(ctx.run_dir / "stdout", "wb")
+        stderr_f = open(ctx.run_dir / "stderr", "wb")
+
+    proc = None
+    forwarded = {}
+
+    def forward(signum, _frame=None):
+        """Pass the scheduler's signal to the child, then let it die.
+
+        Slurm sends SIGTERM (and SIGXCPU near the CPU limit) to the job step.
+        Without this the child keeps running while the wrapper exits, so the
+        run's last events are lost and the task looks like it vanished.
+        """
+        forwarded["signal"] = signum
+        ctx.emit({"type": "meta", "signal": signum})
+        if proc is not None and proc.poll() is None:
+            proc.send_signal(signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGXCPU):
+        try:
+            signal.signal(sig, forward)
+        except (ValueError, AttributeError, OSError):
+            pass                                  # not all platforms have SIGXCPU
+
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, bufsize=1, text=True)
+        _call(parser, "on_start", ctx)
+
+        # Both are PIPEs, so neither is None; the assert is for the type
+        # checker's benefit and costs nothing at runtime.
+        assert proc.stdout is not None and proc.stderr is not None
+        out_stream, err_stream = proc.stdout, proc.stderr
+
+        sel = selectors.DefaultSelector()
+        sel.register(out_stream, selectors.EVENT_READ)
+        sel.register(err_stream, selectors.EVENT_READ)
+
+        while True:
+            for key, _ in sel.select():
+                stream = key.fileobj
+                line = stream.readline()          # type: ignore[union-attr]
+                if not line:
+                    sel.unregister(stream)
+                    continue
+                if stream is out_stream:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    if stdout_f:
+                        stdout_f.write(line.encode())
+                    _call(parser, "on_stdout", ctx, line.rstrip("\n"))
+                else:
+                    sys.stderr.write(line)
+                    sys.stderr.flush()
+                    if stderr_f:
+                        stderr_f.write(line.encode())
+                    _call(parser, "on_stderr", ctx, line.rstrip("\n"))
+
+            if not sel.get_map() and proc.poll() is not None:
+                break
+
+        code = proc.wait()
+        _call(parser, "on_exit", ctx, code)
+        ctx.emit({"type": "meta", "source": "live", "exit_code": code,
+                  **({"killed_by": forwarded["signal"]} if forwarded else {})})
+        return code
+    finally:
+        if stdout_f:
+            stdout_f.close()
+        if stderr_f:
+            stderr_f.close()
+
+
+def run_replay(ctx, parser) -> None:
+    _call(parser, "on_start", ctx)
+    for name, hook in (("stdout", "on_stdout"), ("stderr", "on_stderr")):
+        path = ctx.run_dir / name
+        if not path.exists():
+            continue
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                _call(parser, hook, ctx, line.rstrip("\n"))
+    _call(parser, "on_exit", ctx, None)
+    ctx.emit({"type": "meta", "source": "replay"})
+
+
+def find_run_dirs(root: Path):
+    """Run directories sit at ``program/variant/input/<glob-relative path>``, so
+    their depth varies with how deep the input glob reached -- a single
+    ``iterdir()`` would miss them.  Identify them by content instead."""
+    return sorted(d for d in root.rglob("*")
+                  if d.is_dir() and ((d / "stdout").exists() or (d / "stderr").exists()))
+
+
+def replay_many(root_dir, parser) -> None:
+    root = Path(root_dir)
+    run_dirs = find_run_dirs(root)
+    if not run_dirs:
+        print(f"[replay] no run directories under {root}", file=sys.stderr)
+    for run_dir in run_dirs:
+        print(f"[replay] {run_dir}")
+        ctx = Context(run_dir, [])
+        try:
+            run_replay(ctx, parser)
+        except Exception as e:                      # one bad run must not stop the sweep
+            print(f"[error] {run_dir}: {e}", file=sys.stderr)
+        finally:
+            ctx.close()
+
+
+def dump_metadata(ctx, output_envs=False) -> None:
+    (ctx.run_dir / "argv.json").write_text(json.dumps(ctx.argv, indent=2))
+    if output_envs:
+        with open(ctx.run_dir / "env.txt", "w") as f:
+            for k, v in sorted(os.environ.items()):
+                f.write(f"{k}={v}\n")
+
+
+def build_argparser():
+    parser = argparse.ArgumentParser(prog="scut-wrap")
+    sub = parser.add_subparsers(dest="mode", required=True)
+
+    run_p = sub.add_parser("run")
+    run_p.add_argument("--parser")
+    run_p.add_argument("--redir", action="store_true")
+    run_p.add_argument("--output-envs", action="store_true")
+    run_p.add_argument("--run-dir", default=None)
+    run_p.add_argument("cmd", nargs=argparse.REMAINDER)
+
+    replay_p = sub.add_parser("replay")
+    replay_p.add_argument("--parser", required=True)
+    replay_p.add_argument("--run-dir")
+    replay_p.add_argument("--root", help="Replay all runs in a directory")
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_argparser().parse_args(argv)
+
+    if args.mode == "run":
+        cmd = args.cmd
+        if cmd and cmd[0] == "--":       # `-- cmd ...` is how scut submit passes it
+            cmd = cmd[1:]
+        if not cmd:
+            print("scut-wrap: no command given", file=sys.stderr)
+            return 2
+        run_dir = Path(args.run_dir or os.environ.get("EXPERIMENT_RUN_DIR", Path.cwd()))
+        ctx = Context(run_dir, cmd)
+        dump_metadata(ctx, output_envs=args.output_envs)
+        parser_mod = load_parser(args.parser) if args.parser else None
+        try:
+            return run_live(ctx, parser_mod, cmd, redir=args.redir)
+        finally:
+            ctx.close()
+
+    parser_mod = load_parser(args.parser)
+    if args.root:
+        replay_many(args.root, parser_mod)
+    else:
+        ctx = Context(Path(args.run_dir), [])
+        try:
+            run_replay(ctx, parser_mod)
+        finally:
+            ctx.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
