@@ -43,6 +43,13 @@ class Context:
         self.argv = argv
         self.start_time = time.time()
         self.events_path = self._init_events_file()
+        # Scratch space for a stateful parser, which sets it in ``on_start``.
+        #
+        # It belongs here rather than at module level because a Context is built
+        # once per run, while the parser *module* is loaded once per process and
+        # reused across every run of a ``replay --root`` sweep -- state kept on
+        # the module would leak from one run into the next.
+        self.state = None
 
     def _init_events_file(self):
         events_dir = self.run_dir / "events"
@@ -60,10 +67,32 @@ class Context:
 
 
 def load_parser(path):
-    spec = importlib.util.spec_from_file_location("parser", path)
+    """Import a parser given by *path*, so that it can import its siblings.
+
+    A parser is loaded by path, not imported, so its own directory is not on
+    ``sys.path`` and nothing there can be imported from it -- which made two
+    parsers that share code impossible to write without copying it.  Three
+    details make that work:
+
+    * the module is named after the **file**, not a fixed ``"parser"``, so a
+      parser and the sibling it imports do not collide in ``sys.modules``
+      (with a fixed name, importing a sibling would overwrite the entry for
+      the parser itself);
+    * its directory is **appended** to ``sys.path`` -- appended rather than
+      prepended, so a parser named ``json.py`` cannot shadow the stdlib;
+    * it is registered in ``sys.modules`` **before** execution, so a parser
+      importing a sibling that imports back gets the partially-initialised
+      module rather than a second, independent copy.
+    """
+    path = Path(path).resolve()
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Failed to read Python module spec from {path}")
     module = importlib.util.module_from_spec(spec)
+    parser_dir = str(path.parent)
+    if parser_dir not in sys.path:
+        sys.path.append(parser_dir)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -114,7 +143,16 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         sel.register(out_stream, selectors.EVENT_READ)
         sel.register(err_stream, selectors.EVENT_READ)
 
-        while True:
+        # Loop on the selector's own map, never `while True`: `select()` with
+        # nothing registered blocks in epoll_wait FOREVER.  The old exit test
+        # ran *after* the inner loop and also required `proc.poll()` to have
+        # observed the exit, so whenever both pipes reached EOF before the
+        # child was reaped -- routine, and measured at two runs in three for a
+        # fast command -- the next `select()` never returned.  The task then
+        # burned its entire walltime doing nothing and lost its exit event,
+        # and it could not even be killed with SIGTERM, since the handler
+        # below forwards the signal to a child that is already gone.
+        while sel.get_map():
             for key, _ in sel.select():
                 stream = key.fileobj
                 line = stream.readline()          # type: ignore[union-attr]
@@ -134,9 +172,8 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
                         stderr_f.write(line.encode())
                     _call(parser, "on_stderr", ctx, line.rstrip("\n"))
 
-            if not sel.get_map() and proc.poll() is not None:
-                break
-
+        # Both pipes are at EOF, so the child has closed them; `wait()` reaps it
+        # (and still waits, correctly, if a grandchild held the pipes open).
         code = proc.wait()
         _call(parser, "on_exit", ctx, code)
         ctx.emit({"type": "meta", "source": "live", "exit_code": code,

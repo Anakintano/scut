@@ -154,6 +154,7 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
                         "program": pname, "factors": combo,
                         "command": command,
                         "parser": spec["parser"], "redirect": spec["redirect"],
+                        "output_envs": spec["output_envs"],
                         "wrapped": spec["wrapped"],
                         "kind": kind, "file": fpath,
                         "run_dir": str(experiments_folder.joinpath(*parts)),
@@ -218,4 +219,6 @@ def task_argv(task: dict, wrapper: dict) -> list[str]:
         argv += ["--parser", task["parser"]]
     if task.get("redirect", True):
         argv += ["--redir"]
+    if task.get("output_envs"):
+        argv += ["--output-envs"]
     return argv + ["--"] + list(task["command"])

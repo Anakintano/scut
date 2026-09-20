@@ -109,6 +109,8 @@ def cmd_plan(args) -> int:
     if t.get("factors"):
         print(f"    factors   {t['factors']}")
     print(f"    parser    {t.get('parser') or '(none)'}")
+    if t.get("output_envs"):
+        print("    env.txt   yes")
     print("    argv      " + " ".join(tasks_mod.task_argv(t, wrapper)))
     return 0
 
@@ -135,6 +137,8 @@ def cmd_run(args) -> int:
         argv += ["--parser", args.parser]
     if args.redir:
         argv += ["--redir"]
+    if args.output_envs:
+        argv += ["--output-envs"]
     if args.run_dir:
         argv += ["--run-dir", args.run_dir]
     return wrap.main(argv + ["--"] + args.cmd)
@@ -187,6 +191,8 @@ def build_argparser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run one command under the wrapper (debugging)")
     r.add_argument("--parser")
     r.add_argument("--redir", action="store_true")
+    r.add_argument("--output-envs", action="store_true",
+                   help="also dump the environment to env.txt")
     r.add_argument("--run-dir")
     r.add_argument("cmd", nargs=argparse.REMAINDER)
     r.set_defaults(func=cmd_run)

@@ -33,9 +33,10 @@ seed   = [1, 2]
 solver = ["cbc", "scip"]
 
 [program.run]
-command  = ["python3", "${here}/prog.py", "--solver", "${solver}", "--seed", "${seed}"]
-parser   = "${here}/parsers/mine.py"   # optional
-redirect = true                        # optional, default true
+command     = ["python3", "${here}/prog.py", "--solver", "${solver}", "--seed", "${seed}"]
+parser      = "${here}/parsers/mine.py"   # optional
+redirect    = true                        # optional, default true
+output_envs = false                       # optional, default false: dump env.txt per run
 
 [slurm]
 experiment_name = "demo"
@@ -70,8 +71,20 @@ def on_exit(ctx, code):       ctx.emit({"type": "meta", "exit": code})
 ```
 
 `ctx.emit(dict)` appends one JSON object (timestamped with `_ts`) and **flushes**;
-`ctx.run_dir` is the run's directory. Parsers are experiment-specific by nature, so yours
-lives in your repo — `scut.parsers.loguru_evt` ships as a working starting point to copy.
+`ctx.run_dir` is the run's directory; `ctx.state` is yours to put anything in. Parsers are
+experiment-specific by nature, so yours lives in your repo — `scut.parsers.loguru_evt`
+ships as a working starting point to copy.
+
+Two things about how parsers are loaded, both of which exist because getting them wrong
+cost real time:
+
+- **A parser can import its siblings.** The parser's own directory goes on `sys.path`, and
+  the module is named after its file, so two parsers can share a module instead of each
+  carrying its own copy of the `| EVT ` contract — the copies drift.
+- **Keep per-run state on `ctx.state`, never at module level.** `scut replay --root` loads
+  the parser module *once* and reuses it for every run in the sweep; module-level state
+  carries run 1's counters into run 2. A `Context` is built per run, so hanging state off
+  it makes the isolation structural rather than a reset you have to remember.
 
 The convention it implements, which is worth keeping: **your program logs a one-line JSON
 payload behind a marker, and the parser lifts it out verbatim.**
@@ -111,6 +124,64 @@ It grew out of a pile of scripts written after
 stopped being maintained. `scut` is the same shape, quite a bit smaller, and this time the
 parts that matter have tests.
 
+### Why not Row?
+
+[Row](https://row.readthedocs.io/) (glotzerlab) is the obvious question to ask here. It is
+a mature, actively maintained Rust CLI for exactly this problem — a workspace of
+directories each carrying a JSON value, *actions* applying commands to *groups* of them,
+a directory *completed* when the action's declared products exist. It is a better workflow
+model than this one in almost every respect except the single one our throughput depends
+on, and it was evaluated properly before `scut` was written.
+
+**Row has no job arrays; it submits one `sbatch` job per group.** That welds two
+quantities together that we need apart. The workload here is thousands of one-CPU,
+five-minute tasks — the shape that backfills best on a contended cluster — and the way to
+run it is ten arrays of a thousand: ten submission records, ten thousand independently
+schedulable units. Row reaches either few submissions *or* high concurrency, never both:
+
+| Configuration | `sbatch` jobs | Concurrency | Wall-clock |
+| --- | --- | --- | --- |
+| **Arrays (what `scut` does)** — 10 × 1 000 | 10 | backfill-limited | 10 000 × 5 min ÷ concurrency |
+| Row, `maximum_size = 1` | 10 000 | same | same, plus 15–80 min of `sbatch` round-trips |
+| Row, `maximum_size = 200` | 50 | 50 | ~16.7 h (200 serial × 5 min) |
+| Row, size 48 + parallel driver | 208 | 48 per job | fast per job; 48-CPU allocations queue badly |
+
+This is a property of Row's design, not a missing flag: a group *is* a job throughout, in
+the completion epilogue and the per-directory job-id cache as much as in the scheduler.
+`row submit -n <N>` handles quota *management* cleanly — better than `scut submit` does,
+since eligibility is derived from products rather than a mutable status field — but it
+does nothing for quota *efficiency*, and the deeper loss is backfill.
+
+A hybrid was considered and declined too. `row show directories --action run --eligible`
+is a perfectly good seam: Row owns the workspace, values, products and state; `scut` owns
+arrays and quota. The objection is not mechanism but **two models of what a task is**, with
+us owning the impedance mismatch — and this project's two worst data losses (run
+directories named by stem silently overwriting each other; a confounded submission order
+voiding an entire ablation) were both joins between two representations that disagreed.
+
+**What Row is better at, and we should steal:**
+
+- *Completion is idempotent.* A directory is done when its products exist; everything else
+  is eligible again next submit, so transient failures self-heal. `scut` sets a task to
+  `submitted` and nothing ever moves it back — **a run killed by walltime or lost to a node
+  failure stays `submitted` forever and is never retried.** That is a live defect here, and
+  the fix is Row's: write one fixed-name sentinel file last and atomically, on both clean
+  exit and permanent failure, with the outcome inside it.
+- *Sweeps extend incrementally.* Add an axis, and only the new points run. `scut build`
+  allocates a fresh numbered rerun and re-runs everything (see invariant 3 below — the
+  isolation is deliberate, the re-running is not).
+- *The parameter point is the record, not the path.* `scut` is halfway there: `tasks.json`
+  carries each task's `factors` explicitly. A per-run statepoint beside `argv.json` would
+  finish the job and make provenance independent of directory naming.
+- *Blocking is declarative.* `sort_by` + `split_by_sort_key` puts an instance's arms in one
+  job on one node by construction. `scut` approximates it by ordering (~81 % co-located)
+  and measures the rest with `scut nodes` — adequate, and it costs nothing new.
+
+**What would reopen this:** runs long enough that per-job overhead is negligible with only
+tens of concurrent jobs; an array-emitting backend in Row (a fork or a substantial upstream
+PR, not a config change); or a cluster quota model where array elements stop being the
+efficient unit.
+
 ## The four things it refuses to get wrong
 
 Every one of these is a bug that already happened to somebody and cost a real result. They
@@ -133,7 +204,11 @@ pinned by a test in `tests/test_invariants.py`:
 4. **A killed run keeps its data.** The event file is line-buffered and flushed per event,
    and the wrapper forwards `SIGTERM`/`SIGXCPU` to your program rather than dying and
    leaving it orphaned — because the runs you most want to inspect are the ones that hit the
-   wall clock.
+   wall clock. Relatedly, **the wrapper never outlives its program**: its read loop used to
+   be able to reach a `select()` with both pipes already closed, which blocks in
+   `epoll_wait` for ever. A task that hit it spent its entire allocation doing nothing,
+   emitted no exit event, and ignored `SIGTERM` — measured at two runs in three for a
+   fast command.
 
 ## Notes for the curious
 
@@ -157,5 +232,5 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 17 tests, ~0.4 s
+uv sync --extra dev && uv run pytest    # 22 tests, ~0.9 s
 ```

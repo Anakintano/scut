@@ -7,9 +7,10 @@ transitional:
 wrapper is the tool's business::
 
     [program.solve]
-    command  = ["uv", "run", "python", "main.py", "--solver", "${solver}"]
-    parser   = "parsers/mine.py"     # optional
-    redirect = true                  # optional, default true
+    command     = ["uv", "run", "python", "main.py", "--solver", "${solver}"]
+    parser      = "parsers/mine.py"  # optional
+    redirect    = true               # optional, default true
+    output_envs = false              # optional, default false
 
 **Legacy** -- ``binary`` + ``arguments``, where the caller was expected to
 spell ``runwrap.py run --parser ... --redir`` themselves and bury the real
@@ -144,7 +145,7 @@ def validate(cfg: dict, config_path) -> None:
 
 
 def program_spec(pcfg: dict) -> dict:
-    """Normalise either schema into ``{command, parser, redirect}``.
+    """Normalise either schema into ``{command, parser, redirect, output_envs}``.
 
     The legacy form's command *is* a wrapper invocation, so it is passed
     through untouched and marked ``wrapped: False`` -- scut must not wrap an
@@ -155,6 +156,12 @@ def program_spec(pcfg: dict) -> dict:
         return {"command": list(pcfg["command"]),
                 "parser": pcfg.get("parser"),
                 "redirect": bool(pcfg.get("redirect", True)),
+                # Off by default: env.txt is a few KB per run, which is real
+                # money across a six-thousand-task campaign, and most runs
+                # never need it.  Turn it on for the campaign where "it worked
+                # on my node and not on that one" is the question.
+                "output_envs": bool(pcfg.get("output_envs", False)),
                 "wrapped": True}
     return {"command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
-            "parser": None, "redirect": False, "wrapped": False}
+            "parser": None, "redirect": False, "output_envs": False,
+            "wrapped": False}

@@ -60,6 +60,12 @@ def make_inputs(tmp_path: Path, rel_paths) -> None:
         p.write_text("x")
 
 
+def read_events(run_dir: Path) -> list[dict]:
+    files = sorted((run_dir / "events").glob("*.jsonl"))
+    assert files, f"no events file under {run_dir}"
+    return [json.loads(l) for l in files[0].read_text().splitlines() if l.strip()]
+
+
 def build(tmp_path: Path, body: str = CONFIG, defines=None) -> dict:
     cfg = write_config(tmp_path, body)
     argv = ["build", str(cfg), f"-Droot={tmp_path}"] + (defines or [])
@@ -287,3 +293,111 @@ def test_input_placeholder_beats_appending(tmp_path):
     assert explicit["command"][-1].endswith("i1.dzn")
     assert explicit["command"].count("std") == 0, "kind was appended despite ${input}"
     assert appended["command"][-2:] == ["std", appended["file"]]
+
+
+# --------------------------------------------------------------------------
+# parsers: loaded by path, but still able to import their siblings
+# --------------------------------------------------------------------------
+
+def test_a_parser_can_import_a_sibling(tmp_path):
+    """Two parsers sharing code must not mean two copies of it.
+
+    A parser is loaded by path, so its directory is not on `sys.path` and the
+    obvious `import shared_emit` fails -- which is how one experiment ended up with
+    the `| EVT ` contract implemented twice, in two files that then drifted.
+    """
+    pdir = tmp_path / "parsers"
+    pdir.mkdir()
+    (pdir / "shared_emit.py").write_text(
+        "def note(ctx, line):\n    ctx.emit({'type': 'shared', 'line': line})\n")
+    (pdir / "emitting_parser.py").write_text(
+        "import shared_emit\n"
+        "def on_stdout(ctx, line):\n    shared_emit.note(ctx, line)\n")
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "stdout").write_text("hello\n")
+
+    module = wrap.load_parser(pdir / "emitting_parser.py")
+    ctx = wrap.Context(run_dir, [])
+    wrap.run_replay(ctx, module)
+    ctx.close()
+
+    events = read_events(run_dir)
+    assert {"type": "shared", "line": "hello"}.items() <= events[0].items()
+
+
+def test_sibling_import_does_not_evict_the_parser_itself(tmp_path):
+    """Naming every parser module "parser" made the sibling overwrite it in
+    `sys.modules`; naming modules after their file keeps both entries."""
+    pdir = tmp_path / "parsers"
+    pdir.mkdir()
+    (pdir / "shared_value.py").write_text("VALUE = 1\n")
+    (pdir / "valued_parser.py").write_text(
+        "import shared_value\nMARK = shared_value.VALUE\n")
+
+    module = wrap.load_parser(pdir / "valued_parser.py")
+    assert module.MARK == 1
+    assert sys.modules["valued_parser"] is module
+    assert sys.modules["shared_value"] is not module
+
+
+def test_parser_state_does_not_leak_between_runs_of_a_replay_sweep(tmp_path):
+    """`replay --root` loads the parser module ONCE and reuses it for every run,
+    so a stateful parser that keeps its state at module level would carry run 1's
+    counters into run 2.  `ctx.state` is per-run by construction."""
+    pdir = tmp_path / "parsers"
+    pdir.mkdir()
+    (pdir / "counting.py").write_text(
+        "def on_start(ctx):\n    ctx.state = {'n': 0}\n"
+        "def on_stdout(ctx, line):\n    ctx.state['n'] += 1\n"
+        "def on_exit(ctx, code):\n    ctx.emit({'type': 'count', 'n': ctx.state['n']})\n")
+
+    root = tmp_path / "root"
+    for name, lines in (("a", 3), ("b", 1)):
+        d = root / name
+        d.mkdir(parents=True)
+        (d / "stdout").write_text("x\n" * lines)
+
+    wrap.replay_many(root, wrap.load_parser(pdir / "counting.py"))
+
+    counts = {d.name: next(e["n"] for e in read_events(d) if e["type"] == "count")
+              for d in (root / "a", root / "b")}
+    assert counts == {"a": 3, "b": 1}
+
+
+def test_env_capture_is_reachable_from_a_config(tmp_path):
+    """The wrapper can dump the environment; under the old harness you spelled
+    `--output-envs` into the config yourself.  scut builds the wrapper argv, so
+    without a config key the feature would be unreachable."""
+    body = CONFIG.replace('command = ["echo", "alpha"]',
+                          'command = ["echo", "alpha"]\noutput_envs = true')
+    make_inputs(tmp_path, ["i1.dzn"])
+    data = build(tmp_path, body)
+
+    alpha = next(t for t in data["tasks"] if t["program"] == "alpha")
+    beta = next(t for t in data["tasks"] if t["program"] == "beta")
+    assert "--output-envs" in tasks_mod.task_argv(alpha, data)
+    assert "--output-envs" not in tasks_mod.task_argv(beta, data)
+
+
+def test_a_short_run_terminates(tmp_path):
+    """The wrapper must not outlive its child.
+
+    `select()` on a selector with nothing registered blocks in epoll_wait for
+    ever, so a loop that can reach it after both pipes hit EOF hangs the task
+    until the scheduler kills it at the wall clock -- a whole allocation spent
+    on nothing, with no exit event, and SIGTERM does not even end it (the
+    handler forwards to a child that is already gone).  A fast command is the
+    case that hits it: it was measured at two runs in three.
+    """
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    for _ in range(10):
+        proc = subprocess.run(
+            [sys.executable, "-m", "scut.wrap", "run", "--redir",
+             "--run-dir", str(run_dir), "--", "echo", "hi"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            env={**os.environ,
+                 "PYTHONPATH": str(Path(__file__).parent.parent / "src")})
+        assert proc.returncode == 0
