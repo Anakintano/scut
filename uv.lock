@@ -104,7 +104,7 @@ dev = [
 requires-dist = [
     { name = "loguru", specifier = ">=0.7" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
-    { name = "simple-slurm", specifier = ">=0.3" },
+    { name = "simple-slurm", directory = "vendor/simple_slurm" },
     { name = "submitit", specifier = ">=1.5" },
 ]
 provides-extras = ["dev"]
@@ -112,11 +112,7 @@ provides-extras = ["dev"]
 [[package]]
 name = "simple-slurm"
 version = "0.3.6"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/da/44/5766806362384bab6153df22f77eea21c9f8757a869e91868b98c8c328eb/simple_slurm-0.3.6.tar.gz", hash = "sha256:0f88cac96b39d7d7e34c5a124919cebb41eb8a8ef2ff4fb65c363d940ff8551e", size = 31405, upload-time = "2025-05-14T15:05:55.437Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/82/a706a7256cce3c3813badd0521d71794a21ce422b21b45a84c74fa9837ba/simple_slurm-0.3.6-py3-none-any.whl", hash = "sha256:d40bcca57cce034d7765a132c38c1c90ae6219f02e2ddae8d64b57c4e8256a1f", size = 30234, upload-time = "2025-05-14T15:05:54.329Z" },
-]
+source = { directory = "vendor/simple_slurm" }
 
 [[package]]
 name = "submitit"
