@@ -1,6 +1,6 @@
 [project]
 name = "scut-cli"
-version = "0.2.0"
+version = "0.3.0"
 description = "A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"
 requires-python = ">=3.11"          # tomllib
 dependencies = [
