@@ -57,20 +57,8 @@ def substitute(raw_toml: str, variables: dict, config_path) -> str:
     are left alone by pre-seeding them as literals.
     """
     template = string.Template(raw_toml)
-    referenced = {m.group("named") or m.group("braced")
-                  for m in template.pattern.finditer(raw_toml)
-                  if m.group("named") or m.group("braced")}
-
-    # Per-task placeholders are legitimate ${...} that must survive this pass
-    # intact: they are resolved once per task, after the product is expanded.
-    # Factor names, plus the built-ins every task carries.
-    deferred = _declared_factor_names(raw_toml) + list(TASK_PLACEHOLDERS)
-    passthrough = {f: f"${{{f}}}" for f in deferred}
-
-    unused = set(variables) - referenced
-    if unused:
-        logger.warning(f"-D value(s) {sorted(unused)} were supplied but never "
-                       f"referenced in {config_path} — check for a typo'd placeholder name")
+    referenced = set(referenced_names(raw_toml))
+    passthrough = {f: f"${{{f}}}" for f in deferred_names(raw_toml)}
 
     try:
         return template.substitute(**{**passthrough, **variables})
@@ -84,6 +72,32 @@ def substitute(raw_toml: str, variables: dict, config_path) -> str:
 #: Resolved per task in `tasks.py`, not per config: the input file, its kind
 #: (the first token of the [input] arguments) and its glob-relative run name.
 TASK_PLACEHOLDERS = ("input", "kind", "name")
+
+
+def referenced_names(raw_toml: str) -> dict[str, int]:
+    """Every ``${name}``/``$name`` in the document -> the 1-based line it first
+    appears on, in order of first appearance."""
+    pattern = string.Template.pattern
+    first: dict[str, int] = {}
+    for m in pattern.finditer(raw_toml):
+        name = m.group("named") or m.group("braced")
+        if name and name not in first:
+            first[name] = raw_toml.count("\n", 0, m.start()) + 1
+    return first
+
+
+def deferred_names(raw_toml: str) -> list[str]:
+    """Per-task placeholders are legitimate ${...} that must survive the config
+    pass intact: they are resolved once per task, after the product is
+    expanded.  Factor names, plus the built-ins every task carries."""
+    return _declared_factor_names(raw_toml) + list(TASK_PLACEHOLDERS)
+
+
+def missing_names(raw_toml: str, variables: dict) -> list[str]:
+    """Referenced, not deferred, not supplied -- in order of first appearance."""
+    deferred = set(deferred_names(raw_toml))
+    return [n for n in referenced_names(raw_toml)
+            if n not in deferred and n not in variables]
 
 
 def _declared_factor_names(raw_toml: str) -> list[str]:
@@ -105,13 +119,74 @@ def _declared_factor_names(raw_toml: str) -> list[str]:
     return names
 
 
-def load(config_path: Path, defines: list[str]) -> tuple[dict, dict]:
-    """-> (config dict, the -D variables that produced it)."""
-    variables = parse_defines(defines)
+def load(config_path: Path, defines: list[str], *, interactive: bool = False,
+         forget: tuple[str, ...] | bool = (), input_fn=None
+         ) -> tuple[dict, dict, dict, dict]:
+    """-> (config dict, the variables that produced it, where each came from,
+    the values typed at the prompt this time -- for the caller to store once
+    the build has succeeded).
+
+    Each variable is resolved ``-D`` -> stored -> prompt -> error; see
+    `scut.variables`.  `forget` is a set of stored names to ignore, or True for
+    all of them.
+    """
+    from . import variables as vars_mod
+
+    defined = parse_defines(defines)
     raw = config_path.read_text()
+    referenced = referenced_names(raw)
+
+    unused = set(defined) - set(referenced)
+    if unused:
+        logger.warning(f"-D value(s) {sorted(unused)} were supplied but never "
+                       f"referenced in {config_path} — check for a typo'd placeholder name")
+
+    variables = dict(defined)
+    sources = {k: "define" for k in defined}
+
+    stored = vars_mod.load_stored(config_path)
+    if forget is True:
+        stored = {}
+    else:
+        stored = {k: v for k, v in stored.items() if k not in forget}
+    store_file = vars_mod.store_path(config_path)
+    for name in missing_names(raw, variables):
+        if name in stored:
+            variables[name], sources[name] = stored[name], "stored"
+            vars_mod.check_recollected(name, stored[name], store_file)
+    stale = sorted(set(stored) - set(referenced))
+    if stale:
+        logger.debug(f"stored value(s) {stale} in {store_file} are not referenced "
+                     f"by {config_path}; left in place")
+
+    prompted: dict[str, str] = {}
+    missing = missing_names(raw, variables)
+    if missing and interactive and vars_mod.interactive_available():
+        lines = raw.splitlines()
+        context = {n: f"{config_path.name}:{referenced[n]}: "
+                      f"{lines[referenced[n] - 1].strip()}" for n in missing}
+        prompted = vars_mod.prompt_for(missing, context, input_fn=input_fn)
+        variables.update(prompted)
+        sources.update({k: "prompt" for k in prompted})
+    elif missing:
+        die(f"{config_path} references variable(s) with no value: "
+            + ", ".join(f"${{{n}}} (line {referenced[n]})" for n in missing)
+            + "\nsupply " + " ".join(f"-D{n}=..." for n in missing)
+            + (" (not prompting: stdin/stdout is not a terminal)" if interactive
+               else ""))
+
     cfg = tomllib.loads(substitute(raw, variables, config_path))
     validate(cfg, config_path)
-    return cfg, variables
+
+    # The factor scan in `_declared_factor_names` is line-based; a factor it
+    # misses (dotted key, inline table) would be treated as a config variable,
+    # and its value would replace every level.  Refuse rather than run that.
+    shadowed = sorted(set(variables) & set(cfg.get("factors", {})))
+    if shadowed:
+        die(f"{shadowed} are [factors] in {config_path} but were also given a value "
+            f"({', '.join(sources[n] for n in shadowed)}) — that would replace every "
+            f"level; declare factors as plain `name = [...]` lines under [factors]")
+    return cfg, variables, sources, prompted
 
 
 REQUIRED_SECTIONS = ("experiment_root", "input", "program", "slurm", "resource_limits")

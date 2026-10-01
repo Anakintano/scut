@@ -49,13 +49,33 @@ cpus = 1
 mem_per_cpu = 8000
 ```
 
-- `${name}` is filled from `-Dname=value` at build time.
+- `${name}` is filled from `-Dname=value` at build time. Anything left unfilled is
+  **asked for** when `build` runs in a terminal, one variable at a time, with tab-completion
+  for paths (see below).
 - Factor names (`${solver}`) and the per-task placeholders **`${input}`**, `${kind}`,
   `${name}` are resolved once per task instead.
 - If `command` never mentions `${input}`, the input's kind and path are **appended** to it.
 - **The rightmost factor varies fastest**, so put the factor whose levels you want compared
   last: its levels then land adjacent in the array, sharing a submission and a node pool.
 - `command` is a token list. `scut` never runs anything through a shell.
+
+### Variables you'd rather not retype
+
+Each `${name}` is resolved **`-D` → remembered → prompt → error**:
+
+- A value you *type at the prompt* is remembered in `.scut/variables.toml` beside the
+  config, in a table per config file. A typed relative path that exists is stored as an
+  absolute path. `.scut/` gitignores itself, so you don't need to edit your own `.gitignore`.
+- `-D` always wins and is **never** remembered. It is an explicit one-off override.
+- Every remembered value that is used is logged (`using stored data=...`). A remembered
+  absolute path that no longer exists is a **warning**: this is how a moved dataset shows up
+  before it reaches 6 000 tasks. `tasks.json` records each variable's source under
+  `variable_sources` (`define` / `stored` / `prompt`).
+- `--forget NAME` or `--reprompt` asks again and overwrites. `--no-input` never prompts.
+  No terminal at all (a batch job, CI) also means no prompt. The error then lists every
+  missing name.
+- A value is remembered only once the build succeeds, so a typo that globbed 0 files is
+  not kept.
 
 ## Writing a parser
 
@@ -232,5 +252,5 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 22 tests, ~0.9 s
+uv sync --extra dev && uv run pytest    # 39 tests
 ```

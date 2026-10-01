@@ -23,6 +23,7 @@ from pathlib import Path
 from loguru import logger
 
 from . import __version__, config, nodes, submit as submit_mod, tasks as tasks_mod, version
+from . import variables as variables_mod
 from .config import die
 
 
@@ -43,7 +44,9 @@ def _default_tasks_path(explicit) -> Path:
 
 
 def cmd_build(args) -> int:
-    cfg, variables = config.load(args.config, args.defines)
+    cfg, variables, sources, prompted = config.load(
+        args.config, args.defines, interactive=not args.no_input,
+        forget=True if args.reprompt else tuple(args.forget))
 
     experiment_root = Path(cfg["experiment_root"])
     experiment_root.mkdir(parents=True, exist_ok=True)
@@ -57,6 +60,9 @@ def cmd_build(args) -> int:
         "source_config": str(args.config),
         "scut_version": __version__,
         "variables": variables,
+        # "define" | "stored" | "prompt": a stored value is the one that can go
+        # stale without anybody noticing, so the record says which ones were.
+        "variable_sources": sources,
         "slurm": cfg["slurm"],
         "resource_limits": cfg["resource_limits"],
         "factors": cfg.get("factors", {}),
@@ -70,6 +76,8 @@ def cmd_build(args) -> int:
     }, indent=2))
 
     version.update_latest_symlink(experiment_root, version_dir)
+    # Only now: a value typed at the prompt that broke the build is not kept.
+    variables_mod.save_stored(args.config, prompted)
     logger.success(f"wrote {len(task_list)} tasks to {tasks_path}  "
                    f"(experiment_root/latest -> {version_dir.name})")
     return 0
@@ -163,6 +171,12 @@ def build_argparser() -> argparse.ArgumentParser:
     b.add_argument("config", type=Path)
     b.add_argument("-D", dest="defines", action="append", default=[],
                    metavar="KEY=VALUE", help="substitute ${KEY} in the config")
+    b.add_argument("--no-input", action="store_true",
+                   help="never prompt for a missing ${KEY}; fail instead")
+    b.add_argument("--forget", action="append", default=[], metavar="KEY",
+                   help="ignore the stored value of KEY and prompt for it again")
+    b.add_argument("--reprompt", action="store_true",
+                   help="ignore all stored values and prompt for them again")
     b.set_defaults(func=cmd_build)
 
     pl = sub.add_parser("plan", help="what will run, without running it")
