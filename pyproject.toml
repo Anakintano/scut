@@ -1,6 +1,6 @@
 [project]
 name = "scut-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"
 requires-python = ">=3.11"          # tomllib
 dependencies = [
@@ -21,3 +21,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/scut"]
+
+[tool.uv.sources]
+# Vendored fork until the job-array squeue fix lands upstream; clone with --recursive.
+simple-slurm = { path = "vendor/simple_slurm" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

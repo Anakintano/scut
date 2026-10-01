@@ -1,0 +1,4 @@
+[submodule "vendor/simple_slurm"]
+	path = vendor/simple_slurm
+	url = git@github.com:k-sidorov/simple_slurm.git
+	branch = fix-squeue-array-jobids

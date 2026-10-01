@@ -1,0 +1,88 @@
+experiment_root = "${workspace}/experiments"
+
+[input.rcpsp-max]
+arguments = ["max", "path|${rcpsp_max}/**/*.dzn"]
+
+[input.rcpsp]
+arguments = ["std", "path|${rcpsp}/**/*.dzn"]
+
+[program.max-clique]
+binary = "${project_dir}/slurm/runwrap.py"
+arguments = [
+    "run",
+    "--parser", "${project_dir}/runwrap-parsers/parse_best_cons.py",
+    "--redir",
+    "${project_dir}/main.py",
+    "-t", "1",
+    "-m", "optimization",
+    "-n", "1",
+    "-ub", "1",
+]
+
+[program.max-two-machine]
+binary = "${project_dir}/slurm/runwrap.py"
+arguments = [
+    "run",
+    "--parser", "${project_dir}/runwrap-parsers/parse_best_cons.py",
+    "--redir",
+    "${project_dir}/main.py",
+    "-t", "1",
+    "-m", "optimization",
+    "-n", "1",
+    "-ub", "2",
+]
+
+[program.naive-continuous]
+binary = "${project_dir}/slurm/runwrap.py"
+arguments = [
+    "run",
+    "--parser", "${project_dir}/runwrap-parsers/parse_best_cons.py",
+    "--redir",
+    "${project_dir}/main.py",
+    "-t", "1",
+    "-m", "optimization",
+    "-n", "1",
+    "-ub", "1",
+    "--continuous",
+    "--naive",
+]
+
+[program.in-out-stabilized]
+binary = "${project_dir}/slurm/runwrap.py"
+arguments = [
+    "run",
+    "--parser", "${project_dir}/runwrap-parsers/parse_best_cons.py",
+    "--redir",
+    "${project_dir}/main.py",
+    "-t", "1",
+    "-m", "optimization",
+    "-n", "1",
+    "-ub", "1",
+    "--continuous",
+    "--in-out-force-stabilized",
+]
+
+[program.in-out]
+binary = "${project_dir}/slurm/runwrap.py"
+arguments = [
+    "run",
+    "--parser", "${project_dir}/runwrap-parsers/parse_best_cons.py",
+    "--redir",
+    "${project_dir}/main.py",
+    "-t", "1",
+    "-m", "optimization",
+    "-n", "1",
+    "-ub", "1",
+    "--continuous",
+]
+
+[slurm]
+experiment_name = "single"
+partition = "compute-p2"
+account = "research-eemcs-st"
+
+[resource_limits]
+time_limit_minutes = 5
+cpus = 1
+mem_per_cpu = 4000
+

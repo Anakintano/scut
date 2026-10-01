@@ -10,8 +10,10 @@ programs over two input globs) and assert the task set matches, field by field,
 what the old `build-tasks.py` produced.  The expected values below are the old
 script's own output shape, recorded here rather than recomputed.
 
-Skipped when that config is not on this machine -- it lives in a sibling
-project, and the suite must stay runnable anywhere.
+The config is a *frozen copy* in `tests/fixtures/`, taken just before the
+sibling project migrated its own configs to the current `command =` schema.
+Reading the live file would have made this test track whatever that project
+does next, rather than pin what the old harness actually ran.
 """
 from __future__ import annotations
 
@@ -22,8 +24,7 @@ import pytest
 
 from scut import cli
 
-LEGACY_CONFIG = Path.home() / "Documents" / "cumulative-lifting" / "slurm" / "configs" \
-    / "ablation-first-cons.toml"
+LEGACY_CONFIG = Path(__file__).parent / "fixtures" / "ablation-first-cons.legacy.toml"
 
 LEGACY_PROGRAMS = ["max-clique", "max-two-machine", "naive-continuous",
                    "in-out-stabilized", "in-out"]
@@ -31,7 +32,7 @@ LEGACY_PROGRAMS = ["max-clique", "max-two-machine", "naive-continuous",
 
 pytestmark = pytest.mark.skipif(
     not LEGACY_CONFIG.exists(),
-    reason=f"{LEGACY_CONFIG} not present (it lives in a sibling project)")
+    reason=f"{LEGACY_CONFIG} not present (frozen fixture missing)")
 
 
 @pytest.fixture(scope="module")

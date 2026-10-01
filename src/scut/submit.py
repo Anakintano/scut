@@ -50,11 +50,28 @@ def get_submit_quota() -> int | None:
     return None
 
 
+def _array_task_count(job_id) -> int:
+    """How many submitted jobs one squeue row stands for, as MaxSubmitPU counts them.
+
+    A pending array remainder is a single row (``662100_[352-467%256]``) but
+    every task in it counts against the quota; everything else is one job.
+    """
+    if not isinstance(job_id, str) or "[" not in job_id:
+        return 1
+    spec = job_id[job_id.index("[") + 1:job_id.rindex("]")].split("%")[0]
+    count = 0
+    for part in spec.split(","):
+        lo, _, rest = part.partition("-")
+        hi, _, step = rest.partition(":")
+        count += len(range(int(lo), int(hi or lo) + 1, int(step or 1)))
+    return count
+
+
 def current_submitted_count() -> int:
     from simple_slurm import Slurm
     slurm = Slurm()
     slurm.squeue.update_squeue()
-    return len(slurm.squeue.jobs)
+    return sum(_array_task_count(j) for j in slurm.squeue.jobs)
 
 
 def run_one(argv, run_dir) -> int:
