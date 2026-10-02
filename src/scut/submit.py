@@ -10,15 +10,22 @@ from quietly corrupting a comparison:
 * **State is persisted after every batch**, not at the end.  A crash during
   batch 3 of 5 must not lose the record of batches 1-2 -- those jobs are already
   queued, and a lost record means resubmitting them on top.
+* **One run per task set at a time.**  A local run holds ``tasks.json.lock``
+  throughout, a Slurm submission around its batches; a second finds it locked
+  and does nothing.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import signal
 import subprocess
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from loguru import logger
@@ -28,6 +35,9 @@ from .tasks import task_argv
 
 CHUNK = 1000            # per-sbatch-array cap (MaxArraySize), not a per-run cap
 FALLBACK_QUOTA = 500
+LOCKED = 3              # exit code: another scut run holds this task set
+KILL_GRACE = 30         # seconds between SIGTERM and SIGKILL for a local run
+POLL_SECONDS = 0.2
 
 
 def get_submit_quota() -> int | None:
@@ -76,14 +86,47 @@ def current_submitted_count() -> int:
 
 def run_one(argv, run_dir) -> int:
     """Executed on the compute node.  Must stay picklable and dependency-light."""
+    return _start_one(argv, run_dir).wait()
+
+
+def _start_one(argv, run_dir, stdout=None) -> subprocess.Popen:
     Path(run_dir).mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["EXPERIMENT_RUN_DIR"] = run_dir
-    return subprocess.run([os.path.expanduser(argv[0])] + list(argv[1:]),
-                          env=env).returncode
+    return subprocess.Popen([os.path.expanduser(argv[0])] + list(argv[1:]),
+                            env=env, stdout=stdout)
 
 
-def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -> int:
+@contextmanager
+def task_lock(tasks_path: Path):
+    """Yield whether this process holds the task set's lock.
+
+    Held for the whole of a local run, and around a Slurm submission, so a
+    scheduled run and a manual ``scut submit`` can never both claim a task.
+    """
+    lock = tasks_path.with_name(tasks_path.name + ".lock")
+    with open(lock, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def submit(tasks_path: Path, *, limit: int | None = None) -> int:
+    with task_lock(tasks_path) as held:
+        if not held:
+            logger.error(f"{tasks_path} is locked by a running local scut run; "
+                         f"not submitting")
+            return LOCKED
+        return _submit(tasks_path, limit=limit)
+
+
+def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     data = json.loads(tasks_path.read_text())
     slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
     wrapper = {"wrapper_python": data["wrapper_python"],
@@ -95,9 +138,6 @@ def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -
     if not remaining:
         logger.info("nothing submitted this run (no pending tasks)")
         return 0
-
-    if local:
-        return _run_locally(data, tasks_path, remaining, wrapper)
 
     quota = get_submit_quota()
     if quota is None:
@@ -155,28 +195,164 @@ def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -
     return 0
 
 
-def _run_locally(data, tasks_path, remaining, wrapper) -> int:
-    """No scheduler: run the tasks here, in order.
+class _Stop:
+    """Why a local run stopped early, if it did; set from a signal handler."""
+    reason: str | None = None
 
-    For smoke-testing a config end to end before spending an array on it, and
-    for running the test suite anywhere.  Deliberately serial -- this is a
-    correctness check, not a way to get results.
+
+def run_local(tasks_path: Path, *, limit: int | None = None, jobs: int = 1,
+              until=None, not_after=None, schedule_id: str | None = None,
+              json_out: bool = False) -> int:
+    """No scheduler: run the pending tasks here, `jobs` at a time.
+
+    Used both to smoke-test a config before spending an array on it and, with
+    ``scut submit --local --at``, to get real results out of an idle machine.
+    A run cut off by `until` or by SIGTERM puts its in-flight tasks back to
+    ``pending`` (flagged ``interrupted``), so the next run picks them up rather
+    than counting them as failures.
+
+    `schedule_id` is set when systemd started this run; the outcome then also
+    goes to ``<version_dir>/schedules/<id>.json`` for ``scut schedule list``.
     """
-    logger.info(f"running {len(remaining)} task(s) locally, serially")
-    failures = 0
-    for t in remaining:
-        argv = task_argv(t, wrapper)
-        logger.debug(f"{t['id']}: {' '.join(argv)}")
-        code = run_one(argv, t["run_dir"])
-        t["status"] = "done" if code == 0 else "failed"
-        t["exit_code"] = code
-        failures += code != 0
-        _persist(data, tasks_path)
-    if failures:
-        logger.warning(f"{failures} of {len(remaining)} task(s) exited non-zero")
+    from . import schedule
+
+    out_file = schedule.outcome_path(tasks_path, schedule_id) if schedule_id else None
+    started = schedule.now()
+    summary = {"tasks_path": str(tasks_path), "started_at": schedule.iso(started)}
+    if schedule_id:
+        summary["id"] = schedule_id
+
+    if not_after is not None and started > not_after:
+        logger.warning(f"started at {schedule.iso(started)}, past the not-after time "
+                       f"{schedule.iso(not_after)}: skipping, recorded as missed")
+        _report({**summary, "outcome": "missed"}, out_file, json_out)
+        return 0
+
+    with task_lock(tasks_path) as held:
+        if not held:
+            logger.error(f"{tasks_path} is locked by another scut run; not starting")
+            _report({**summary, "outcome": "locked"}, out_file, json_out)
+            return LOCKED
+
+        data = json.loads(tasks_path.read_text())
+        wrapper = {"wrapper_python": data["wrapper_python"],
+                   "wrapper_path": data["wrapper_path"]}
+        remaining = [t for t in data["tasks"] if t["status"] == "pending"]
+        if limit is not None:
+            remaining = remaining[:limit]
+        if out_file:
+            _write_json(out_file, {**summary, "outcome": "running"})
+
+        result = _run_locally(data, tasks_path, remaining, wrapper, jobs=jobs,
+                              until=until, # fd 2: the programs' stdout must not corrupt the JSON on ours.
+                              child_stdout=2 if json_out else None)
+
+    summary.update(result, finished_at=schedule.iso(schedule.now()))
+    _report(summary, out_file, json_out)
+    return 1 if result["failed"] else 0
+
+
+def _report(summary: dict, out_file: Path | None, json_out: bool) -> None:
+    if out_file:
+        _write_json(out_file, summary)
+    if json_out:
+        print(json.dumps(summary, indent=2))
+
+
+def _write_json(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _now_iso() -> str:
+    from .schedule import iso, now
+    return iso(now())
+
+
+def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
+                 until=None, child_stdout=None) -> dict:
+    """Run `remaining` in list order, at most `jobs` at once.
+
+    List order is instance-major, so with ``jobs > 1`` an input's arms run side
+    by side, as they would share an array on the cluster.  State is persisted
+    after every task, from this thread only.
+    """
+    from .schedule import now
+
+    stop = _Stop()
+
+    def on_signal(signum, _frame):
+        stop.reason = signal.Signals(signum).name
+
+    previous = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
+    logger.info(f"running {len(remaining)} task(s) locally, {jobs} at a time"
+                + (f", until {until.isoformat()}" if until else ""))
+    queue = list(remaining)
+    running: dict[subprocess.Popen, dict] = {}
+    counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "not_started": 0}
+    terminated_at = None
+    try:
+        while queue or running:
+            if stop.reason is None and until is not None and now() >= until:
+                stop.reason = "deadline"
+            if stop.reason and terminated_at is None:
+                counts["not_started"], queue = len(queue), []
+                logger.warning(f"stopping ({stop.reason}): terminating {len(running)} "
+                               f"running task(s); {counts['not_started']} not started")
+                for proc in running:
+                    if proc.poll() is None:
+                        proc.terminate()      # the wrapper forwards it to the program
+                terminated_at = time.monotonic()
+            if terminated_at and time.monotonic() - terminated_at > KILL_GRACE:
+                for proc in running:
+                    if proc.poll() is None:
+                        proc.kill()
+
+            while queue and len(running) < jobs:
+                t = queue.pop(0)
+                argv = task_argv(t, wrapper)
+                logger.debug(f"{t['id']}: {' '.join(argv)}")
+                t["started_at"] = _now_iso()
+                running[_start_one(argv, t["run_dir"], child_stdout)] = t
+                counts["ran"] += 1
+
+            finished = [p for p in running if p.poll() is not None]
+            for proc in finished:
+                t = running.pop(proc)
+                code = proc.returncode
+                t["finished_at"] = _now_iso()
+                if stop.reason is not None and code != 0:
+                    # Cut off, not broken: back in the queue for the next run.
+                    t["status"], t["interrupted"] = "pending", True
+                    t["last_exit_code"] = code
+                    counts["interrupted"] += 1
+                else:
+                    t["status"] = "done" if code == 0 else "failed"
+                    t["exit_code"] = code
+                    t.pop("interrupted", None)
+                    counts["done" if code == 0 else "failed"] += 1
+                _persist(data, tasks_path)
+            if not finished:
+                time.sleep(POLL_SECONDS)
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+    if stop.reason and (counts["interrupted"] or counts["not_started"]):
+        outcome = "interrupted"
     else:
-        logger.success(f"all {len(remaining)} task(s) exited 0")
-    return 1 if failures else 0
+        outcome = "failed" if counts["failed"] else "done"
+    counts["pending_left"] = sum(1 for t in data["tasks"] if t["status"] == "pending")
+    if counts["failed"]:
+        logger.warning(f"{counts['failed']} of {counts['ran']} task(s) exited non-zero")
+    if outcome == "interrupted":
+        logger.warning(f"interrupted ({stop.reason}); {counts['pending_left']} task(s) "
+                       f"still pending, rerun to finish them")
+    elif not counts["failed"]:
+        logger.success(f"all {counts['ran']} task(s) exited 0")
+    return {"outcome": outcome, "stop_reason": stop.reason, **counts}
 
 
 def _persist(data, tasks_path: Path) -> None:

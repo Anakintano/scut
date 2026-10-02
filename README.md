@@ -219,12 +219,53 @@ pinned by a test in `tests/test_invariants.py`:
   actually used are recorded in `tasks.json`.
 - **`scut submit` is re-runnable.** It reads your `MaxSubmitPU` and drains as much of the
   backlog as fits, persisting after every batch. Run it again tomorrow for the rest.
-- **`scut submit --local`** runs the tasks serially right here, no scheduler. For smoke-
-  testing a config before spending an array on it.
+- **`scut submit --local`** runs the tasks right here, no scheduler: for smoke-testing a
+  config before spending an array on it, or, with `--jobs` and `--at`, for real results
+  from an idle machine (below).
 - **Slurm-only, on purpose.** The `sacctmgr` / `sacct` / `submitit` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.
 - **Legacy configs still parse.** The old `binary` + `arguments` form (where you spelled the
   wrapper invocation yourself) is read, warned about, and passed through unwrapped.
+
+## Running locally, later
+
+For a box that sits idle overnight. The run happens here, at a fixed time, as a systemd
+user timer:
+
+```bash
+scut submit --local --at 22:00 --until 07:30 --jobs 8   # prints the resolved times
+scut schedule list                                      # scheduled / running / done / ...
+scut schedule cancel <id>                               # refuses a running one without --stop
+```
+
+`WHEN` is `+90m`-style, `HH:MM` (the *next* one, possibly tomorrow), or ISO-8601. When
+scheduling, a relative `--until` counts from `--at`. `--dry-run` shows the unit files
+and changes nothing.
+
+- **A missed run is skipped, not run late.** If the machine was off or asleep and the
+  run cannot start within `--grace` (15 min) of its time, it is recorded as `missed`.
+  `--catch-up` makes it run however late.
+- **`--until` and cancellation do not cost results.** At the deadline, running tasks get
+  SIGTERM, which the wrapper forwards, and go back to `pending` marked `interrupted`.
+  Tasks that were never started stay `pending`. Rerunning picks both up.
+- **Lingering must be on** (`sudo loginctl enable-linger $USER`, once). Without it, user
+  timers die at logout, so a run scheduled before walking away would never fire. scut
+  refuses to schedule until then; `--no-linger-check` overrides that for a session that
+  stays logged in.
+- One run at a time per tasks.json: a second run finds it locked and does nothing (`locked`).
+- Each run leaves `schedules/<id>.log` and `schedules/<id>.json` (its outcome) next to
+  `tasks.json`.
+
+Why systemd rather than cron:
+- **The job is one-shot.** cron only does recurring jobs, and `at` is often not installed.
+- **Each schedule is its own pair of files**, not a line in a shared crontab.
+- **systemd can be asked what happened.** That is what lets `schedule list`, or an
+  agent, tell `scheduled`, `running`, `done`, `failed` and `missed` apart.
+
+**Agents** driving scut should run `scut agent-help`. It is the operating manual,
+versioned with the binary, so it reaches an agent working in the *experiment's* repo,
+which never sees this README. `scut agent-help --install-skill` adds a thin Claude Code
+skill that points every project on the machine at it.
 
 ## Status
 
@@ -232,5 +273,7 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 22 tests, ~0.9 s
+uv sync --extra dev && uv run pytest    # 67 tests, ~9 s
+SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
+                                                # manager (creates and removes timers), ~35 s
 ```

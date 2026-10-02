@@ -1,0 +1,26 @@
+# The fixture sweep for tests/test_schedule*.py: 2 inputs x 2 arms, and
+# exactly one failing cell (b.json, arm y).  Build with
+#   -Dhere=<this dir> -Droot=<scratch dir> -Dexp=<unique name>
+#   -Dseconds=<run length> -Dparser=<path to scut/parsers/loguru_evt.py>
+experiment_root = "${root}/experiments"
+
+[input.cases]
+arguments = ["case", "path|${here}/inputs/*.json"]
+
+[factors]
+arm = ["x", "y"]
+
+[program.sleep]
+command = ["python3", "-u", "${here}/sleeper.py", "--seconds", "${seconds}",
+           "--arm", "${arm}", "--marker-dir", "${root}/markers", "${input}"]
+parser = "${parser}"
+
+[slurm]
+experiment_name = "${exp}"
+partition = "none"
+account = "none"
+
+[resource_limits]
+time_limit_minutes = 1
+cpus = 1
+mem_per_cpu = 100

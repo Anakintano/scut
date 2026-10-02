@@ -1,0 +1,80 @@
+# Operating scut: instructions for an AI agent
+
+You are driving `scut` on someone's behalf. Experiments are long and expensive, and
+you will often not be the session that sees one finish. The rules below make your
+actions verifiable and resumable.
+
+## Always
+
+- Pass `--json` to `submit --local`, `schedule list` and `schedule cancel`. Stdout is
+  then exactly one JSON object and logs go to stderr. On a refusal the object is
+  `{"error": ..., "remedy": ...}` and the exit code is 1. Act on `remedy`; do not try
+  to work around the refusal.
+- Run `scut plan` before running anything. Read the resolved `argv` and check that it
+  runs what the user asked for.
+- After scheduling, **read `scheduled_for` back and tell the user**. `--at 22:00`
+  means the *next* 22:00, which may be tomorrow.
+
+## Running here, now or later
+
+```
+scut submit --local [TASKS] --json [--jobs N] [--until WHEN]            # now
+scut submit --local [TASKS] --json --at WHEN [--until WHEN] [--jobs N]  # later
+```
+
+- `WHEN` can be `+30s`, `+90m`, `+2h`, `+1d`, `HH:MM`, or ISO-8601. When scheduling,
+  a relative or `HH:MM` `--until` counts from `--at`.
+- Add `--dry-run` to see the resolved times and the systemd units without changing
+  anything.
+- A scheduled run that cannot start within `--grace` (default 15m) of `--at` is
+  **skipped**, not run late. That happens if the machine was off or asleep. Pass
+  `--catch-up` only if the user explicitly wants it run late.
+- Pick `--jobs` from the machine and the user's wishes, not the maximum. A scheduled
+  run usually happens while nobody is watching.
+- Never schedule the same tasks.json twice for overlapping times. The second run
+  will just record `locked`.
+
+## Checking on it
+
+`scut schedule list --json` returns `{"schedules": [...]}`. Each entry has `id`,
+`state`, `scheduled_for`, `tasks_path`, task `counts`, the `outcome` record and
+ready-made `next` commands. `state` is one of:
+
+| state         | meaning                                                         | what to do                                    |
+| ------------- | --------------------------------------------------------------- | --------------------------------------------- |
+| `scheduled`   | waiting for its time                                            | nothing                                       |
+| `running`     | started, not finished                                           | wait; read `log` for progress                 |
+| `done`        | every task it ran exited 0                                      | report; `scut status TASKS`                   |
+| `failed`      | it finished, some tasks exited non-zero                         | inspect those run dirs' `stderr`; report      |
+| `missed`      | its time passed and it never started (machine off, asleep, late) | ask the user, then reschedule                 |
+| `interrupted` | stopped by `--until` or a signal; cut-off tasks are `pending` again | reschedule to finish the rest              |
+| `locked`      | another scut run held the same tasks.json                       | find the other run; reschedule after it       |
+| `lost`        | started, then died without recording an outcome (reboot, OOM)   | check `log`; reschedule                       |
+
+Rescheduling is safe. A run takes only `pending` tasks, so running the same
+tasks.json again (now or with `--at`) resumes exactly the unfinished ones. It never
+re-runs a `done` one.
+
+## Cancelling
+
+- `scut schedule cancel ID --json` removes a schedule that has not started.
+- It **refuses a running one**. Never add `--stop` to a run you did not start in this
+  conversation unless the user tells you to. That kills a live experiment.
+- `scut schedule cancel --finished --json` tidies away finished schedules. Their
+  logs and outcome files stay next to the tasks.json.
+
+## Refusals for the human, not for you
+
+- **Lingering off.** User timers stop at logout, so scut refuses to schedule.
+  Relay the remedy (`sudo loginctl enable-linger $USER`) to the user. Do not run
+  sudo yourself. Pass `--no-linger-check` only if the user confirms the session will
+  stay logged in.
+- **The systemd user manager is not reachable.** You are probably not in a login
+  session on that machine. Tell the user.
+
+## Where things are
+
+- Outcome of a schedule: `<version_dir>/schedules/<id>.json`
+- Its log: `<version_dir>/schedules/<id>.log`
+- Per-task state and timestamps: `tasks.json`
+- Per-run output: `run_dir/{stdout,stderr,events/}`

@@ -9,6 +9,10 @@ Verbs, in the order a campaign uses them::
     scut nodes                                   # which node ran what
     scut replay --root experiments/latest        # re-parse captured output
 
+    scut submit --local --at 22:00 --until 07:30 --jobs 8   # here, later
+    scut schedule list                           # what is scheduled, and how it went
+    scut agent-help                              # the operating manual for agents
+
 ``build``/``plan``/``submit``/``status``/``nodes`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
 one you almost always mean.
@@ -24,6 +28,7 @@ from loguru import logger
 
 from . import __version__, config, nodes, submit as submit_mod, tasks as tasks_mod, version
 from .config import die
+from .schedule import DEFAULT_GRACE, Refusal
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -115,9 +120,130 @@ def cmd_plan(args) -> int:
     return 0
 
 
+_LOCAL_ONLY = ("at", "until", "jobs", "json")
+_AT_ONLY = ("catch_up", "wake", "grace", "no_linger_check", "dry_run")
+
+
+def _flag(name: str) -> str:
+    return "--" + name.replace("_", "-")
+
+
 def cmd_submit(args) -> int:
-    return submit_mod.submit(_default_tasks_path(args.tasks_path),
-                             local=args.local, limit=args.limit)
+    from . import schedule
+
+    if not args.local:
+        if args.at:
+            raise Refusal("--at schedules a *local* run; it needs --local",
+                          "add --local (Slurm has its own --begin, which scut "
+                          "does not expose)")
+        used = [n for n in _LOCAL_ONLY + _AT_ONLY if getattr(args, n) not in (None, False)]
+        if used:
+            raise Refusal(f"{', '.join(map(_flag, used))} only apply with --local")
+        return submit_mod.submit(_default_tasks_path(args.tasks_path), limit=args.limit)
+
+    if not args.at:
+        used = [n for n in _AT_ONLY if getattr(args, n) not in (None, False)]
+        if used:
+            raise Refusal(f"{', '.join(map(_flag, used))} only apply with --at")
+    jobs = args.jobs or 1
+    if jobs < 1:
+        raise Refusal("--jobs must be at least 1")
+    tasks_path = _default_tasks_path(args.tasks_path).resolve()
+
+    if not args.at:                       # run now (or as systemd's ExecStart)
+        until = schedule.parse_when(args.until) if args.until else None
+        not_after = schedule.parse_when(args.not_after) if args.not_after else None
+        return submit_mod.run_local(tasks_path, limit=args.limit, jobs=jobs,
+                                    until=until, not_after=not_after,
+                                    schedule_id=args.schedule_id, json_out=args.json)
+
+    if args.limit is not None:
+        raise Refusal("--limit is not supported with --at",
+                      "a scheduled run takes every pending task; use --until to "
+                      "bound it by time instead")
+    at = schedule.parse_when(args.at)
+    # A relative or HH:MM --until counts from the start, not from now.
+    until = schedule.parse_when(args.until, base=at) if args.until else None
+    grace = None if args.catch_up else schedule.parse_duration(
+        args.grace or schedule.DEFAULT_GRACE)
+    info = schedule.plan(tasks_path, at=at, until=until, jobs=jobs, grace=grace,
+                         wake=args.wake)
+    if args.dry_run:
+        units = info.pop("_units")
+        if args.json:
+            print(json.dumps({**info, "dry_run": True, "units": units}, indent=2))
+        else:
+            _print_schedule(info)
+            for name in ("service", "timer"):
+                print(f"\n# {info['id']}.{name}\n{units[name]}", end="")
+        return 0
+    info = schedule.install(info, check_linger=not args.no_linger_check)
+    info.pop("_units")
+    if args.json:
+        print(json.dumps(info, indent=2))
+    else:
+        _print_schedule(info)
+    return 0
+
+
+def _print_schedule(info: dict) -> None:
+    print(f"{info['id']}")
+    print(f"  runs at     {info['scheduled_for']}")
+    if info["not_after"]:
+        print(f"  skipped if  not started by {info['not_after']}")
+    if info["until"]:
+        print(f"  stops at    {info['until']}  (cut-off tasks go back to pending)")
+    print(f"  tasks       {info['pending_tasks']} pending in {info['tasks_path']}, "
+          f"{info['jobs']} at a time")
+    print(f"  log         {info['log']}")
+    print(f"  cancel      scut schedule cancel {info['id']}")
+
+
+def cmd_schedule_list(args) -> int:
+    from . import schedule
+    path = Path(args.tasks_path) if args.tasks_path else None
+    found = schedule.list_schedules(path)
+    if args.json:
+        print(json.dumps({"schedules": found}, indent=2))
+        return 0
+    if not found:
+        print("no scut schedules")
+        return 0
+    for s in found:
+        counts = "  ".join(f"{k}={v}" for k, v in sorted(s["counts"].items()))
+        print(f"{s['state']:<12s} {s['scheduled_for'] or '?':<26s} {s['id']}")
+        print(f"{'':12s} {counts}  {s['tasks_path']}")
+    return 0
+
+
+def cmd_schedule_cancel(args) -> int:
+    from . import schedule
+    if bool(args.ids) == args.finished:
+        raise Refusal("give either schedule IDs or --finished, not both or neither")
+    removed = schedule.cancel(args.ids, finished=args.finished, stop=args.stop)
+    if args.json:
+        print(json.dumps({"cancelled": removed}, indent=2))
+    elif not removed:
+        print("nothing to cancel")
+    return 0
+
+
+def cmd_agent_help(args) -> int:
+    from . import agent_help
+    if args.install_skill:
+        path = agent_help.install_skill()
+        if args.json:
+            print(json.dumps({"installed": str(path), "scut_version": __version__}))
+        else:
+            print(path)
+        return 0
+    agent_help.warn_if_skill_stale()
+    text = agent_help.text()
+    if args.json:
+        print(json.dumps({"scut_version": __version__, "text": text}))
+    else:
+        print(text, end="")
+    return 0
 
 
 def cmd_status(args) -> int:
@@ -154,7 +280,8 @@ def cmd_replay(args) -> int:
 def build_argparser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="scut", description=(
         "A tool for researchers whose CV shouldn't read "
-        "'expert in sbatch flags.'"))
+        "'expert in sbatch flags.'"),
+        epilog="AI agents operating scut: run `scut agent-help` first.")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("-V", "--version", action="version", version=f"scut {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -170,12 +297,60 @@ def build_argparser() -> argparse.ArgumentParser:
     pl.add_argument("--index", type=int, help="show this task instead of the first")
     pl.set_defaults(func=cmd_plan)
 
-    s = sub.add_parser("submit", help="submit pending tasks within quota")
+    s = sub.add_parser("submit", help="submit pending tasks within quota, or run "
+                                      "them here (--local), now or later (--at)")
     s.add_argument("tasks_path", nargs="?")
     s.add_argument("--local", action="store_true",
-                   help="run serially here instead of submitting (smoke tests)")
-    s.add_argument("--limit", type=int, help="submit at most this many tasks")
+                   help="run here instead of submitting to Slurm")
+    s.add_argument("--limit", type=int, help="take at most this many tasks")
+    loc = s.add_argument_group("local runs")
+    loc.add_argument("--jobs", type=int, metavar="N", help="tasks at once (default 1)")
+    loc.add_argument("--until", metavar="WHEN",
+                     help="stop by then; cut-off tasks go back to pending.  "
+                          "Relative to --at when scheduling")
+    loc.add_argument("--json", action="store_true",
+                     help="print one JSON object on stdout; logs stay on stderr")
+    at = s.add_argument_group("scheduling a local run (systemd user timer)")
+    at.add_argument("--at", metavar="WHEN",
+                    help="start then instead of now: +30s/+90m/+2h/+1d, HH:MM (next "
+                         "occurrence), or ISO-8601")
+    at.add_argument("--grace", metavar="DURATION",
+                    help=f"skip the run as missed if it cannot start within this of "
+                         f"--at (default {DEFAULT_GRACE})")
+    at.add_argument("--catch-up", action="store_true",
+                    help="run however late, instead of skipping a missed run")
+    at.add_argument("--wake", action="store_true", help="wake the machine from suspend")
+    at.add_argument("--no-linger-check", action="store_true",
+                    help="schedule even though logging out would cancel it")
+    at.add_argument("--dry-run", action="store_true",
+                    help="print the units and resolved times; change nothing")
+    # Set by the systemd unit, not by people.
+    s.add_argument("--not-after", help=argparse.SUPPRESS)
+    s.add_argument("--schedule-id", help=argparse.SUPPRESS)
     s.set_defaults(func=cmd_submit)
+
+    sc = sub.add_parser("schedule", help="list or cancel scheduled local runs")
+    scs = sc.add_subparsers(dest="schedule_cmd", required=True)
+    sl = scs.add_parser("list", help="every scut schedule and its state")
+    sl.add_argument("tasks_path", nargs="?", help="only schedules of this tasks.json")
+    sl.add_argument("--json", action="store_true")
+    sl.set_defaults(func=cmd_schedule_list)
+    scc = scs.add_parser("cancel", help="remove schedules (refuses running ones "
+                                        "without --stop)")
+    scc.add_argument("ids", nargs="*", metavar="ID")
+    scc.add_argument("--finished", action="store_true",
+                     help="remove every schedule that is no longer scheduled or running")
+    scc.add_argument("--stop", action="store_true",
+                     help="also stop a running one; its in-flight tasks go back to pending")
+    scc.add_argument("--json", action="store_true")
+    scc.set_defaults(func=cmd_schedule_cancel)
+
+    ah = sub.add_parser("agent-help", help="operating instructions for an AI agent "
+                                           "driving scut")
+    ah.add_argument("--json", action="store_true")
+    ah.add_argument("--install-skill", action="store_true",
+                    help="install a Claude Code skill that points agents here")
+    ah.set_defaults(func=cmd_agent_help)
 
     st = sub.add_parser("status", help="task counts by status")
     st.add_argument("tasks_path", nargs="?")
@@ -209,7 +384,14 @@ def build_argparser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_argparser().parse_args(argv)
     _setup_logging(args.verbose)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except Refusal as r:
+        if getattr(args, "json", False):
+            print(json.dumps({"error": r.message, "remedy": r.remedy}, indent=2))
+        else:
+            logger.error(r.message + (f"\n  -> {r.remedy}" if r.remedy else ""))
+        return 1
 
 
 if __name__ == "__main__":
