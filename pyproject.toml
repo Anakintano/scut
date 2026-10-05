@@ -12,8 +12,15 @@ dependencies = [
 [project.scripts]
 scut = "scut.cli:main"
 
-[project.optional-dependencies]
-dev = ["pytest>=8"]
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "coverage[toml]>=7",
+    "mypy>=1.15",
+    "ruff>=0.13",
+    "prek>=0.4",
+]
+# Exact versions live in uv.lock; the floors above are only for humans.
 
 [build-system]
 requires = ["hatchling", "hatch-vcs"]

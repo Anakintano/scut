@@ -232,5 +232,5 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 22 tests, ~0.9 s
+uv sync && uv run pytest    # 30 tests, ~2 s
 ```
