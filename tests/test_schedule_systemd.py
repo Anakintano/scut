@@ -21,7 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from scut import schedule, submit
+from scut import systemd
+from scut import clock
+from scut.submit import common, outcome
 from test_schedule import assert_terminated_cleanly, build_sleeper, tasks_of
 
 pytestmark = [
@@ -47,10 +49,10 @@ def exp():
     """A unique experiment name, and a teardown that leaves no units behind."""
     name = f"itest{uuid.uuid4().hex[:8]}"
     yield name
-    for s in schedule.list_schedules():
+    for s in systemd.list_schedules():
         if s["id"].startswith(f"scut-{name}-"):
             scut("schedule", "cancel", s["id"], "--stop", "--json", check_code=None)
-    left = list(schedule.unit_dir().glob(f"scut-{name}-*"))
+    left = list(systemd.unit_dir().glob(f"scut-{name}-*"))
     assert not left, f"units left behind: {left}"
 
 
@@ -79,12 +81,12 @@ def schedule_at(tasks: Path, *extra: str) -> dict:
 
 def test_happy_path(tmp_path, exp):
     tasks = build_sleeper(tmp_path, seconds=1, exp=exp)
-    before = schedule.now()
+    before = clock.now()
     info = schedule_at(tasks, "--at", "+5s", "--jobs", "2")
     lead = datetime.fromisoformat(info["scheduled_for"]) - before
     assert timedelta(seconds=4) <= lead <= timedelta(seconds=6)
 
-    s, seen = wait_for(info["id"], schedule.TERMINAL)
+    s, seen = wait_for(info["id"], outcome.TERMINAL)
     assert seen[0] == "scheduled" and "running" in seen, seen
     assert s["state"] == "failed"                     # the fixture's one failing cell
     assert s["counts"] == {"done": 3, "failed": 1}
@@ -95,7 +97,7 @@ def test_happy_path(tmp_path, exp):
 def test_deadline_interrupts_and_a_rerun_finishes(tmp_path, exp):
     tasks = build_sleeper(tmp_path, seconds=8, exp=exp)
     info = schedule_at(tasks, "--at", "+3s", "--until", "+3s", "--jobs", "2")
-    s, _ = wait_for(info["id"], schedule.TERMINAL)
+    s, _ = wait_for(info["id"], outcome.TERMINAL)
     assert s["state"] == "interrupted"
     ts = tasks_of(tasks)
     assert all(t["status"] == "pending" for t in ts)
@@ -114,12 +116,12 @@ def test_missed_run_is_skipped(tmp_path, exp):
     tasks = build_sleeper(tmp_path, exp=exp)
     dry = schedule_at(tasks, "--at", "+1h", "--dry-run")
     argv = list(dry["exec_start"])
-    argv[argv.index("--not-after") + 1] = schedule.iso(schedule.now() - timedelta(minutes=1))
+    argv[argv.index("--not-after") + 1] = clock.iso(clock.now() - timedelta(minutes=1))
     assert subprocess.run(argv, capture_output=True).returncode == 0
     out = json.loads(Path(dry["outcome_file"]).read_text())
     assert out["outcome"] == "missed"
     assert not (tmp_path / "markers").exists()
-    assert not list(schedule.unit_dir().glob(f"scut-{exp}-*"))     # dry run wrote none
+    assert not list(systemd.unit_dir().glob(f"scut-{exp}-*"))     # dry run wrote none
 
 
 def test_cancel_refuses_a_running_run_unless_stop(tmp_path, exp):
@@ -141,11 +143,11 @@ def test_cancel_refuses_a_running_run_unless_stop(tmp_path, exp):
 
 def test_a_locked_task_set_records_locked(tmp_path, exp):
     tasks = build_sleeper(tmp_path, exp=exp)
-    with submit.task_lock(tasks) as held:
+    with common.task_lock(tasks) as held:
         assert held
         info = schedule_at(tasks, "--at", "+3s")
-        s, _ = wait_for(info["id"], schedule.TERMINAL)
+        s, _ = wait_for(info["id"], outcome.TERMINAL)
     assert s["state"] == "locked"
-    status = schedule._show(f"{info['id']}.service", "ExecMainStatus")
-    assert status["ExecMainStatus"] == str(submit.LOCKED)
+    status = systemd._show(f"{info['id']}.service", "ExecMainStatus")
+    assert status["ExecMainStatus"] == str(common.LOCKED)
     assert not (tmp_path / "markers").exists()

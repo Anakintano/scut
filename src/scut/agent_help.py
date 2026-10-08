@@ -19,7 +19,7 @@ from pathlib import Path
 from loguru import logger
 
 from . import __version__
-from .schedule import Refusal
+from .config import Refusal
 
 SKILL_MARKER = "<!-- managed by scut"
 

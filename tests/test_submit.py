@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from scut.submit import _array_task_count
+from scut.submit.slurm import _array_task_count
 
 
 @pytest.mark.parametrize("job_id, expected", [
@@ -15,3 +15,11 @@ from scut.submit import _array_task_count
 ])
 def test_array_task_count(job_id, expected):
     assert _array_task_count(job_id) == expected
+
+
+def test_run_one_is_picklable():
+    """submitit ships `run_one` to the compute node; a closure would not survive."""
+    import pickle
+
+    from scut.submit import slurm
+    assert pickle.loads(pickle.dumps(slurm.run_one)) is slurm.run_one

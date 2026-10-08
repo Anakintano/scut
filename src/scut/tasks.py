@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import glob
 import itertools
+import json
 import os
 import string
 import sys
@@ -222,3 +223,21 @@ def task_argv(task: dict, wrapper: dict) -> list[str]:
     if task.get("output_envs"):
         argv += ["--output-envs"]
     return argv + ["--"] + list(task["command"])
+
+
+def status_counts(data: dict) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for t in data["tasks"]:
+        counts[t["status"]] = counts.get(t["status"], 0) + 1
+    return counts
+
+
+def status(tasks_path: Path) -> int:
+    data = json.loads(tasks_path.read_text())
+    counts = status_counts(data)
+    total = len(data["tasks"])
+    print(f"{tasks_path}  ({total} tasks, "
+          f"{data.get('variants_per_instance', '?')} variants per input)")
+    for k in sorted(counts):
+        print(f"  {k:12s} {counts[k]:6d}")
+    return 0

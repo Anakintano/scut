@@ -165,3 +165,15 @@ def program_spec(pcfg: dict) -> dict:
     return {"command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
             "parser": None, "redirect": False, "output_envs": False,
             "wrapped": False}
+
+
+class Refusal(Exception):
+    """A request scut will not carry out, with what to do instead.
+
+    Raised rather than ``die``-d so that ``--json`` callers get the remedy as a
+    field instead of having to scrape it from a log line.
+    """
+
+    def __init__(self, message: str, remedy: str | None = None):
+        super().__init__(message)
+        self.message, self.remedy = message, remedy

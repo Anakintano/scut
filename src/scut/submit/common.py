@@ -1,0 +1,60 @@
+"""What the Slurm and local runners share: the lock, atomic persistence, and
+starting one task's process."""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+LOCKED = 3              # exit code: another scut run holds this task set
+
+
+@contextmanager
+def task_lock(tasks_path: Path):
+    """Yield whether this process holds the task set's lock.
+
+    Held for the whole of a local run, and around a Slurm submission, so a
+    scheduled run and a manual ``scut submit`` can never both claim a task.
+    """
+    lock = tasks_path.with_name(tasks_path.name + ".lock")
+    with open(lock, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def pending_tasks(data: dict, limit: int | None = None) -> list[dict]:
+    """The pending tasks in list order, at most `limit` of them."""
+    pending = [t for t in data["tasks"] if t["status"] == "pending"]
+    return pending if limit is None else pending[:limit]
+
+
+def start_one(argv, run_dir, stdout=None) -> subprocess.Popen:
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["EXPERIMENT_RUN_DIR"] = run_dir
+    return subprocess.Popen([os.path.expanduser(argv[0])] + list(argv[1:]),
+                            env=env, stdout=stdout)
+
+
+def persist(data, tasks_path: Path) -> None:
+    """Atomic replace: a crash mid-write must not truncate the task set."""
+    tmp = tasks_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(tasks_path)
+
+
+def write_json(path: Path, obj: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2), encoding="utf-8")
+    tmp.replace(path)

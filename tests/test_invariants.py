@@ -112,7 +112,7 @@ master = ["ihs", "bnc"]
 def test_chunking_never_splits_an_instance_block():
     """`submit` rounds batches down to whole blocks; only the final batch may
     be short."""
-    from scut.submit import CHUNK
+    from scut.submit.slurm import CHUNK
 
     def batch_sizes(n_tasks, group, budget):
         remaining, sizes = n_tasks, []

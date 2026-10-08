@@ -27,9 +27,11 @@ from pathlib import Path
 
 from loguru import logger
 
-from . import __version__, config, nodes, submit as submit_mod, tasks as tasks_mod, version
+from . import __version__, clock, config, nodes, tasks as tasks_mod, version
 from .config import die
-from .schedule import DEFAULT_GRACE, Refusal
+from .config import Refusal
+from .systemd import DEFAULT_GRACE
+from .submit import local, slurm
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -158,45 +160,63 @@ def _flag(name: str) -> str:
     return "--" + name.replace("_", "-")
 
 
-def cmd_submit(args) -> int:
-    from . import schedule
+def _used(args, names) -> list[str]:
+    return [n for n in names if getattr(args, n) not in (None, False)]
 
-    if not args.local:
-        if args.at:
-            raise Refusal("--at schedules a *local* run; it needs --local",
-                          "add --local (Slurm has its own --begin, which scut "
-                          "does not expose)")
-        used = [n for n in _LOCAL_ONLY + _AT_ONLY if getattr(args, n) not in (None, False)]
-        if used:
-            raise Refusal(f"{', '.join(map(_flag, used))} only apply with --local")
-        return submit_mod.submit(_default_tasks_path(args.tasks_path), limit=args.limit)
 
+def _check_slurm_options(args) -> None:
+    if args.at:
+        raise Refusal("--at schedules a *local* run; it needs --local",
+                      "add --local (Slurm has its own --begin, which scut "
+                      "does not expose)")
+    used = _used(args, _LOCAL_ONLY + _AT_ONLY)
+    if used:
+        raise Refusal(f"{', '.join(map(_flag, used))} only apply with --local")
+
+
+def _check_local_options(args) -> None:
     if not args.at:
-        used = [n for n in _AT_ONLY if getattr(args, n) not in (None, False)]
+        used = _used(args, _AT_ONLY)
         if used:
             raise Refusal(f"{', '.join(map(_flag, used))} only apply with --at")
-    jobs = args.jobs or 1
-    if jobs < 1:
+    if (args.jobs or 1) < 1:
         raise Refusal("--jobs must be at least 1")
-    tasks_path = _default_tasks_path(args.tasks_path).resolve()
-
-    if not args.at:                       # run now (or as systemd's ExecStart)
-        until = schedule.parse_when(args.until) if args.until else None
-        not_after = schedule.parse_when(args.not_after) if args.not_after else None
-        return submit_mod.run_local(tasks_path, limit=args.limit, jobs=jobs,
-                                    until=until, not_after=not_after,
-                                    schedule_id=args.schedule_id, json_out=args.json)
-
-    if args.limit is not None:
+    if args.at and args.limit is not None:
         raise Refusal("--limit is not supported with --at",
                       "a scheduled run takes every pending task; use --until to "
                       "bound it by time instead")
-    at = schedule.parse_when(args.at)
+
+
+def cmd_submit(args) -> int:
+    if not args.local:
+        _check_slurm_options(args)
+        return slurm.submit(_default_tasks_path(args.tasks_path), limit=args.limit)
+
+    _check_local_options(args)
+    tasks_path = _default_tasks_path(args.tasks_path).resolve()
+    if args.at:
+        return _schedule_local(args, tasks_path)
+    return _run_local_now(args, tasks_path)
+
+
+def _run_local_now(args, tasks_path: Path) -> int:
+    """Run now -- or as systemd's ExecStart, which sets --not-after/--schedule-id."""
+    until = clock.parse_when(args.until) if args.until else None
+    not_after = clock.parse_when(args.not_after) if args.not_after else None
+    return local.run_local(tasks_path, limit=args.limit, jobs=args.jobs or 1,
+                           until=until, not_after=not_after,
+                           schedule_id=args.schedule_id, json_out=args.json)
+
+
+def _schedule_local(args, tasks_path: Path) -> int:
+    from . import systemd
+    jobs = args.jobs or 1
+    at = clock.parse_when(args.at)
     # A relative or HH:MM --until counts from the start, not from now.
-    until = schedule.parse_when(args.until, base=at) if args.until else None
-    grace = None if args.catch_up else schedule.parse_duration(
-        args.grace or schedule.DEFAULT_GRACE)
-    info = schedule.plan(tasks_path, at=at, until=until, jobs=jobs, grace=grace,
+    until = clock.parse_when(args.until, base=at) if args.until else None
+    grace = None if args.catch_up else clock.parse_duration(
+        args.grace or systemd.DEFAULT_GRACE)
+    info = systemd.plan(tasks_path, at=at, until=until, jobs=jobs, grace=grace,
                          wake=args.wake)
     if args.dry_run:
         units = info.pop("_units")
@@ -207,7 +227,7 @@ def cmd_submit(args) -> int:
             for name in ("service", "timer"):
                 print(f"\n# {info['id']}.{name}\n{units[name]}", end="")
         return 0
-    info = schedule.install(info, check_linger=not args.no_linger_check)
+    info = systemd.install(info, check_linger=not args.no_linger_check)
     info.pop("_units")
     if args.json:
         print(json.dumps(info, indent=2))
@@ -230,9 +250,9 @@ def _print_schedule(info: dict) -> None:
 
 
 def cmd_schedule_list(args) -> int:
-    from . import schedule
+    from . import systemd
     path = Path(args.tasks_path) if args.tasks_path else None
-    found = schedule.list_schedules(path)
+    found = systemd.list_schedules(path)
     if args.json:
         print(json.dumps({"schedules": found}, indent=2))
         return 0
@@ -247,10 +267,10 @@ def cmd_schedule_list(args) -> int:
 
 
 def cmd_schedule_cancel(args) -> int:
-    from . import schedule
+    from . import systemd
     if bool(args.ids) == args.finished:
         raise Refusal("give either schedule IDs or --finished, not both or neither")
-    removed = schedule.cancel(args.ids, finished=args.finished, stop=args.stop)
+    removed = systemd.cancel(args.ids, finished=args.finished, stop=args.stop)
     if args.json:
         print(json.dumps({"cancelled": removed}, indent=2))
     elif not removed:
@@ -277,7 +297,7 @@ def cmd_agent_help(args) -> int:
 
 
 def cmd_status(args) -> int:
-    return submit_mod.status(_default_tasks_path(args.tasks_path))
+    return tasks_mod.status(_default_tasks_path(args.tasks_path))
 
 
 def cmd_nodes(args) -> int:
@@ -307,26 +327,22 @@ def cmd_replay(args) -> int:
     return wrap.main(argv)
 
 
-def build_argparser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="scut", description=(
-        "A tool for researchers whose CV shouldn't read "
-        "'expert in sbatch flags.'"),
-        epilog="AI agents operating scut: run `scut agent-help` first.")
-    p.add_argument("-v", "--verbose", action="store_true")
-    p.add_argument("-V", "--version", action="version", version=f"scut {__version__}")
-    sub = p.add_subparsers(dest="cmd", required=True)
-
+def _add_build_parser(sub) -> None:
     b = sub.add_parser("build", help="config -> a new numbered tasks.json")
     b.add_argument("config", type=Path)
     b.add_argument("-D", dest="defines", action="append", default=[],
                    metavar="KEY=VALUE", help="substitute ${KEY} in the config")
     b.set_defaults(func=cmd_build)
 
+
+def _add_plan_parser(sub) -> None:
     pl = sub.add_parser("plan", help="what will run, without running it")
     pl.add_argument("tasks_path", nargs="?")
     pl.add_argument("--index", type=int, help="show this task instead of the first")
     pl.set_defaults(func=cmd_plan)
 
+
+def _add_submit_parser(sub) -> None:
     s = sub.add_parser("submit", help="submit pending tasks within quota, or run "
                                       "them here (--local), now or later (--at)")
     s.add_argument("tasks_path", nargs="?")
@@ -359,6 +375,8 @@ def build_argparser() -> argparse.ArgumentParser:
     s.add_argument("--schedule-id", help=argparse.SUPPRESS)
     s.set_defaults(func=cmd_submit)
 
+
+def _add_schedule_parser(sub) -> None:
     sc = sub.add_parser("schedule", help="list or cancel scheduled local runs")
     scs = sc.add_subparsers(dest="schedule_cmd", required=True)
     sl = scs.add_parser("list", help="every scut schedule and its state")
@@ -375,6 +393,8 @@ def build_argparser() -> argparse.ArgumentParser:
     scc.add_argument("--json", action="store_true")
     scc.set_defaults(func=cmd_schedule_cancel)
 
+
+def _add_agent_help_parser(sub) -> None:
     ah = sub.add_parser("agent-help", help="operating instructions for an AI agent "
                                            "driving scut")
     ah.add_argument("--json", action="store_true")
@@ -382,10 +402,14 @@ def build_argparser() -> argparse.ArgumentParser:
                     help="install a Claude Code skill that points agents here")
     ah.set_defaults(func=cmd_agent_help)
 
+
+def _add_status_parser(sub) -> None:
     st = sub.add_parser("status", help="task counts by status")
     st.add_argument("tasks_path", nargs="?")
     st.set_defaults(func=cmd_status)
 
+
+def _add_nodes_parser(sub) -> None:
     n = sub.add_parser("nodes", help="join sacct: which node ran each task")
     n.add_argument("tasks_path", nargs="?")
     n.add_argument("-o", "--output", type=Path, default=None)
@@ -393,6 +417,8 @@ def build_argparser() -> argparse.ArgumentParser:
                    help="read sacct output from a file instead of invoking it")
     n.set_defaults(func=cmd_nodes)
 
+
+def _add_run_parser(sub) -> None:
     r = sub.add_parser("run", help="run one command under the wrapper (debugging)")
     r.add_argument("--parser")
     r.add_argument("--redir", action="store_true")
@@ -402,12 +428,38 @@ def build_argparser() -> argparse.ArgumentParser:
     r.add_argument("cmd", nargs=argparse.REMAINDER)
     r.set_defaults(func=cmd_run)
 
+
+def _add_replay_parser(sub) -> None:
     rp = sub.add_parser("replay", help="re-parse already-captured output")
     rp.add_argument("--parser", required=True)
     rp.add_argument("--run-dir")
     rp.add_argument("--root")
     rp.set_defaults(func=cmd_replay)
 
+
+_SUBCOMMANDS = (
+    _add_build_parser,
+    _add_plan_parser,
+    _add_submit_parser,
+    _add_schedule_parser,
+    _add_agent_help_parser,
+    _add_status_parser,
+    _add_nodes_parser,
+    _add_run_parser,
+    _add_replay_parser,
+)
+
+
+def build_argparser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="scut", description=(
+        "A tool for researchers whose CV shouldn't read "
+        "'expert in sbatch flags.'"),
+        epilog="AI agents operating scut: run `scut agent-help` first.")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("-V", "--version", action="version", version=f"scut {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for add_subcommand in _SUBCOMMANDS:
+        add_subcommand(sub)
     return p
 
 

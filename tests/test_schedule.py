@@ -1,7 +1,7 @@
 """Local runs now and later: time parsing, unit files, state, and the runner.
 
 Nothing here touches the real systemd: every ``systemctl``/``loginctl`` call
-goes through ``schedule._run``, which these tests replace.  The real thing is
+goes through ``systemd._run``, which these tests replace.  The real thing is
 exercised by ``test_schedule_systemd.py``, opt-in.  The local runs below are
 real, though, against the fixture program in ``tests/fixtures/sleeper``.
 """
@@ -16,8 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from scut import agent_help, cli, schedule, submit
-from scut.schedule import Refusal
+from scut import agent_help, cli, systemd
+from scut import clock
+from scut.submit import common, local, outcome
+from scut.config import Refusal
 
 SLEEPER = Path(__file__).parent / "fixtures" / "sleeper"
 PARSER = Path(__file__).parent.parent / "src" / "scut" / "parsers" / "loguru_evt.py"
@@ -56,24 +58,24 @@ def events_of(task: dict) -> list[dict]:
     ("2026-10-03T01:00:00+02:00", datetime(2026, 10, 3, 1, 0, tzinfo=TZ)),
 ])
 def test_parse_when(text, expected):
-    assert schedule.parse_when(text, base=BASE) == expected
+    assert clock.parse_when(text, base=BASE) == expected
 
 
 def test_parse_when_naive_iso_is_local():
-    assert schedule.parse_when("2030-01-01T00:00").utcoffset() is not None
+    assert clock.parse_when("2030-01-01T00:00").utcoffset() is not None
 
 
 @pytest.mark.parametrize("bad", ["tomorrow", "+5x", "25:00", "+"])
 def test_parse_when_refuses_nonsense(bad):
     with pytest.raises(Refusal):
-        schedule.parse_when(bad, base=BASE)
+        clock.parse_when(bad, base=BASE)
 
 
 def test_parse_duration():
-    assert schedule.parse_duration("0s") == timedelta(0)
-    assert schedule.parse_duration("15m") == timedelta(minutes=15)
+    assert clock.parse_duration("0s") == timedelta(0)
+    assert clock.parse_duration("15m") == timedelta(minutes=15)
     with pytest.raises(Refusal):
-        schedule.parse_duration("15 minutes")
+        clock.parse_duration("15 minutes")
 
 
 # --------------------------------------------------------------------------
@@ -83,15 +85,15 @@ def test_parse_duration():
 def test_render_units():
     tasks = Path("/data/my exp/experiments/3/tasks.json")
     at = BASE.replace(hour=22, minute=0)
-    argv = schedule.exec_argv(tasks, "scut-x-v3-20261002T220000", jobs=4,
+    argv = systemd.exec_argv(tasks, "scut-x-v3-20261002T220000", jobs=4,
                               until=at + timedelta(hours=8), not_after=at + timedelta(minutes=15),
                               python="/venv/bin/python")
-    service, timer = schedule.render_units(
+    service, timer = systemd.render_units(
         "scut-x-v3-20261002T220000", tasks, at=at, argv=argv,
         until=at + timedelta(hours=8), wake=True, cwd="/data/my exp",
         path_env="/venv/bin:/usr/bin:/odd%dir")
     lines = service.splitlines()
-    assert lines[0] == schedule.MARKER
+    assert lines[0] == systemd.MARKER
     assert ('ExecStart=/venv/bin/python -m scut.cli submit --local '
             '"/data/my exp/experiments/3/tasks.json" --jobs 4 '
             '--schedule-id scut-x-v3-20261002T220000 '
@@ -115,7 +117,7 @@ def test_render_units():
 
 
 def test_make_id_is_unit_name_safe():
-    sid = schedule.make_id("my exp/1.2", Path("/e/7/tasks.json"), BASE)
+    sid = systemd.make_id("my exp/1.2", Path("/e/7/tasks.json"), BASE)
     assert sid == "scut-my_exp_1_2-v7-20261002T201500"
 
 
@@ -123,7 +125,7 @@ def test_make_id_is_unit_name_safe():
 # state, and talking to a fake systemd
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("outcome, service, timer, state", [
+@pytest.mark.parametrize("recorded, service, timer, state", [
     (None, {}, {"NextElapseUSecRealtime": "Fri 2026-10-02 22:00:00 CEST"}, "scheduled"),
     (None, {"ActiveState": "active"}, {}, "running"),
     ({"outcome": "running"}, {"ActiveState": "active"}, {}, "running"),
@@ -132,8 +134,8 @@ def test_make_id_is_unit_name_safe():
     ({"outcome": "missed"}, {}, {}, "missed"),
     (None, {"ActiveState": "inactive"}, {"NextElapseUSecRealtime": ""}, "missed"),
 ])
-def test_derive_state(outcome, service, timer, state):
-    assert schedule.derive_state(outcome, service, timer) == state
+def test_derive_state(recorded, service, timer, state):
+    assert outcome.derive_state(recorded, service, timer) == state
 
 
 class FakeSystemd:
@@ -160,69 +162,69 @@ class FakeSystemd:
 @pytest.fixture
 def fake_systemd(tmp_path, monkeypatch):
     fake = FakeSystemd()
-    monkeypatch.setattr(schedule, "_run", fake)
+    monkeypatch.setattr(systemd, "_run", fake)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     return fake
 
 
 def _plan(tasks, **kw):
-    at = schedule.now() + timedelta(hours=1)
-    return schedule.plan(tasks, at=at, until=None, jobs=1,
+    at = clock.now() + timedelta(hours=1)
+    return systemd.plan(tasks, at=at, until=None, jobs=1,
                          grace=timedelta(minutes=15), wake=False, **kw)
 
 
 def test_install_list_cancel_roundtrip(tmp_path, fake_systemd):
     tasks = build_sleeper(tmp_path)
-    info = schedule.install(_plan(tasks))
-    assert (schedule.unit_dir() / f"{info['id']}.timer").exists()
+    info = systemd.install(_plan(tasks))
+    assert (systemd.unit_dir() / f"{info['id']}.timer").exists()
     assert ["systemctl", "--user", "enable", "--now", f"{info['id']}.timer"] \
         in fake_systemd.calls
 
-    [s] = schedule.list_schedules()
+    [s] = systemd.list_schedules()
     assert s["id"] == info["id"] and s["state"] == "scheduled"
     assert s["tasks_path"] == str(tasks) and s["counts"] == {"pending": 4}
 
-    assert schedule.cancel([info["id"]])[0]["removed"]
-    assert not list(schedule.unit_dir().glob("scut-*"))
+    assert systemd.cancel([info["id"]])[0]["removed"]
+    assert not list(systemd.unit_dir().glob("scut-*"))
 
 
 def test_duplicate_schedule_is_refused(tmp_path, fake_systemd):
     tasks = build_sleeper(tmp_path)
     info = _plan(tasks)
-    schedule.install(dict(info))
+    systemd.install(dict(info))
     with pytest.raises(Refusal, match="already exists"):
-        schedule.install(dict(info))
+        systemd.install(dict(info))
 
 
 def test_no_linger_is_refused_with_remedy(tmp_path, fake_systemd):
     fake_systemd.linger = "no"
     tasks = build_sleeper(tmp_path)
     with pytest.raises(Refusal) as e:
-        schedule.install(_plan(tasks))
+        systemd.install(_plan(tasks))
     assert "enable-linger" in (e.value.remedy or "")
-    assert not list(schedule.unit_dir().glob("scut-*"))
-    schedule.install(_plan(tasks), check_linger=False)       # explicit override works
+    assert not list(systemd.unit_dir().glob("scut-*"))
+    systemd.install(_plan(tasks), check_linger=False)       # explicit override works
 
 
 def test_cancel_refuses_a_running_schedule_without_stop(tmp_path, fake_systemd):
     tasks = build_sleeper(tmp_path)
-    info = schedule.install(_plan(tasks))
+    info = systemd.install(_plan(tasks))
     fake_systemd.active.add(f"{info['id']}.service")
     with pytest.raises(Refusal) as e:
-        schedule.cancel([info["id"]])
+        systemd.cancel([info["id"]])
     assert "--stop" in (e.value.remedy or "")
-    schedule.cancel([info["id"]], stop=True)
+    systemd.cancel([info["id"]], stop=True)
     assert ["systemctl", "--user", "stop", f"{info['id']}.service"] in fake_systemd.calls
 
 
 def test_plan_refuses_the_past_and_an_inverted_window(tmp_path):
     tasks = build_sleeper(tmp_path)
-    t = schedule.now()
+    t = clock.now()
     with pytest.raises(Refusal, match="not in the future"):
-        schedule.plan(tasks, at=t - timedelta(seconds=1), until=None, jobs=1,
+        systemd.plan(tasks, at=t - timedelta(seconds=1), until=None, jobs=1,
                       grace=None, wake=False)
     with pytest.raises(Refusal, match="not after"):
-        schedule.plan(tasks, at=t + timedelta(hours=1), until=t + timedelta(minutes=5),
+        systemd.plan(tasks, at=t + timedelta(hours=1), until=t + timedelta(minutes=5),
                       jobs=1, grace=None, wake=False)
 
 
@@ -285,14 +287,14 @@ def test_local_run_records_done_failed_and_timestamps(tmp_path, capsys):
 def test_jobs_run_in_parallel(tmp_path):
     tasks = build_sleeper(tmp_path, seconds=2)
     t0 = time.monotonic()
-    submit.run_local(tasks, jobs=4)
+    local.run_local(tasks, jobs=4)
     elapsed = time.monotonic() - t0
     assert elapsed < 5, f"4 x 2 s tasks with --jobs 4 took {elapsed:.1f} s: not parallel"
 
 
 def test_until_cuts_off_tasks_back_to_pending(tmp_path):
     tasks = build_sleeper(tmp_path, seconds=30)
-    code = submit.run_local(tasks, jobs=2, until=schedule.now() + timedelta(seconds=4))
+    code = local.run_local(tasks, jobs=2, until=clock.now() + timedelta(seconds=4))
     assert code == 0
     ts = tasks_of(tasks)
     assert [t["status"] for t in ts] == ["pending"] * 4
@@ -313,10 +315,10 @@ def assert_terminated_cleanly(cut: list[dict]) -> None:
 
 def test_not_after_in_the_past_records_missed_and_runs_nothing(tmp_path):
     tasks = build_sleeper(tmp_path)
-    code = submit.run_local(tasks, not_after=schedule.now() - timedelta(seconds=1),
+    code = local.run_local(tasks, not_after=clock.now() - timedelta(seconds=1),
                             schedule_id="scut-test-missed")
     assert code == 0
-    out = json.loads(schedule.outcome_path(tasks, "scut-test-missed").read_text())
+    out = json.loads(outcome.path(tasks, "scut-test-missed").read_text())
     assert out["outcome"] == "missed"
     assert not (tmp_path / "markers").exists()
     assert all(t["status"] == "pending" for t in tasks_of(tasks))
@@ -324,11 +326,11 @@ def test_not_after_in_the_past_records_missed_and_runs_nothing(tmp_path):
 
 def test_a_locked_task_set_is_not_run(tmp_path):
     tasks = build_sleeper(tmp_path)
-    with submit.task_lock(tasks) as held:
+    with common.task_lock(tasks) as held:
         assert held
-        code = submit.run_local(tasks, schedule_id="scut-test-locked")
-    assert code == submit.LOCKED
-    out = json.loads(schedule.outcome_path(tasks, "scut-test-locked").read_text())
+        code = local.run_local(tasks, schedule_id="scut-test-locked")
+    assert code == common.LOCKED
+    out = json.loads(outcome.path(tasks, "scut-test-locked").read_text())
     assert out["outcome"] == "locked"
     assert not (tmp_path / "markers").exists()
 
@@ -339,7 +341,7 @@ def test_a_locked_task_set_is_not_run(tmp_path):
 
 def test_agent_help_documents_every_state():
     text = agent_help.text()
-    missing = [s for s in schedule.STATES if f"`{s}`" not in text]
+    missing = [s for s in outcome.STATES if f"`{s}`" not in text]
     assert not missing, f"agent_help.md does not document state(s) {missing}"
 
 
