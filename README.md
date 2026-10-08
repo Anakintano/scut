@@ -273,7 +273,7 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 67 tests, ~9 s
+uv sync && uv run pytest    # 67 tests, ~9 s
 SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
                                                 # manager (creates and removes timers), ~35 s
 ```

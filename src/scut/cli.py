@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -47,6 +48,32 @@ def _default_tasks_path(explicit) -> Path:
         "pass the path explicitly, or run `scut build` first")
 
 
+def _source_commit() -> str | None:
+    """``git describe`` of the checkout scut is imported from, or ``None``.
+
+    In an editable checkout (``uv run scut`` on a branch) ``__version__`` is
+    frozen at the last ``uv sync`` and goes stale as commits land; this is the
+    ground truth for what code built a campaign.  An installed (non-editable)
+    scut is not a work tree, and its ``__version__`` is already exact.
+    """
+    pkg = Path(__file__).resolve().parent
+
+    def git(*argv: str) -> str | None:
+        try:
+            done = subprocess.run(["git", "-C", str(pkg), *argv],
+                                  capture_output=True, text=True, check=False)
+        except FileNotFoundError:           # no git on this machine
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    toplevel = git("rev-parse", "--show-toplevel")
+    # Installed inside *someone else's* repo (a project .venv): their commit,
+    # not ours, so record nothing rather than something wrong.
+    if toplevel is None or Path(toplevel).resolve() / "src" / "scut" != pkg:
+        return None
+    return git("describe", "--tags", "--dirty", "--always")
+
+
 def cmd_build(args) -> int:
     cfg, variables = config.load(args.config, args.defines)
 
@@ -61,6 +88,7 @@ def cmd_build(args) -> int:
     tasks_path.write_text(json.dumps({
         "source_config": str(args.config),
         "scut_version": __version__,
+        "scut_source": _source_commit(),
         "variables": variables,
         "slurm": cfg["slurm"],
         "resource_limits": cfg["resource_limits"],
@@ -95,6 +123,8 @@ def cmd_plan(args) -> int:
 
     print(f"{path}")
     print(f"  scut            {data.get('scut_version', '?')}")
+    if data.get("scut_source"):
+        print(f"  scut source     {data['scut_source']}")
     print(f"  tasks           {len(task_list)}")
     print(f"  per input       {data.get('variants_per_instance', '?')} variants")
     inputs = len(task_list) // max(1, data.get("variants_per_instance", 1))
