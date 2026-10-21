@@ -25,6 +25,7 @@ from pathlib import Path
 from loguru import logger
 
 from ..config import die
+from ..products import reconcile
 from ..tasks import task_argv
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
@@ -95,6 +96,11 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
     wrapper = {"wrapper_python": data["wrapper_python"],
                "wrapper_path": data["wrapper_path"]}
+
+    # Tasks whose wrapper has finished leave `submitted` here, from their
+    # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)
+    if reconcile(data):
+        persist(data, tasks_path)
 
     remaining = pending_tasks(data, limit)
     if not remaining:

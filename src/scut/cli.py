@@ -6,14 +6,16 @@ Verbs, in the order a campaign uses them::
     scut plan                                    # what it will run, without running it
     scut submit                                  # into the queue, within quota
     scut status                                  # how far along
+    scut collect --into corpus/                  # produced files, uniquely named
     scut nodes                                   # which node ran what
     scut replay --root experiments/latest        # re-parse captured output
 
     scut submit --local --at 22:00 --until 07:30 --jobs 8   # here, later
+    scut build sweep.toml --extend experiments/3/tasks.json # more inputs, same campaign
     scut schedule list                           # what is scheduled, and how it went
     scut agent-help                              # the operating manual for agents
 
-``build``/``plan``/``submit``/``status``/``nodes`` default to
+``plan``/``submit``/``status``/``nodes``/``collect`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
 one you almost always mean.
 """
@@ -78,6 +80,17 @@ def _source_commit() -> str | None:
 
 def cmd_build(args) -> int:
     cfg, variables = config.load(args.config, args.defines)
+    if args.extend:
+        from . import extend
+        result = extend.extend(args.extend, cfg, variables, args.config,
+                               allow_new_arms=args.allow_new_arms)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        logger.success(f"added {result['added']} task(s) to {result['tasks_path']} "
+                       f"({result['total']} in all)")
+        return 0
+    if args.allow_new_arms:
+        raise Refusal("--allow-new-arms only applies with --extend")
 
     experiment_root = Path(cfg["experiment_root"])
     experiment_root.mkdir(parents=True, exist_ok=True)
@@ -105,6 +118,9 @@ def cmd_build(args) -> int:
     }, indent=2))
 
     version.update_latest_symlink(experiment_root, version_dir)
+    if args.json:
+        print(json.dumps({"tasks_path": str(tasks_path), "added": len(task_list),
+                          "total": len(task_list)}, indent=2))
     logger.success(f"wrote {len(task_list)} tasks to {tasks_path}  "
                    f"(experiment_root/latest -> {version_dir.name})")
     return 0
@@ -297,7 +313,22 @@ def cmd_agent_help(args) -> int:
 
 
 def cmd_status(args) -> int:
-    return tasks_mod.status(_default_tasks_path(args.tasks_path))
+    return tasks_mod.status(_default_tasks_path(args.tasks_path), json_out=args.json)
+
+
+def cmd_collect(args) -> int:
+    from . import products
+    result = products.collect(_default_tasks_path(args.tasks_path), into=args.into,
+                              product=args.product, suffix=args.suffix,
+                              link=args.link, replace=args.replace)
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0
+    print(f"{result['product']} -> {result['into']}: {result['collected']} collected, "
+          f"{result['skipped']} already there, {len(result['not_produced'])} not produced")
+    for tid in result["changed_since_outcome"]:
+        print(f"  changed since its outcome was recorded, not collected: {tid}")
+    return 0
 
 
 def cmd_nodes(args) -> int:
@@ -315,6 +346,8 @@ def cmd_run(args) -> int:
         argv += ["--redir"]
     if args.output_envs:
         argv += ["--output-envs"]
+    for product in args.products:
+        argv += ["--product", product]
     if args.run_dir:
         argv += ["--run-dir", args.run_dir]
     return wrap.main(argv + ["--"] + args.cmd)
@@ -332,6 +365,13 @@ def _add_build_parser(sub) -> None:
     b.add_argument("config", type=Path)
     b.add_argument("-D", dest="defines", action="append", default=[],
                    metavar="KEY=VALUE", help="substitute ${KEY} in the config")
+    b.add_argument("--extend", type=Path, metavar="TASKS",
+                   help="append only the new tasks to this campaign instead of "
+                        "making a new one")
+    b.add_argument("--allow-new-arms", action="store_true",
+                   help="with --extend: also accept new factor levels or programs "
+                        "for inputs the campaign already has")
+    b.add_argument("--json", action="store_true")
     b.set_defaults(func=cmd_build)
 
 
@@ -406,7 +446,23 @@ def _add_agent_help_parser(sub) -> None:
 def _add_status_parser(sub) -> None:
     st = sub.add_parser("status", help="task counts by status")
     st.add_argument("tasks_path", nargs="?")
+    st.add_argument("--json", action="store_true")
     st.set_defaults(func=cmd_status)
+
+
+def _add_collect_parser(sub) -> None:
+    from .products import LINK_MODES
+    c = sub.add_parser("collect", help="place every produced task's product in one "
+                                       "directory, uniquely named")
+    c.add_argument("tasks_path", nargs="?")
+    c.add_argument("--product", help="which declared product (default: the only one)")
+    c.add_argument("--into", type=Path, required=True, metavar="DIR")
+    c.add_argument("--suffix", default="", help="appended to each name, e.g. .fzn")
+    c.add_argument("--link", choices=LINK_MODES, default="hard")
+    c.add_argument("--replace", action="store_true",
+                   help="overwrite a collected file whose content has changed")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(func=cmd_collect)
 
 
 def _add_nodes_parser(sub) -> None:
@@ -425,6 +481,7 @@ def _add_run_parser(sub) -> None:
     r.add_argument("--output-envs", action="store_true",
                    help="also dump the environment to env.txt")
     r.add_argument("--run-dir")
+    r.add_argument("--product", dest="products", action="append", default=[])
     r.add_argument("cmd", nargs=argparse.REMAINDER)
     r.set_defaults(func=cmd_run)
 
@@ -444,6 +501,7 @@ _SUBCOMMANDS = (
     _add_schedule_parser,
     _add_agent_help_parser,
     _add_status_parser,
+    _add_collect_parser,
     _add_nodes_parser,
     _add_run_parser,
     _add_replay_parser,

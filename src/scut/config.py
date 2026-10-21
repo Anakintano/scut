@@ -133,6 +133,15 @@ def validate(cfg: dict, config_path) -> None:
         if current and not isinstance(pcfg["command"], list):
             die(f"[program.{pname}].command must be a list of tokens, not a string — "
                 f"scut never runs anything through a shell")
+        products = pcfg.get("products", [])
+        if not isinstance(products, list) or not all(
+                isinstance(p, str) and p and not Path(p).is_absolute()
+                and ".." not in Path(p).parts for p in products):
+            die(f"[program.{pname}].products must be a list of file names relative "
+                f"to the run dir (no absolute paths, no `..`)")
+        if legacy and products:
+            die(f"[program.{pname}] declares `products` with the legacy schema; scut "
+                f"does not run that wrapper, so it cannot check them — use `command`")
         if legacy:
             logger.warning(
                 f"[program.{pname}] uses the legacy `binary`/`arguments` schema. "
@@ -161,10 +170,13 @@ def program_spec(pcfg: dict) -> dict:
                 # never need it.  Turn it on for the campaign where "it worked
                 # on my node and not on that one" is the question.
                 "output_envs": bool(pcfg.get("output_envs", False)),
+                # Files the run must leave in its run dir to count as
+                # `produced`; checked by the wrapper after exit.
+                "products": list(pcfg.get("products", [])),
                 "wrapped": True}
     return {"command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
             "parser": None, "redirect": False, "output_envs": False,
-            "wrapped": False}
+            "products": [], "wrapped": False}
 
 
 class Refusal(Exception):

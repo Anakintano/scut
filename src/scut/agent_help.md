@@ -6,7 +6,8 @@ actions verifiable and resumable.
 
 ## Always
 
-- Pass `--json` to `submit --local`, `schedule list` and `schedule cancel`. Stdout is
+- Pass `--json` to `build`, `submit --local`, `status`, `collect`, `schedule list` and
+  `schedule cancel`. Stdout is
   then exactly one JSON object and logs go to stderr. On a refusal the object is
   `{"error": ..., "remedy": ...}` and the exit code is 1. Act on `remedy`; do not try
   to work around the refusal.
@@ -72,9 +73,30 @@ re-runs a `done` one.
 - **The systemd user manager is not reachable.** You are probably not in a login
   session on that machine. Tell the user.
 
+## Products, extending, collecting
+
+- A program with `products = [...]` in its config is **`produced`** when it exited 0, was
+  not signalled, and left every product non-empty in its run dir. It is a field next to
+  `status`: `done` alone means only "exit 0". Report `produced` counts from
+  `scut status --json` (`{counts, produced}`) when the user cares about outputs.
+- `scut collect TASKS --product NAME --into DIR [--suffix .ext] --json` places the produced
+  files under unique names. Run it as often as you like, including while the campaign
+  runs. Report `not_produced`, the inputs that never made it, so the denominator stays
+  honest. A refusal means a collected file would change; pass `--replace` only if the user
+  agrees that whoever consumed the old file is fine.
+- `scut build CONFIG -D... --extend TASKS --json` adds new inputs to an existing campaign
+  and returns `{added, total}`. Use the **same** `-D` values as the original build, except
+  those that only widen an input glob. A refusal names the first task that would change.
+  Do not work around it with a fresh build unless the user wants a separate campaign.
+  Never add `--allow-new-arms` without asking: it puts new factor levels on a different
+  schedule from the old ones.
+- On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
+  their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+
 ## Where things are
 
 - Outcome of a schedule: `<version_dir>/schedules/<id>.json`
 - Its log: `<version_dir>/schedules/<id>.log`
 - Per-task state and timestamps: `tasks.json`
 - Per-run output: `run_dir/{stdout,stderr,events/}`
+- Per-run outcome (exit code, signal, products, `produced`): `run_dir/outcome.json`

@@ -40,6 +40,7 @@ from pathlib import Path
 from loguru import logger
 
 from .. import clock
+from ..products import produced_from, read_outcome
 from ..tasks import task_argv
 from . import outcome
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
@@ -193,6 +194,9 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                     t["exit_code"] = code
                     t.pop("interrupted", None)
                     counts["done" if code == 0 else "failed"] += 1
+                if t.get("products"):
+                    t["produced"] = (t["status"] == "done" and
+                                     produced_from(code, read_outcome(t["run_dir"])))
                 persist(data, tasks_path)
             if not finished:
                 time.sleep(POLL_SECONDS)     # idle tick; the only place we wait
