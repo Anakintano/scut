@@ -51,7 +51,7 @@ def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subproc
     env["EXPERIMENT_RUN_DIR"] = run_dir
     return subprocess.Popen(
         # Not Path(): it would turn ./prog into prog, a $PATH lookup.
-        [os.path.expanduser(argv[0])] + list(argv[1:]),  # noqa: PTH111 -- see above
+        [os.path.expanduser(argv[0]), *list(argv[1:])],  # noqa: PTH111 -- see above
         env=env,
         stdout=stdout,
         start_new_session=own_group,

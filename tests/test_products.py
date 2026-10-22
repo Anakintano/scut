@@ -379,7 +379,7 @@ def test_extend_refuses_new_arms_unless_allowed(tmp_path, capsys):
     assert "--allow-new-arms" in out["remedy"]
     assert "extensions" not in json.loads(tasks.read_text())
 
-    code, out = json_out(capsys, argv + ["--allow-new-arms"])
+    code, out = json_out(capsys, [*argv, "--allow-new-arms"])
     assert code == 0
     assert out["added"] == 2
     data = json.loads(tasks.read_text())
@@ -452,7 +452,7 @@ def test_collect_is_safe_while_running_and_idempotent(tmp_path, capsys):
     code, out = json_out(capsys, collect)
     assert code == 1
     assert "--replace" in out["remedy"]
-    code, out = json_out(capsys, collect + ["--replace"])
+    code, out = json_out(capsys, [*collect, "--replace"])
     assert code == 0
     assert out["collected"] == 1
     assert (corpus / "cases" / "a.out").read_text() == "v2\n"

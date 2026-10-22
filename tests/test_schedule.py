@@ -361,7 +361,7 @@ def test_dry_run_json_changes_nothing(tmp_path, capsys, fake_systemd):
 )
 def test_flag_combinations_are_refused(tmp_path, argv):
     tasks = build_sleeper(tmp_path)
-    assert cli.main(argv + [str(tasks)]) == 1
+    assert cli.main([*argv, str(tasks)]) == 1
 
 
 # --------------------------------------------------------------------------

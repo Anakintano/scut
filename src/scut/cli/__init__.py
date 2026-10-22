@@ -412,7 +412,7 @@ def cmd_run(args) -> int:
         argv += ["--product", product]
     if args.run_dir:
         argv += ["--run-dir", args.run_dir]
-    return wrap.main(argv + ["--"] + args.cmd)
+    return wrap.main([*argv, "--", *args.cmd])
 
 
 def cmd_replay(args) -> int:

@@ -287,7 +287,7 @@ def program_spec(pcfg: dict) -> dict:
             "wrapped": True,
         }
     return {
-        "command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
+        "command": [pcfg["binary"], *list(pcfg.get("arguments", []))],
         "parser": None,
         "redirect": False,
         "output_envs": False,

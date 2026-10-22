@@ -156,7 +156,7 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
                     # path are appended, which is the contract every existing
                     # experiment program was written against.
                     if not any("${input}" in t or "$input" in t for t in spec["command"]):
-                        command = command + [kind, fpath]
+                        command = [*command, kind, fpath]
 
                     parts = [pname] + ([slug] if slug else []) + [iname, str(name)]
                     tasks.append(
@@ -246,7 +246,7 @@ def task_argv(task: dict, wrapper: dict) -> list[str]:
         argv += ["--output-envs"]
     for product in task.get("products", []):
         argv += ["--product", product]
-    return argv + ["--"] + list(task["command"])
+    return [*argv, "--", *list(task["command"])]
 
 
 def status_counts(data: dict) -> dict[str, int]:
