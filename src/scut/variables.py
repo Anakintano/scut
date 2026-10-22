@@ -25,6 +25,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import string
 import sys
 import tomllib
 from pathlib import Path
@@ -115,16 +116,55 @@ def normalise(value: str) -> str:
     return value
 
 
-def prompt_for(names: list[str], context: dict[str, str], *, input_fn=None) -> dict[str, str]:
-    """Ask for each name in turn.  `context` maps a name to where it is used."""
+BOLD, RESET = "\033[1m", "\033[0m"
+
+
+def style_enabled() -> bool:
+    """Bold only on a real terminal, and not if the user opted out of styling."""
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    try:
+        return sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def emphasise(line: str, name: str, on: str, off: str) -> str:
+    """`line` with every ``${name}``/``$name`` wrapped in `on`/`off`.
+
+    Uses `string.Template`'s own pattern, so ``$$name`` (a literal dollar) and
+    other names that merely start with `name` are left alone.
+    """
+    out, last = [], 0
+    for m in string.Template.pattern.finditer(line):
+        if (m.group("named") or m.group("braced")) == name:
+            out += [line[last:m.start()], on, m.group(0), off]
+            last = m.end()
+    return "".join(out) + line[last:]
+
+
+def prompt_for(names: list[str], context: dict[str, tuple[str, str]], *,
+               input_fn=None) -> dict[str, str]:
+    """Ask for each name in turn.  `context` maps a name to (``file:line``,
+    the text of that line), to show where it is used."""
     values: dict[str, str] = {}
-    with _path_completion(enabled=input_fn is None):
+    with _path_completion(enabled=input_fn is None) as completion:
         ask = input_fn or input
+        on, off = ("", "")
+        if style_enabled():
+            on, off = BOLD, RESET
+            if completion.rl is not None:
+                # readline (GNU or libedit) counts escape bytes as printed columns
+                # unless fenced in \001..\002, and then misplaces the cursor.
+                on, off = f"\001{on}\002", f"\001{off}\002"
         for name in names:
-            hint = f"  ({context[name]})" if name in context else ""
+            hint = ""
+            if name in context:
+                where, line = context[name]
+                hint = f"  ({where}: {emphasise(line, name, on, off)})"
             while True:
                 try:
-                    raw = ask(f"${{{name}}}{hint}: ").strip()
+                    raw = ask(f"{on}${{{name}}}{off}{hint}: ").strip()
                 except (EOFError, KeyboardInterrupt):
                     print(file=sys.stderr)
                     die("aborted at the prompt; nothing was stored")

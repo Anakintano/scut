@@ -163,8 +163,8 @@ def load(config_path: Path, defines: list[str], *, interactive: bool = False,
     missing = missing_names(raw, variables)
     if missing and interactive and vars_mod.interactive_available():
         lines = raw.splitlines()
-        context = {n: f"{config_path.name}:{referenced[n]}: "
-                      f"{lines[referenced[n] - 1].strip()}" for n in missing}
+        context = {n: (f"{config_path.name}:{referenced[n]}",
+                       lines[referenced[n] - 1].strip()) for n in missing}
         prompted = vars_mod.prompt_for(missing, context, input_fn=input_fn)
         variables.update(prompted)
         sources.update({k: "prompt" for k in prompted})

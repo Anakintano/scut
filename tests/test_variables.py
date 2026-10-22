@@ -70,6 +70,24 @@ def stored(cfg: Path) -> dict:
     return variables.load_stored(cfg)
 
 
+def test_emphasise_marks_only_that_name():
+    line = '$data ${data}/x ${database} $$data ${datum}'
+    assert variables.emphasise(line, "data", "<", ">") == \
+        '<$data> <${data}>/x ${database} $$data ${datum}'
+
+
+def test_prompt_is_bold_on_a_terminal(project, monkeypatch):
+    tmp, cfg = project
+    monkeypatch.setattr(variables, "style_enabled", lambda: True)
+    ans = Answers(monkeypatch, str(tmp / "data"), "hello")
+    build(cfg, f"-Droot={tmp}")
+    # The \001..\002 fences around the codes are readline's, never printed.
+    prompt = ans.prompts[0].replace("\001", "").replace("\002", "")
+    b, r = variables.BOLD, variables.RESET
+    assert prompt.startswith(f"{b}${{data}}{r}  (sweep.toml:5: ")
+    assert f'"path|{b}${{data}}{r}/**/*.dzn"' in prompt
+
+
 def test_prompts_in_file_order_and_stores_only_typed_values(project, monkeypatch):
     tmp, cfg = project
     ans = Answers(monkeypatch, str(tmp / "data"), "hello")
