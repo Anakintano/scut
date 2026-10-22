@@ -29,6 +29,7 @@ every declared ``--product`` non-empty in the run dir".  A killed run is never
 ``produced``, whatever it left lying around, which is why programs need no
 write-to-temp-then-rename of their own.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -61,13 +62,13 @@ class Context:
         # reused across every run of a ``replay --root`` sweep -- state kept on
         # the module would leak from one run into the next.
         self.state = None
-        self.killed_by = None        # the signal forwarded to the child, if any
+        self.killed_by = None  # the signal forwarded to the child, if any
 
     def _init_events_file(self):
         events_dir = self.run_dir / "events"
         events_dir.mkdir(parents=True, exist_ok=True)
         path = events_dir / f"events-{int(self.start_time)}.jsonl"
-        return open(path, "a", buffering=1)      # line-buffered: see module docstring
+        return open(path, "a", buffering=1)  # line-buffered: see module docstring
 
     def emit(self, event: dict) -> None:
         event = dict(event)
@@ -139,11 +140,12 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         try:
             signal.signal(sig, forward)
         except (ValueError, AttributeError, OSError):
-            pass                                  # not all platforms have SIGXCPU
+            pass  # not all platforms have SIGXCPU
 
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, bufsize=1, text=True)
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1, text=True
+        )
         _call(parser, "on_start", ctx)
 
         # Both are PIPEs, so neither is None; the assert is for the type
@@ -167,7 +169,7 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         while sel.get_map():
             for key, _ in sel.select():
                 stream = key.fileobj
-                line = stream.readline()          # type: ignore[union-attr]
+                line = stream.readline()  # type: ignore[union-attr]
                 if not line:
                     sel.unregister(stream)
                     continue
@@ -188,8 +190,14 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         # (and still waits, correctly, if a grandchild held the pipes open).
         code = proc.wait()
         _call(parser, "on_exit", ctx, code)
-        ctx.emit({"type": "meta", "source": "live", "exit_code": code,
-                  **({"killed_by": forwarded["signal"]} if forwarded else {})})
+        ctx.emit(
+            {
+                "type": "meta",
+                "source": "live",
+                "exit_code": code,
+                **({"killed_by": forwarded["signal"]} if forwarded else {}),
+            }
+        )
         return code
     finally:
         if stdout_f:
@@ -215,8 +223,11 @@ def find_run_dirs(root: Path):
     """Run directories sit at ``program/variant/input/<glob-relative path>``, so
     their depth varies with how deep the input glob reached -- a single
     ``iterdir()`` would miss them.  Identify them by content instead."""
-    return sorted(d for d in root.rglob("*")
-                  if d.is_dir() and ((d / "stdout").exists() or (d / "stderr").exists()))
+    return sorted(
+        d
+        for d in root.rglob("*")
+        if d.is_dir() and ((d / "stdout").exists() or (d / "stderr").exists())
+    )
 
 
 def replay_many(root_dir, parser) -> None:
@@ -229,7 +240,7 @@ def replay_many(root_dir, parser) -> None:
         ctx = Context(run_dir, [])
         try:
             run_replay(ctx, parser)
-        except Exception as e:                      # one bad run must not stop the sweep
+        except Exception as e:  # one bad run must not stop the sweep
             print(f"[error] {run_dir}: {e}", file=sys.stderr)
         finally:
             ctx.close()
@@ -270,13 +281,17 @@ def write_outcome(run_dir: Path, code, killed_by, products) -> dict:
     found = {}
     for name in products:
         p = run_dir / name
-        found[name] = ({"size": p.stat().st_size, "sha256": _sha256(p)}
-                       if p.is_file() else None)
+        found[name] = {"size": p.stat().st_size, "sha256": _sha256(p)} if p.is_file() else None
     outcome = {
-        "exit_code": code, "signal": killed_by, "finished_at": time.time(),
+        "exit_code": code,
+        "signal": killed_by,
+        "finished_at": time.time(),
         "products": found,
-        "produced": (code == 0 and killed_by is None
-                     and all(v is not None and v["size"] > 0 for v in found.values())),
+        "produced": (
+            code == 0
+            and killed_by is None
+            and all(v is not None and v["size"] > 0 for v in found.values())
+        ),
     }
     tmp = run_dir / (OUTCOME_FILE + ".tmp")
     tmp.write_text(json.dumps(outcome, indent=2))
@@ -293,8 +308,13 @@ def build_argparser():
     run_p.add_argument("--redir", action="store_true")
     run_p.add_argument("--output-envs", action="store_true")
     run_p.add_argument("--run-dir", default=None)
-    run_p.add_argument("--product", dest="products", action="append", default=[],
-                       help="a file the run must leave in its run dir (repeatable)")
+    run_p.add_argument(
+        "--product",
+        dest="products",
+        action="append",
+        default=[],
+        help="a file the run must leave in its run dir (repeatable)",
+    )
     run_p.add_argument("cmd", nargs=argparse.REMAINDER)
 
     replay_p = sub.add_parser("replay")
@@ -309,7 +329,7 @@ def main(argv=None) -> int:
 
     if args.mode == "run":
         cmd = args.cmd
-        if cmd and cmd[0] == "--":       # `-- cmd ...` is how scut submit passes it
+        if cmd and cmd[0] == "--":  # `-- cmd ...` is how scut submit passes it
             cmd = cmd[1:]
         if not cmd:
             print("scut-wrap: no command given", file=sys.stderr)

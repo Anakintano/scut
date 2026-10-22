@@ -3,6 +3,7 @@
 Each one turns a convention from CONTRIBUTING.md into something CI enforces,
 so a well-meant manual change fails loudly instead of silently winning.
 """
+
 from __future__ import annotations
 
 import json
@@ -43,22 +44,31 @@ def test_version_is_dynamic():
     project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
     assert "version" in project.get("dynamic", []), "pyproject.toml: version must be dynamic"
     assert "version" not in project, (
-        "pyproject.toml has a static version; releases are git tags (see CONTRIBUTING.md)")
+        "pyproject.toml has a static version; releases are git tags (see CONTRIBUTING.md)"
+    )
 
 
 def test_no_static_version_in_src():
     """No hand-written ``__version__ = "..."`` anywhere under src/."""
     literal = re.compile(r"""^__version__\s*=\s*["']""", re.MULTILINE)
-    offenders = [str(p.relative_to(REPO)) for p in (REPO / "src").rglob("*.py")
-                 if p.name != "_version.py" and literal.search(p.read_text())]
+    offenders = [
+        str(p.relative_to(REPO))
+        for p in (REPO / "src").rglob("*.py")
+        if p.name != "_version.py" and literal.search(p.read_text())
+    ]
     assert not offenders, (
-        f"static __version__ in {offenders}; releases are git tags (see CONTRIBUTING.md)")
+        f"static __version__ in {offenders}; releases are git tags (see CONTRIBUTING.md)"
+    )
 
 
 def test_build_records_source_commit(tmp_path):
     """An editable checkout records the commit that built the campaign."""
-    describe = subprocess.run(["git", "-C", str(REPO), "describe", "--tags", "--always"],
-                              capture_output=True, text=True, check=False)
+    describe = subprocess.run(
+        ["git", "-C", str(REPO), "describe", "--tags", "--always"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if describe.returncode != 0:
         pytest.skip("not running from a git checkout")
 

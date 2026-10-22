@@ -4,6 +4,7 @@ The danger being guarded against is a store that quietly answers for you with
 a value that is no longer true, so most of these pin *when* a stored value is
 used, overridden, or announced -- not just that the round trip works.
 """
+
 from __future__ import annotations
 
 import json
@@ -72,9 +73,11 @@ def stored(cfg: Path) -> dict:
 
 
 def test_emphasise_marks_only_that_name():
-    line = '$data ${data}/x ${database} $$data ${datum}'
-    assert prompt.emphasise(line, "data", "<", ">") == \
-        '<$data> <${data}>/x ${database} $$data ${datum}'
+    line = "$data ${data}/x ${database} $$data ${datum}"
+    assert (
+        prompt.emphasise(line, "data", "<", ">")
+        == "<$data> <${data}>/x ${database} $$data ${datum}"
+    )
 
 
 def test_prompt_is_bold_on_a_terminal(project, monkeypatch):
@@ -96,10 +99,10 @@ def test_prompts_in_file_order_and_stores_only_typed_values(project, monkeypatch
 
     assert [p.split("}")[0] for p in ans.prompts] == ["${data", "${greeting"]
     assert "sweep.toml:5" in ans.prompts[0], "the prompt says where the name is used"
-    assert data["variable_sources"] == {"root": "define", "data": "prompt",
-                                        "greeting": "prompt"}
-    assert stored(cfg) == {"data": str(tmp / "data"), "greeting": "hello"}, \
+    assert data["variable_sources"] == {"root": "define", "data": "prompt", "greeting": "prompt"}
+    assert stored(cfg) == {"data": str(tmp / "data"), "greeting": "hello"}, (
         "a -D value must never be written to the store"
+    )
 
 
 def test_stored_values_are_reused_and_announced(project, monkeypatch, capsys):
@@ -107,7 +110,7 @@ def test_stored_values_are_reused_and_announced(project, monkeypatch, capsys):
     Answers(monkeypatch, str(tmp / "data"), "hello")
     build(cfg, f"-Droot={tmp}")
 
-    Answers(monkeypatch)                     # any prompt now is a failure
+    Answers(monkeypatch)  # any prompt now is a failure
     data = build(cfg, f"-Droot={tmp}")
     assert data["variable_sources"]["data"] == "stored"
     assert data["tasks"][0]["command"][:2] == ["echo", "hello"]
@@ -147,8 +150,9 @@ def test_stale_absolute_path_warns(project, monkeypatch, capsys):
     build(cfg, f"-Droot={tmp}")
     err = capsys.readouterr().err
     assert "WARNING" in err and "greeting=/no/such/place" in err
-    assert "data=" in err and err.count("does not exist") == 1, \
+    assert "data=" in err and err.count("does not exist") == 1, (
         "only the non-resolving absolute path warns"
+    )
 
 
 def test_empty_answer_is_asked_again(project, monkeypatch):
@@ -160,7 +164,7 @@ def test_empty_answer_is_asked_again(project, monkeypatch):
 
 def test_a_failed_build_stores_nothing(project, monkeypatch):
     tmp, cfg = project
-    Answers(monkeypatch, str(tmp / "empty-glob"), "hello")    # 0 tasks -> die
+    Answers(monkeypatch, str(tmp / "empty-glob"), "hello")  # 0 tasks -> die
     with pytest.raises(SystemExit):
         cli.main(["build", str(cfg), f"-Droot={tmp}"])
     assert stored(cfg) == {}
@@ -172,6 +176,7 @@ def test_eof_at_prompt_aborts_and_stores_nothing(project, monkeypatch):
 
     def eof(prompt=""):
         raise EOFError
+
     monkeypatch.setattr("builtins.input", eof)
     with pytest.raises(SystemExit):
         cli.main(["build", str(cfg), f"-Droot={tmp}"])
@@ -179,7 +184,7 @@ def test_eof_at_prompt_aborts_and_stores_nothing(project, monkeypatch):
 
 
 def test_without_a_terminal_the_error_names_every_missing_variable(project, capsys):
-    tmp, cfg = project                       # pytest's stdin is not a TTY
+    tmp, cfg = project  # pytest's stdin is not a TTY
     with pytest.raises(SystemExit):
         cli.main(["build", str(cfg), f"-Droot={tmp}"])
     err = capsys.readouterr().err
@@ -237,8 +242,7 @@ def test_a_value_for_a_factor_is_refused(project, monkeypatch):
     then silently substituted for every level."""
     tmp, cfg = project
     # A top-level dotted key: valid TOML, invisible to the `[factors]` scan.
-    cfg.write_text("factors.seed = [1, 2]\n"
-                   + CONFIG.replace('"${greeting}"', '"${seed}"'))
+    cfg.write_text("factors.seed = [1, 2]\n" + CONFIG.replace('"${greeting}"', '"${seed}"'))
     Answers(monkeypatch, str(tmp / "data"), "7")
     with pytest.raises(SystemExit):
         cli.main(["build", str(cfg), f"-Droot={tmp}"])

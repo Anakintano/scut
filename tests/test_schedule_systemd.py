@@ -8,6 +8,7 @@ Everything they run is in this repo: the program is
 ``tests/fixtures/sleeper/sleeper.py``, the sweep beside it.  They pass
 ``--no-linger-check`` because they run inside a live session.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,17 +29,20 @@ from test_schedule import assert_terminated_cleanly, build_sleeper, tasks_of
 
 pytestmark = [
     pytest.mark.systemd,
-    pytest.mark.skipif(os.environ.get("SCUT_SYSTEMD_TESTS") != "1",
-                       reason="creates real systemd user units; set SCUT_SYSTEMD_TESTS=1"),
-    pytest.mark.skipif(subprocess.run(["systemctl", "--user", "show-environment"],
-                                      capture_output=True).returncode != 0,
-                       reason="no reachable systemd user manager"),
+    pytest.mark.skipif(
+        os.environ.get("SCUT_SYSTEMD_TESTS") != "1",
+        reason="creates real systemd user units; set SCUT_SYSTEMD_TESTS=1",
+    ),
+    pytest.mark.skipif(
+        subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode
+        != 0,
+        reason="no reachable systemd user manager",
+    ),
 ]
 
 
 def scut(*args: str, check_code: int | None = 0) -> dict:
-    r = subprocess.run([sys.executable, "-m", "scut.cli", *args],
-                       capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "scut.cli", *args], capture_output=True, text=True)
     if check_code is not None:
         assert r.returncode == check_code, f"scut {args} -> {r.returncode}\n{r.stderr}"
     return json.loads(r.stdout) if r.stdout.strip() else {}
@@ -88,7 +92,7 @@ def test_happy_path(tmp_path, exp):
 
     s, seen = wait_for(info["id"], outcome.TERMINAL)
     assert seen[0] == "scheduled" and "running" in seen, seen
-    assert s["state"] == "failed"                     # the fixture's one failing cell
+    assert s["state"] == "failed"  # the fixture's one failing cell
     assert s["counts"] == {"done": 3, "failed": 1}
     assert all(t["started_at"] and t["finished_at"] for t in tasks_of(tasks))
     assert Path(info["log"]).exists() and Path(info["outcome_file"]).exists()
@@ -103,7 +107,7 @@ def test_deadline_interrupts_and_a_rerun_finishes(tmp_path, exp):
     assert all(t["status"] == "pending" for t in ts)
     cut = [t for t in ts if t.get("interrupted")]
     assert len(cut) == 2
-    assert_terminated_cleanly(cut)                    # invariant 4 holds under systemd
+    assert_terminated_cleanly(cut)  # invariant 4 holds under systemd
 
     out = scut("submit", "--local", str(tasks), "--json", "--jobs", "4", check_code=1)
     assert (out["ran"], out["done"], out["failed"]) == (4, 3, 1)
@@ -121,14 +125,14 @@ def test_missed_run_is_skipped(tmp_path, exp):
     out = json.loads(Path(dry["outcome_file"]).read_text())
     assert out["outcome"] == "missed"
     assert not (tmp_path / "markers").exists()
-    assert not list(systemd.unit_dir().glob(f"scut-{exp}-*"))     # dry run wrote none
+    assert not list(systemd.unit_dir().glob(f"scut-{exp}-*"))  # dry run wrote none
 
 
 def test_cancel_refuses_a_running_run_unless_stop(tmp_path, exp):
     tasks = build_sleeper(tmp_path, seconds=20, exp=exp)
     info = schedule_at(tasks, "--at", "+3s")
     wait_for(info["id"], {"running"})
-    time.sleep(1)                                     # let the first task get going
+    time.sleep(1)  # let the first task get going
     refused = scut("schedule", "cancel", info["id"], "--json", check_code=1)
     assert "--stop" in refused["remedy"]
     assert state_of(info["id"])["state"] == "running"

@@ -5,6 +5,7 @@ by ``scut schedule list``.  It is what makes a run's state survive a reboot
 (systemd forgets a service's history; the file does not) and what distinguishes
 ``lost`` -- started and never finished -- from ``missed``.
 """
+
 from __future__ import annotations
 
 import json
@@ -14,8 +15,7 @@ from .common import write_json
 
 #: Every value ``systemd.list_schedules`` can report.  ``agent_help.md`` must
 #: document each one; a test holds it to that.
-STATES = ("scheduled", "running", "done", "failed", "missed", "interrupted",
-          "locked", "lost")
+STATES = ("scheduled", "running", "done", "failed", "missed", "interrupted", "locked", "lost")
 TERMINAL = frozenset(STATES) - frozenset({"scheduled", "running"})
 
 
@@ -37,8 +37,7 @@ def derive_state(outcome: dict | None, service: dict, timer: dict) -> str:
     survives a reboot.  A ``running`` outcome whose service is no longer active
     means the run was killed before it could record anything -- ``lost``.
     """
-    active = service.get("ActiveState") in ("active", "activating", "reloading",
-                                            "deactivating")
+    active = service.get("ActiveState") in ("active", "activating", "reloading", "deactivating")
     if outcome:
         if outcome.get("outcome") == "running":
             return "running" if active else "lost"
@@ -47,4 +46,4 @@ def derive_state(outcome: dict | None, service: dict, timer: dict) -> str:
         return "running"
     if timer.get("NextElapseUSecRealtime"):
         return "scheduled"
-    return "missed"         # the time passed and the run never started
+    return "missed"  # the time passed and the run never started

@@ -22,6 +22,7 @@ each value came from.
 
 The prompt itself is part of the command line, in `scut.cli.prompt`.
 """
+
 from __future__ import annotations
 
 import json
@@ -35,8 +36,10 @@ from .config import die
 
 STORE_DIR = ".scut"
 STORE_FILE = "variables.toml"
-HEADER = ("# Written by scut: values you typed at a `scut build` prompt.\n"
-          "# -D overrides these; `scut build --reprompt` asks again.\n")
+HEADER = (
+    "# Written by scut: values you typed at a `scut build` prompt.\n"
+    "# -D overrides these; `scut build --reprompt` asks again.\n"
+)
 
 
 def store_path(config_path: Path) -> Path:
@@ -90,8 +93,10 @@ def check_recollected(name: str, value: str, source: Path) -> None:
     logger.info(f"using stored {name}={value}  (from {source})")
     expanded = os.path.expanduser(value)
     if os.path.isabs(expanded) and not os.path.exists(expanded):
-        logger.warning(f"stored {name}={value} is an absolute path that does not exist — "
-                       f"stale? override with -D{name}=... or `--reprompt`")
+        logger.warning(
+            f"stored {name}={value} is an absolute path that does not exist — "
+            f"stale? override with -D{name}=... or `--reprompt`"
+        )
 
 
 def normalise(value: str) -> str:

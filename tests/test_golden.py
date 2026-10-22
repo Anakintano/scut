@@ -15,6 +15,7 @@ sibling project migrated its own configs to the current `command =` schema.
 Reading the live file would have made this test track whatever that project
 does next, rather than pin what the old harness actually ran.
 """
+
 from __future__ import annotations
 
 import json
@@ -26,13 +27,18 @@ from scut import cli
 
 LEGACY_CONFIG = Path(__file__).parent / "fixtures" / "ablation-first-cons.legacy.toml"
 
-LEGACY_PROGRAMS = ["max-clique", "max-two-machine", "naive-continuous",
-                   "in-out-stabilized", "in-out"]
+LEGACY_PROGRAMS = [
+    "max-clique",
+    "max-two-machine",
+    "naive-continuous",
+    "in-out-stabilized",
+    "in-out",
+]
 
 
 pytestmark = pytest.mark.skipif(
-    not LEGACY_CONFIG.exists(),
-    reason=f"{LEGACY_CONFIG} not present (frozen fixture missing)")
+    not LEGACY_CONFIG.exists(), reason=f"{LEGACY_CONFIG} not present (frozen fixture missing)"
+)
 
 
 @pytest.fixture(scope="module")
@@ -51,11 +57,19 @@ def legacy_tasks(tmp_path_factory):
     cfg = tmp / "ablation.toml"
     cfg.write_text(LEGACY_CONFIG.read_text())
 
-    assert cli.main(["build", str(cfg),
-                     f"-Dworkspace={tmp}",
-                     f"-Dproject_dir={Path.home()}/Documents/cumulative-lifting",
-                     f"-Drcpsp_max={tmp}/data/rcpsp_max",
-                     f"-Drcpsp={tmp}/data/rcpsp"]) == 0
+    assert (
+        cli.main(
+            [
+                "build",
+                str(cfg),
+                f"-Dworkspace={tmp}",
+                f"-Dproject_dir={Path.home()}/Documents/cumulative-lifting",
+                f"-Drcpsp_max={tmp}/data/rcpsp_max",
+                f"-Drcpsp={tmp}/data/rcpsp",
+            ]
+        )
+        == 0
+    )
     return json.loads((tmp / "experiments" / "latest" / "tasks.json").read_text())
 
 
@@ -86,7 +100,8 @@ def test_ids_and_run_dirs_match_the_old_layout(legacy_tasks):
     assert "in-out/rcpsp/c" in ids
     for t in legacy_tasks["tasks"]:
         assert t["run_dir"].endswith(t["id"]), (
-            f"run_dir {t['run_dir']} no longer mirrors id {t['id']}")
+            f"run_dir {t['run_dir']} no longer mirrors id {t['id']}"
+        )
 
 
 def test_legacy_commands_are_passed_through_unwrapped(legacy_tasks):
@@ -102,5 +117,4 @@ def test_legacy_commands_are_passed_through_unwrapped(legacy_tasks):
     argv = tasks_mod.task_argv(t, legacy_tasks)
     assert argv[0].endswith("runwrap.py"), argv[0]
     assert argv[1] == "run"
-    assert argv[-2:] == [t["kind"], t["file"]], (
-        "the old contract appends the input's kind and path")
+    assert argv[-2:] == [t["kind"], t["file"]], "the old contract appends the input's kind and path"

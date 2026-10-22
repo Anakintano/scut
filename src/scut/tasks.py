@@ -22,6 +22,7 @@ already cost somebody a result.  They are enforced, not documented-and-hoped:
    directory and the second silently overwrote the first.  A collision is a
    hard refusal at build time.
 """
+
 from __future__ import annotations
 
 import glob
@@ -50,7 +51,7 @@ def glob_base(pattern: str) -> Path:
     for i, part in enumerate(parts):
         if any(ch in part for ch in WILDCARD):
             return Path(*parts[:i])
-    return Path(*parts[:-1])          # no wildcard: anchor on the file's directory
+    return Path(*parts[:-1])  # no wildcard: anchor on the file's directory
 
 
 def run_name(pattern: str, fpath: str) -> Path:
@@ -59,15 +60,17 @@ def run_name(pattern: str, fpath: str) -> Path:
     try:
         rel = path.relative_to(base)
     except ValueError:
-        logger.warning(f"{fpath!r} is not under the glob base {str(base)!r}; "
-                       f"naming it by filename alone, which may not be unique")
+        logger.warning(
+            f"{fpath!r} is not under the glob base {str(base)!r}; "
+            f"naming it by filename alone, which may not be unique"
+        )
         rel = Path(path.name)
     return rel.with_suffix("")
 
 
 def expand_input_args(raw_args: list[str]):
     kind = raw_args[0]
-    pattern = next((a[len("path|"):] for a in raw_args[1:] if a.startswith("path|")), None)
+    pattern = next((a[len("path|") :] for a in raw_args[1:] if a.startswith("path|")), None)
     if pattern is None:
         die(f"Arguments {raw_args} do not have any path segments")
     matches = sorted(glob.glob(pattern, recursive=True))
@@ -83,8 +86,7 @@ def factor_combinations(factors: dict) -> list[dict]:
     if not factors:
         return [{}]
     names = list(factors)
-    return [dict(zip(names, values))
-            for values in itertools.product(*(factors[n] for n in names))]
+    return [dict(zip(names, values)) for values in itertools.product(*(factors[n] for n in names))]
 
 
 def variant_slug(combo: dict) -> str:
@@ -99,8 +101,10 @@ def _resolve(tokens: list[str], values: dict) -> list[str]:
         try:
             out.append(string.Template(tok).substitute(**values))
         except KeyError as e:
-            die(f"command token {tok!r} references ${{{e.args[0]}}}, which is neither "
-                f"a factor nor an input placeholder")
+            die(
+                f"command token {tok!r} references ${{{e.args[0]}}}, which is neither "
+                f"a factor nor an input placeholder"
+            )
     return out
 
 
@@ -118,8 +122,9 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
     # Globbing sits outside the variant loop: each pattern is expanded once
     # rather than once per variant, and the expansions must agree for the arms
     # to pair up at all.
-    inputs = [(iname, list(expand_input_args(icfg["arguments"])))
-              for iname, icfg in cfg["input"].items()]
+    inputs = [
+        (iname, list(expand_input_args(icfg["arguments"]))) for iname, icfg in cfg["input"].items()
+    ]
 
     tasks: list[dict] = []
     claimed_by: dict[str, str] = {}
@@ -132,38 +137,44 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
                     slug = variant_slug(combo)
                     task_id = "/".join(x for x in (pname, slug, iname, str(name)) if x)
                     if task_id in claimed_by:
-                        die(f"task id {task_id!r} is claimed by two inputs:\n"
+                        die(
+                            f"task id {task_id!r} is claimed by two inputs:\n"
                             f"  {claimed_by[task_id]}\n  {fpath}\n"
                             f"run names must be unique; narrow the fixed prefix of the "
                             f"glob in [input.{iname}] so the differing directories are "
-                            f"matched rather than hard-coded")
+                            f"matched rather than hard-coded"
+                        )
                     claimed_by[task_id] = fpath
 
-                    values = {**combo, "input": fpath, "kind": kind,
-                              "name": str(name)}
+                    values = {**combo, "input": fpath, "kind": kind, "name": str(name)}
                     command = _resolve(spec["command"], values)
                     # An explicit ${input} wins; otherwise the input's kind and
                     # path are appended, which is the contract every existing
                     # experiment program was written against.
-                    if not any("${input}" in t or "$input" in t
-                               for t in spec["command"]):
+                    if not any("${input}" in t or "$input" in t for t in spec["command"]):
                         command = command + [kind, fpath]
 
                     parts = [pname] + ([slug] if slug else []) + [iname, str(name)]
-                    tasks.append({
-                        "id": task_id,
-                        "program": pname, "factors": combo,
-                        "command": command,
-                        "parser": spec["parser"], "redirect": spec["redirect"],
-                        "output_envs": spec["output_envs"],
-                        "wrapped": spec["wrapped"],
-                        # Only when declared, so a campaign without products
-                        # writes exactly the tasks.json it always did.
-                        **({"products": spec["products"]} if spec["products"] else {}),
-                        "kind": kind, "file": fpath,
-                        "run_dir": str(experiments_folder.joinpath(*parts)),
-                        "status": "pending", "slurm_job_id": None,
-                    })
+                    tasks.append(
+                        {
+                            "id": task_id,
+                            "program": pname,
+                            "factors": combo,
+                            "command": command,
+                            "parser": spec["parser"],
+                            "redirect": spec["redirect"],
+                            "output_envs": spec["output_envs"],
+                            "wrapped": spec["wrapped"],
+                            # Only when declared, so a campaign without products
+                            # writes exactly the tasks.json it always did.
+                            **({"products": spec["products"]} if spec["products"] else {}),
+                            "kind": kind,
+                            "file": fpath,
+                            "run_dir": str(experiments_folder.joinpath(*parts)),
+                            "status": "pending",
+                            "slurm_job_id": None,
+                        }
+                    )
 
     if not tasks:
         die("expansion produced 0 tasks — check your -D values and glob patterns")
@@ -180,8 +191,10 @@ def wrapper_invocation() -> dict:
     ``tasks.json`` records which interpreter and which wrapper file a campaign
     actually used.
     """
-    return {"wrapper_python": _system_python3(),
-            "wrapper_path": str(Path(__file__).with_name("wrap.py"))}
+    return {
+        "wrapper_python": _system_python3(),
+        "wrapper_path": str(Path(__file__).with_name("wrap.py")),
+    }
 
 
 def _system_python3() -> str:
@@ -208,16 +221,18 @@ def _system_python3() -> str:
             continue
         if os.access(candidate, os.X_OK):
             return str(candidate)
-    logger.warning("no system python3 found outside the active environment; "
-                   "falling back to sys.executable, which a compute node may "
-                   "not have")
+    logger.warning(
+        "no system python3 found outside the active environment; "
+        "falling back to sys.executable, which a compute node may "
+        "not have"
+    )
     return sys.executable
 
 
 def task_argv(task: dict, wrapper: dict) -> list[str]:
     """The exact argv the array runs for `task`."""
     if not task.get("wrapped", True):
-        return list(task["command"])          # legacy: already a wrapper invocation
+        return list(task["command"])  # legacy: already a wrapper invocation
     argv = [wrapper["wrapper_python"], wrapper["wrapper_path"], "run"]
     if task.get("parser"):
         argv += ["--parser", task["parser"]]
@@ -239,6 +254,7 @@ def status_counts(data: dict) -> dict[str, int]:
 
 def status(tasks_path: Path, json_out: bool = False) -> int:
     from . import products
+
     data = json.loads(tasks_path.read_text())
     # Read-only: a finished Slurm task shows as finished here, but only
     # `submit` (under the lock) writes that back.
@@ -248,11 +264,22 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
     declares = any(t.get("products") for t in data["tasks"])
     produced = sum(1 for t in data["tasks"] if products.is_produced(t)) if declares else None
     if json_out:
-        print(json.dumps({"tasks_path": str(tasks_path), "total": total,
-                          "counts": counts, "produced": produced}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "tasks_path": str(tasks_path),
+                    "total": total,
+                    "counts": counts,
+                    "produced": produced,
+                },
+                indent=2,
+            )
+        )
         return 0
-    print(f"{tasks_path}  ({total} tasks, "
-          f"{data.get('variants_per_instance', '?')} variants per input)")
+    print(
+        f"{tasks_path}  ({total} tasks, "
+        f"{data.get('variants_per_instance', '?')} variants per input)"
+    )
     for k in sorted(counts):
         print(f"  {k:12s} {counts[k]:6d}")
     if declares:

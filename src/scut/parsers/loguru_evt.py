@@ -14,6 +14,7 @@ Copy this file into your own repo and edit it if your program's telemetry is
 shaped differently -- a parser is experiment-specific by nature, and this one is
 a starting point rather than a framework.
 """
+
 from __future__ import annotations
 
 import json
@@ -24,8 +25,7 @@ PARSER_VERSION = "3.0"
 
 
 def on_start(ctx):
-    ctx.emit({"type": "meta", "parser": "loguru_evt",
-              "parser_version": PARSER_VERSION})
+    ctx.emit({"type": "meta", "parser": "loguru_evt", "parser_version": PARSER_VERSION})
 
 
 def _parse_time(ts):
@@ -39,25 +39,23 @@ def _parse_time(ts):
 
 def on_stderr(ctx, line):
     if not line.strip() or "|" not in line:
-        return                       # blank, or a "\n" inside a log message
+        return  # blank, or a "\n" inside a log message
     ts, level, message = (x.strip() for x in line.split("|", 2))
     try:
         log_time = _parse_time(ts)
     except ValueError:
-        return                       # not a loguru record (e.g. solver output with a pipe)
+        return  # not a loguru record (e.g. solver output with a pipe)
 
     if EVENT_MARKER in message:
         payload = message.split(EVENT_MARKER, 1)[1]
         try:
             ctx.emit({"log_time": log_time, **json.loads(payload)})
         except json.JSONDecodeError:
-            ctx.emit({"log_time": log_time, "type": "malformed_event",
-                      "raw": payload[:500]})
+            ctx.emit({"log_time": log_time, "type": "malformed_event", "raw": payload[:500]})
         return
 
     if level in ("WARNING", "ERROR", "CRITICAL"):
-        ctx.emit({"log_time": log_time, "type": "log", "level": level,
-                  "message": message[:500]})
+        ctx.emit({"log_time": log_time, "type": "log", "level": level, "message": message[:500]})
 
 
 def on_exit(ctx, code):

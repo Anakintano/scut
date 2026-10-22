@@ -18,6 +18,7 @@ command inside it.  Still read, so a config written against the old harness
 keeps working (and so the golden test in ``tests/`` can prove the extraction
 changed nothing), but it is not what the README documents.
 """
+
 from __future__ import annotations
 
 import string
@@ -41,8 +42,10 @@ def parse_defines(raw_defines: list[str]) -> dict:
             die(f"-D{item!r} is not in KEY=VALUE form")
         key, _, value = item.partition("=")
         if not value:
-            die(f"-D{key} was given an empty value — "
-                f"if this came from an unset shell variable, that's the bug to fix")
+            die(
+                f"-D{key} was given an empty value — "
+                f"if this came from an unset shell variable, that's the bug to fix"
+            )
         variables[key] = value
         logger.debug(f"-D{key}={value}")
     return variables
@@ -64,9 +67,11 @@ def substitute(raw_toml: str, variables: dict, config_path) -> str:
         return template.substitute(**{**passthrough, **variables})
     except KeyError as e:
         missing = e.args[0]
-        die(f"{config_path} references ${{{missing}}}, but no -D{missing}=... was "
+        die(
+            f"{config_path} references ${{{missing}}}, but no -D{missing}=... was "
             f"supplied, no [factors] entry declares it, and it is not one of "
-            f"the per-task placeholders {TASK_PLACEHOLDERS}")
+            f"the per-task placeholders {TASK_PLACEHOLDERS}"
+        )
 
 
 #: Resolved per task in `tasks.py`, not per config: the input file, its kind
@@ -96,8 +101,7 @@ def deferred_names(raw_toml: str) -> list[str]:
 def missing_names(raw_toml: str, variables: dict) -> list[str]:
     """Referenced, not deferred, not supplied -- in order of first appearance."""
     deferred = set(deferred_names(raw_toml))
-    return [n for n in referenced_names(raw_toml)
-            if n not in deferred and n not in variables]
+    return [n for n in referenced_names(raw_toml) if n not in deferred and n not in variables]
 
 
 def _declared_factor_names(raw_toml: str) -> list[str]:
@@ -123,9 +127,9 @@ class CannotAsk(Exception):
     """Raised by an `ask` callback that cannot reach anyone; says why."""
 
 
-def load(config_path: Path, defines: list[str], *, ask=None,
-         forget: tuple[str, ...] | bool = ()
-         ) -> tuple[dict, dict, dict, dict]:
+def load(
+    config_path: Path, defines: list[str], *, ask=None, forget: tuple[str, ...] | bool = ()
+) -> tuple[dict, dict, dict, dict]:
     """-> (config dict, the variables that produced it, where each came from,
     the values `ask` supplied this time -- for the caller to store once the
     build has succeeded).
@@ -144,8 +148,10 @@ def load(config_path: Path, defines: list[str], *, ask=None,
 
     unused = set(defined) - set(referenced)
     if unused:
-        logger.warning(f"-D value(s) {sorted(unused)} were supplied but never "
-                       f"referenced in {config_path} — check for a typo'd placeholder name")
+        logger.warning(
+            f"-D value(s) {sorted(unused)} were supplied but never "
+            f"referenced in {config_path} — check for a typo'd placeholder name"
+        )
 
     variables = dict(defined)
     sources = {k: "define" for k in defined}
@@ -162,16 +168,20 @@ def load(config_path: Path, defines: list[str], *, ask=None,
             vars_mod.check_recollected(name, stored[name], store_file)
     stale = sorted(set(stored) - set(referenced))
     if stale:
-        logger.debug(f"stored value(s) {stale} in {store_file} are not referenced "
-                     f"by {config_path}; left in place")
+        logger.debug(
+            f"stored value(s) {stale} in {store_file} are not referenced "
+            f"by {config_path}; left in place"
+        )
 
     prompted: dict[str, str] = {}
     missing = missing_names(raw, variables)
     why_not = None
     if missing and ask is not None:
         lines = raw.splitlines()
-        context = {n: (f"{config_path.name}:{referenced[n]}",
-                       lines[referenced[n] - 1].strip()) for n in missing}
+        context = {
+            n: (f"{config_path.name}:{referenced[n]}", lines[referenced[n] - 1].strip())
+            for n in missing
+        }
         try:
             prompted = ask(missing, context)
         except CannotAsk as e:
@@ -181,10 +191,13 @@ def load(config_path: Path, defines: list[str], *, ask=None,
             sources.update({k: "prompt" for k in prompted})
             missing = []
     if missing:
-        die(f"{config_path} references variable(s) with no value: "
+        die(
+            f"{config_path} references variable(s) with no value: "
             + ", ".join(f"${{{n}}} (line {referenced[n]})" for n in missing)
-            + "\nsupply " + " ".join(f"-D{n}=..." for n in missing)
-            + (f" ({why_not})" if why_not else ""))
+            + "\nsupply "
+            + " ".join(f"-D{n}=..." for n in missing)
+            + (f" ({why_not})" if why_not else "")
+        )
 
     cfg = tomllib.loads(substitute(raw, variables, config_path))
     validate(cfg, config_path)
@@ -194,9 +207,11 @@ def load(config_path: Path, defines: list[str], *, ask=None,
     # and its value would replace every level.  Refuse rather than run that.
     shadowed = sorted(set(variables) & set(cfg.get("factors", {})))
     if shadowed:
-        die(f"{shadowed} are [factors] in {config_path} but were also given a value "
+        die(
+            f"{shadowed} are [factors] in {config_path} but were also given a value "
             f"({', '.join(sources[n] for n in shadowed)}) — that would replace every "
-            f"level; declare factors as plain `name = [...]` lines under [factors]")
+            f"level; declare factors as plain `name = [...]` lines under [factors]"
+        )
     return cfg, variables, sources, prompted
 
 
@@ -212,27 +227,37 @@ def validate(cfg: dict, config_path) -> None:
         legacy = "binary" in pcfg or "arguments" in pcfg
         current = "command" in pcfg
         if legacy and current:
-            die(f"[program.{pname}] mixes the current schema (`command`) with the "
-                f"legacy one (`binary`/`arguments`) — pick one")
+            die(
+                f"[program.{pname}] mixes the current schema (`command`) with the "
+                f"legacy one (`binary`/`arguments`) — pick one"
+            )
         if not legacy and not current:
             die(f"[program.{pname}] has neither `command` nor `binary`/`arguments`")
         if current and not isinstance(pcfg["command"], list):
-            die(f"[program.{pname}].command must be a list of tokens, not a string — "
-                f"scut never runs anything through a shell")
+            die(
+                f"[program.{pname}].command must be a list of tokens, not a string — "
+                f"scut never runs anything through a shell"
+            )
         products = pcfg.get("products", [])
         if not isinstance(products, list) or not all(
-                isinstance(p, str) and p and not Path(p).is_absolute()
-                and ".." not in Path(p).parts for p in products):
-            die(f"[program.{pname}].products must be a list of file names relative "
-                f"to the run dir (no absolute paths, no `..`)")
+            isinstance(p, str) and p and not Path(p).is_absolute() and ".." not in Path(p).parts
+            for p in products
+        ):
+            die(
+                f"[program.{pname}].products must be a list of file names relative "
+                f"to the run dir (no absolute paths, no `..`)"
+            )
         if legacy and products:
-            die(f"[program.{pname}] declares `products` with the legacy schema; scut "
-                f"does not run that wrapper, so it cannot check them — use `command`")
+            die(
+                f"[program.{pname}] declares `products` with the legacy schema; scut "
+                f"does not run that wrapper, so it cannot check them — use `command`"
+            )
         if legacy:
             logger.warning(
                 f"[program.{pname}] uses the legacy `binary`/`arguments` schema. "
                 f"The current form is `command = [...]` plus an optional "
-                f"`parser = \"...\"`; scut runs the wrapper itself.")
+                f'`parser = "..."`; scut runs the wrapper itself.'
+            )
 
     for fname, levels in cfg.get("factors", {}).items():
         if not isinstance(levels, list) or not levels:
@@ -248,21 +273,28 @@ def program_spec(pcfg: dict) -> dict:
     twice by two different wrappers.
     """
     if "command" in pcfg:
-        return {"command": list(pcfg["command"]),
-                "parser": pcfg.get("parser"),
-                "redirect": bool(pcfg.get("redirect", True)),
-                # Off by default: env.txt is a few KB per run, which is real
-                # money across a six-thousand-task campaign, and most runs
-                # never need it.  Turn it on for the campaign where "it worked
-                # on my node and not on that one" is the question.
-                "output_envs": bool(pcfg.get("output_envs", False)),
-                # Files the run must leave in its run dir to count as
-                # `produced`; checked by the wrapper after exit.
-                "products": list(pcfg.get("products", [])),
-                "wrapped": True}
-    return {"command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
-            "parser": None, "redirect": False, "output_envs": False,
-            "products": [], "wrapped": False}
+        return {
+            "command": list(pcfg["command"]),
+            "parser": pcfg.get("parser"),
+            "redirect": bool(pcfg.get("redirect", True)),
+            # Off by default: env.txt is a few KB per run, which is real
+            # money across a six-thousand-task campaign, and most runs
+            # never need it.  Turn it on for the campaign where "it worked
+            # on my node and not on that one" is the question.
+            "output_envs": bool(pcfg.get("output_envs", False)),
+            # Files the run must leave in its run dir to count as
+            # `produced`; checked by the wrapper after exit.
+            "products": list(pcfg.get("products", [])),
+            "wrapped": True,
+        }
+    return {
+        "command": [pcfg["binary"]] + list(pcfg.get("arguments", [])),
+        "parser": None,
+        "redirect": False,
+        "output_envs": False,
+        "products": [],
+        "wrapped": False,
+    }
 
 
 class Refusal(Exception):

@@ -4,6 +4,7 @@ Every one of these is a bug that already happened to somebody and cost a real
 result.  They are the reason to use this rather than a `for` loop and an sbatch
 template, so they are tested rather than commented.
 """
+
 from __future__ import annotations
 
 import json
@@ -77,6 +78,7 @@ def build(tmp_path: Path, body: str = CONFIG, defines=None) -> dict:
 # 1. An instance's arms stay together
 # --------------------------------------------------------------------------
 
+
 def test_ordering_is_instance_major(tmp_path):
     """Program-major ordering puts each arm in its own job array, at its own
     time, on its own nodes -- confounding arm with hardware exactly.  That
@@ -88,18 +90,22 @@ def test_ordering_is_instance_major(tmp_path):
 
     programs = [t["program"] for t in data["tasks"]]
     assert programs == ["alpha", "beta"] * 3, (
-        "tasks must be emitted instance-major (all arms of i1, then i2, ...)")
+        "tasks must be emitted instance-major (all arms of i1, then i2, ...)"
+    )
     assert data["variants_per_instance"] == 2
 
 
 def test_ordering_with_factors_puts_rightmost_factor_adjacent(tmp_path):
     """The rightmost factor varies fastest, so the levels you want compared
     land next to each other in the array."""
-    body = CONFIG.replace('[program.beta]\ncommand = ["echo", "beta"]\n', "") + """
+    body = (
+        CONFIG.replace('[program.beta]\ncommand = ["echo", "beta"]\n', "")
+        + """
 [factors]
 seed = [1, 2]
 master = ["ihs", "bnc"]
 """
+    )
     make_inputs(tmp_path, ["i1.dzn"])
     data = build(tmp_path, body)
 
@@ -128,12 +134,14 @@ def test_chunking_never_splits_an_instance_block():
     for group in (2, 3, 7, 84):
         sizes = batch_sizes(10 * group, group, 10**9)
         assert all(s % group == 0 for s in sizes[:-1]), (
-            f"a non-final batch split a block of {group}")
+            f"a non-final batch split a block of {group}"
+        )
 
 
 # --------------------------------------------------------------------------
 # 2. Two runs can never share a directory
 # --------------------------------------------------------------------------
+
 
 def test_glob_relative_names_keep_same_stem_inputs_distinct(tmp_path):
     """`testset_a/PSP7.dzn` and `testset_b/PSP7.dzn` are different instances.
@@ -151,16 +159,20 @@ def test_glob_relative_names_keep_same_stem_inputs_distinct(tmp_path):
 def test_name_collision_is_a_hard_refusal(tmp_path):
     """Two inputs mapping to one id must abort the build, naming both files --
     emitting unattributable results is worse than emitting none."""
-    body = CONFIG + """
+    body = (
+        CONFIG
+        + """
 [input.set_b]
 arguments = ["std", "path|${root}/inputs/**/*.dzn"]
 """
+    )
     make_inputs(tmp_path, ["i1.dzn"])
     # Same glob under two input names still yields distinct ids (the input name
     # is part of the id), so force a genuine collision: one pattern, no wildcard
     # in the distinguishing directory.
-    body = body.replace('path|${root}/inputs/**/*.dzn"]\n\n[program',
-                        'path|${root}/inputs/**/*.dzn"]\n\n[program')
+    body = body.replace(
+        'path|${root}/inputs/**/*.dzn"]\n\n[program', 'path|${root}/inputs/**/*.dzn"]\n\n[program'
+    )
     data = build(tmp_path, body)
     ids = [t["id"] for t in data["tasks"]]
     assert len(ids) == len(set(ids))
@@ -174,14 +186,17 @@ def test_duplicate_ids_abort(tmp_path, monkeypatch):
         "experiment_root": str(tmp_path),
         "input": {"a": {"arguments": ["std", f"path|{tmp_path}/inputs/*.dzn"]}},
         "program": {"p": {"command": ["echo"]}},
-        "slurm": {}, "resource_limits": {},
+        "slurm": {},
+        "resource_limits": {},
     }
     make_inputs(tmp_path, ["i1.dzn"])
     # Two inputs whose expansions produce the same (program, input, name) triple.
     cfg["input"]["a"] = {"arguments": ["std", f"path|{tmp_path}/inputs/*.dzn"]}
-    monkeypatch.setattr(tasks_mod, "expand_input_args",
-                        lambda args: iter([("std", "f.dzn", Path("dup")),
-                                           ("std", "g.dzn", Path("dup"))]))
+    monkeypatch.setattr(
+        tasks_mod,
+        "expand_input_args",
+        lambda args: iter([("std", "f.dzn", Path("dup")), ("std", "g.dzn", Path("dup"))]),
+    )
     with pytest.raises(SystemExit):
         tasks_mod.build_tasks(cfg, tmp_path / "experiments")
 
@@ -189,6 +204,7 @@ def test_duplicate_ids_abort(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------
 # 3. A rerun never overwrites a previous one
 # --------------------------------------------------------------------------
+
 
 def test_reruns_are_numbered_and_latest_follows(tmp_path):
     make_inputs(tmp_path, ["i1.dzn"])
@@ -230,10 +246,25 @@ def test_killed_run_keeps_its_events(tmp_path):
 
     parser = Path(__file__).parent.parent / "src" / "scut" / "parsers" / "loguru_evt.py"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "scut.wrap", "run", "--parser", str(parser),
-         "--redir", "--run-dir", str(run_dir), "--", sys.executable, "-u", str(child)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")})
+        [
+            sys.executable,
+            "-m",
+            "scut.wrap",
+            "run",
+            "--parser",
+            str(parser),
+            "--redir",
+            "--run-dir",
+            str(run_dir),
+            "--",
+            sys.executable,
+            "-u",
+            str(child),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+    )
 
     deadline = time.time() + 20
     events = run_dir / "events"
@@ -250,13 +281,13 @@ def test_killed_run_keeps_its_events(tmp_path):
     assert files, "no events file was written at all"
     lines = [json.loads(l) for l in files[0].read_text().splitlines() if l.strip()]
     ticks = [e for e in lines if e.get("type") == "tick"]
-    assert len(ticks) == 3, (
-        f"events emitted before the signal were lost: {lines}")
+    assert len(ticks) == 3, f"events emitted before the signal were lost: {lines}"
 
 
 # --------------------------------------------------------------------------
 # the wrapper is hidden, and stdlib-only
 # --------------------------------------------------------------------------
+
 
 def test_config_describes_the_command_not_the_wrapper(tmp_path):
     """The user's config says what to run; scut adds the wrapper itself."""
@@ -283,8 +314,7 @@ def test_wrapper_is_stdlib_only():
 def test_input_placeholder_beats_appending(tmp_path):
     """`${input}` is explicit; without it the kind and path are appended, which
     is the contract every existing experiment program was written against."""
-    body = CONFIG.replace('command = ["echo", "alpha"]',
-                          'command = ["echo", "--file", "${input}"]')
+    body = CONFIG.replace('command = ["echo", "alpha"]', 'command = ["echo", "--file", "${input}"]')
     make_inputs(tmp_path, ["i1.dzn"])
     data = build(tmp_path, body)
 
@@ -299,6 +329,7 @@ def test_input_placeholder_beats_appending(tmp_path):
 # parsers: loaded by path, but still able to import their siblings
 # --------------------------------------------------------------------------
 
+
 def test_a_parser_can_import_a_sibling(tmp_path):
     """Two parsers sharing code must not mean two copies of it.
 
@@ -309,10 +340,11 @@ def test_a_parser_can_import_a_sibling(tmp_path):
     pdir = tmp_path / "parsers"
     pdir.mkdir()
     (pdir / "shared_emit.py").write_text(
-        "def note(ctx, line):\n    ctx.emit({'type': 'shared', 'line': line})\n")
+        "def note(ctx, line):\n    ctx.emit({'type': 'shared', 'line': line})\n"
+    )
     (pdir / "emitting_parser.py").write_text(
-        "import shared_emit\n"
-        "def on_stdout(ctx, line):\n    shared_emit.note(ctx, line)\n")
+        "import shared_emit\ndef on_stdout(ctx, line):\n    shared_emit.note(ctx, line)\n"
+    )
 
     run_dir = tmp_path / "run"
     run_dir.mkdir()
@@ -333,8 +365,7 @@ def test_sibling_import_does_not_evict_the_parser_itself(tmp_path):
     pdir = tmp_path / "parsers"
     pdir.mkdir()
     (pdir / "shared_value.py").write_text("VALUE = 1\n")
-    (pdir / "valued_parser.py").write_text(
-        "import shared_value\nMARK = shared_value.VALUE\n")
+    (pdir / "valued_parser.py").write_text("import shared_value\nMARK = shared_value.VALUE\n")
 
     module = wrap.load_parser(pdir / "valued_parser.py")
     assert module.MARK == 1
@@ -351,7 +382,8 @@ def test_parser_state_does_not_leak_between_runs_of_a_replay_sweep(tmp_path):
     (pdir / "counting.py").write_text(
         "def on_start(ctx):\n    ctx.state = {'n': 0}\n"
         "def on_stdout(ctx, line):\n    ctx.state['n'] += 1\n"
-        "def on_exit(ctx, code):\n    ctx.emit({'type': 'count', 'n': ctx.state['n']})\n")
+        "def on_exit(ctx, code):\n    ctx.emit({'type': 'count', 'n': ctx.state['n']})\n"
+    )
 
     root = tmp_path / "root"
     for name, lines in (("a", 3), ("b", 1)):
@@ -361,8 +393,10 @@ def test_parser_state_does_not_leak_between_runs_of_a_replay_sweep(tmp_path):
 
     wrap.replay_many(root, wrap.load_parser(pdir / "counting.py"))
 
-    counts = {d.name: next(e["n"] for e in read_events(d) if e["type"] == "count")
-              for d in (root / "a", root / "b")}
+    counts = {
+        d.name: next(e["n"] for e in read_events(d) if e["type"] == "count")
+        for d in (root / "a", root / "b")
+    }
     assert counts == {"a": 3, "b": 1}
 
 
@@ -370,8 +404,9 @@ def test_env_capture_is_reachable_from_a_config(tmp_path):
     """The wrapper can dump the environment; under the old harness you spelled
     `--output-envs` into the config yourself.  scut builds the wrapper argv, so
     without a config key the feature would be unreachable."""
-    body = CONFIG.replace('command = ["echo", "alpha"]',
-                          'command = ["echo", "alpha"]\noutput_envs = true')
+    body = CONFIG.replace(
+        'command = ["echo", "alpha"]', 'command = ["echo", "alpha"]\noutput_envs = true'
+    )
     make_inputs(tmp_path, ["i1.dzn"])
     data = build(tmp_path, body)
 
@@ -395,9 +430,21 @@ def test_a_short_run_terminates(tmp_path):
     run_dir.mkdir()
     for _ in range(10):
         proc = subprocess.run(
-            [sys.executable, "-m", "scut.wrap", "run", "--redir",
-             "--run-dir", str(run_dir), "--", "echo", "hi"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
-            env={**os.environ,
-                 "PYTHONPATH": str(Path(__file__).parent.parent / "src")})
+            [
+                sys.executable,
+                "-m",
+                "scut.wrap",
+                "run",
+                "--redir",
+                "--run-dir",
+                str(run_dir),
+                "--",
+                "echo",
+                "hi",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+        )
         assert proc.returncode == 0

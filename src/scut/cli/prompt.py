@@ -5,6 +5,7 @@ the config side knows only that something may be able to supply the missing
 values, not that it is a prompt.  What gets stored, and how a typed value is
 normalised first, is `scut.variables`.
 """
+
 from __future__ import annotations
 
 import glob
@@ -46,13 +47,12 @@ def emphasise(line: str, name: str, on: str, off: str) -> str:
     out, last = [], 0
     for m in string.Template.pattern.finditer(line):
         if (m.group("named") or m.group("braced")) == name:
-            out += [line[last:m.start()], on, m.group(0), off]
+            out += [line[last : m.start()], on, m.group(0), off]
             last = m.end()
     return "".join(out) + line[last:]
 
 
-def ask(names: list[str], context: dict[str, tuple[str, str]], *,
-        input_fn=None) -> dict[str, str]:
+def ask(names: list[str], context: dict[str, tuple[str, str]], *, input_fn=None) -> dict[str, str]:
     """Ask for each name in turn.  `context` maps a name to (``file:line``,
     the text of that line), to show where it is used."""
     if input_fn is None and not available():
@@ -97,7 +97,7 @@ def complete_path(text: str) -> list[str]:
     expanded = os.path.expanduser(text)
     out = []
     for match in sorted(glob.glob(glob.escape(expanded) + "*")):
-        shown = text + match[len(expanded):] if expanded != text else match
+        shown = text + match[len(expanded) :] if expanded != text else match
         out.append(shown + "/" if os.path.isdir(match) else shown)
     return out
 
@@ -111,7 +111,7 @@ class _path_completion:
             return
         try:
             import readline
-        except ImportError:          # Windows, some minimal builds: prompts still work
+        except ImportError:  # Windows, some minimal builds: prompts still work
             return
         self.rl = readline
 

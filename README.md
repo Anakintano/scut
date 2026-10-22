@@ -90,10 +90,14 @@ into `events/events-<ts>.jsonl` — the run's time series. Four optional hooks, 
 absent:
 
 ```python
-def on_start(ctx):            ctx.emit({"type": "meta", "parser": "mine"})
-def on_stdout(ctx, line):     ...
-def on_stderr(ctx, line):     ...
-def on_exit(ctx, code):       ctx.emit({"type": "meta", "exit": code})
+def on_start(ctx):
+    ctx.emit({"type": "meta", "parser": "mine"})
+
+
+def on_stdout(ctx, line): ...
+def on_stderr(ctx, line): ...
+def on_exit(ctx, code):
+    ctx.emit({"type": "meta", "exit": code})
 ```
 
 `ctx.emit(dict)` appends one JSON object (timestamped with `_ts`) and **flushes**;
@@ -117,7 +121,8 @@ payload behind a marker, and the parser lifts it out verbatim.**
 
 ```python
 from scut.events import emit_event
-emit_event({"type": "result", "objective": 42})    # -> "... | EVT {"type":"result",...}"
+
+emit_event({"type": "result", "objective": 42})  # -> "... | EVT {"type":"result",...}"
 ```
 
 Nothing downstream then depends on the wording of your log messages. Matching on prose is

@@ -10,6 +10,7 @@ than fight the scheduler, record the node and let the analysis condition on it
 Nothing here needs to run before the experiment: ``sacct`` retains this after
 the fact, so it works on campaigns already in flight or long finished.
 """
+
 from __future__ import annotations
 
 import json
@@ -34,8 +35,14 @@ def base_job_ids(tasks) -> list[str]:
 
 
 def query_sacct(job_ids) -> str:
-    cmd = ["sacct", "-j", ",".join(job_ids),
-           f"--format={','.join(FIELDS)}", "--parsable2", "--noheader"]
+    cmd = [
+        "sacct",
+        "-j",
+        ",".join(job_ids),
+        f"--format={','.join(FIELDS)}",
+        "--parsable2",
+        "--noheader",
+    ]
     logger.debug(f"running: {' '.join(cmd)}")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True)
@@ -66,15 +73,13 @@ def parse_sacct(text: str) -> dict:
     return out
 
 
-def collect(tasks_path: Path, output: Path | None = None,
-            sacct_file: Path | None = None) -> int:
+def collect(tasks_path: Path, output: Path | None = None, sacct_file: Path | None = None) -> int:
     tasks = json.loads(tasks_path.read_text())["tasks"]
     submitted = [t for t in tasks if t.get("slurm_job_id")]
     if not submitted:
         die("no task in this tasks.json has a slurm_job_id — nothing was submitted yet")
 
-    text = (sacct_file.read_text() if sacct_file
-            else query_sacct(base_job_ids(submitted)))
+    text = sacct_file.read_text() if sacct_file else query_sacct(base_job_ids(submitted))
     acct = parse_sacct(text)
     logger.debug(f"sacct returned {len(acct)} array-task rows")
 
@@ -104,10 +109,14 @@ def collect(tasks_path: Path, output: Path | None = None,
     complete = {i: v for i, v in by_instance.items() if len(v) > 1}
     same = sum(1 for v in complete.values() if len(set(v.values())) == 1)
     if complete:
-        logger.info(f"co-located: {same}/{len(complete)} "
-                    f"({100 * same / len(complete):.0f}%) of inputs ran every arm on one node")
+        logger.info(
+            f"co-located: {same}/{len(complete)} "
+            f"({100 * same / len(complete):.0f}%) of inputs ran every arm on one node"
+        )
     if missing:
-        logger.warning(f"{missing} task(s) had no sacct row — still pending, or purged "
-                       f"past the accounting retention window")
+        logger.warning(
+            f"{missing} task(s) had no sacct row — still pending, or purged "
+            f"past the accounting retention window"
+        )
     logger.success(f"wrote {len(rows)} rows to {out_path}")
     return 0

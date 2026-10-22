@@ -32,6 +32,7 @@ whatever is still ``pending`` -- interrupted and never-started tasks included.
 ``scut submit --local --at`` adds nothing to this; it only installs a systemd
 timer that later runs the same command.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,8 +50,8 @@ from ..tasks import task_argv
 from . import outcome
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
-KILL_GRACE = 30         # seconds between SIGTERM and SIGKILL for a local run
-REAP_GRACE = 5          # seconds past the SIGKILL to wait for a group to be gone
+KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL for a local run
+REAP_GRACE = 5  # seconds past the SIGKILL to wait for a group to be gone
 POLL_SECONDS = 0.2
 
 
@@ -61,18 +62,26 @@ def _signal_group(pgid: int, sig: int) -> bool:
         return True
     except ProcessLookupError:
         return False
-    except PermissionError:      # a member changed uid; it is not ours to kill
+    except PermissionError:  # a member changed uid; it is not ours to kill
         return True
 
 
 class _Stop:
     """Why a local run stopped early, if it did; set from a signal handler."""
+
     reason: str | None = None
 
 
-def run_local(tasks_path: Path, *, limit: int | None = None, jobs: int = 1,
-              until=None, not_after=None, schedule_id: str | None = None,
-              json_out: bool = False) -> int:
+def run_local(
+    tasks_path: Path,
+    *,
+    limit: int | None = None,
+    jobs: int = 1,
+    until=None,
+    not_after=None,
+    schedule_id: str | None = None,
+    json_out: bool = False,
+) -> int:
     """No scheduler: run the pending tasks here, `jobs` at a time.
 
     Used both to smoke-test a config before spending an array on it and, with
@@ -95,8 +104,10 @@ def run_local(tasks_path: Path, *, limit: int | None = None, jobs: int = 1,
     # The timer fired too late (machine was off or busy): skip rather than run
     # at a time the user did not choose.  Not a failure, hence exit 0.
     if not_after is not None and started > not_after:
-        logger.warning(f"started at {clock.iso(started)}, past the not-after time "
-                       f"{clock.iso(not_after)}: skipping, recorded as missed")
+        logger.warning(
+            f"started at {clock.iso(started)}, past the not-after time "
+            f"{clock.iso(not_after)}: skipping, recorded as missed"
+        )
         _report({**summary, "outcome": "missed"}, out_file, json_out)
         return 0
 
@@ -111,18 +122,23 @@ def run_local(tasks_path: Path, *, limit: int | None = None, jobs: int = 1,
         # --- Phase 2: claim.  Read under the lock, so the pending set cannot
         # change underneath us.
         data = json.loads(tasks_path.read_text())
-        wrapper = {"wrapper_python": data["wrapper_python"],
-                   "wrapper_path": data["wrapper_path"]}
+        wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
         remaining = pending_tasks(data, limit)
         if out_file:
             outcome.write(out_file, {**summary, "outcome": "running"})
 
         # --- Phases 3-4: feed loop and (if requested) stop; see _run_locally.
-        result = _run_locally(data, tasks_path, remaining, wrapper, jobs=jobs,
-                              until=until,
-                              # fd 2: the programs' stdout must not corrupt the
-                              # JSON on ours.
-                              child_stdout=2 if json_out else None)
+        result = _run_locally(
+            data,
+            tasks_path,
+            remaining,
+            wrapper,
+            jobs=jobs,
+            until=until,
+            # fd 2: the programs' stdout must not corrupt the
+            # JSON on ours.
+            child_stdout=2 if json_out else None,
+        )
 
     # --- Phase 5: wrap-up, after the lock is released.
     summary.update(result, finished_at=clock.iso(clock.now()))
@@ -137,8 +153,9 @@ def _report(summary: dict, out_file: Path | None, json_out: bool) -> None:
         print(json.dumps(summary, indent=2))
 
 
-def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
-                 until=None, child_stdout=None) -> dict:
+def _run_locally(
+    data, tasks_path, remaining, wrapper, *, jobs: int = 1, until=None, child_stdout=None
+) -> dict:
     """Run `remaining` in list order, at most `jobs` at once.
 
     List order is instance-major, so with ``jobs > 1`` an input's arms run side
@@ -153,8 +170,10 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
         stop.reason = signal.Signals(signum).name
 
     previous = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
-    logger.info(f"running {len(remaining)} task(s) locally, {jobs} at a time"
-                + (f", until {until.isoformat()}" if until else ""))
+    logger.info(
+        f"running {len(remaining)} task(s) locally, {jobs} at a time"
+        + (f", until {until.isoformat()}" if until else "")
+    )
     queue = list(remaining)
     running: dict[subprocess.Popen, dict] = {}
     counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "not_started": 0}
@@ -176,8 +195,10 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                 stop.reason = "deadline"
             if stop.reason and terminated_at is None:
                 counts["not_started"], queue = len(queue), []
-                logger.warning(f"stopping ({stop.reason}): terminating {len(running)} "
-                               f"running task(s); {counts['not_started']} not started")
+                logger.warning(
+                    f"stopping ({stop.reason}): terminating {len(running)} "
+                    f"running task(s); {counts['not_started']} not started"
+                )
                 # The whole group, not just the wrapper: the wrapper still
                 # forwards it to the program, which may receive it twice.
                 for proc in running:
@@ -189,8 +210,9 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                 stopped = {g for g in stopped if _signal_group(g, signal.SIGKILL)}
                 if stopped and time.monotonic() - terminated_at > KILL_GRACE + REAP_GRACE:
                     # Unkillable (e.g. stuck in uninterruptible I/O): say so, don't hang.
-                    logger.error(f"process group(s) {sorted(stopped)} survived SIGKILL; "
-                                 f"giving up on them")
+                    logger.error(
+                        f"process group(s) {sorted(stopped)} survived SIGKILL; giving up on them"
+                    )
                     stopped = set()
 
             # --- (b) Phase 3: top up.  Fill free slots in list order.  After a
@@ -221,13 +243,14 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                     t.pop("interrupted", None)
                     counts["done" if code == 0 else "failed"] += 1
                 if t.get("products"):
-                    t["produced"] = (t["status"] == "done" and
-                                     produced_from(code, read_outcome(t["run_dir"])))
+                    t["produced"] = t["status"] == "done" and produced_from(
+                        code, read_outcome(t["run_dir"])
+                    )
                 persist(data, tasks_path)
             # A reaped wrapper's group lingers only while something it started does.
             stopped = {g for g in stopped if _signal_group(g, 0)}
             if not finished:
-                time.sleep(POLL_SECONDS)     # idle tick; the only place we wait
+                time.sleep(POLL_SECONDS)  # idle tick; the only place we wait
     finally:
         for s, handler in previous.items():
             signal.signal(s, handler)
@@ -242,8 +265,10 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
     if counts["failed"]:
         logger.warning(f"{counts['failed']} of {counts['ran']} task(s) exited non-zero")
     if outcome == "interrupted":
-        logger.warning(f"interrupted ({stop.reason}); {counts['pending_left']} task(s) "
-                       f"still pending, rerun to finish them")
+        logger.warning(
+            f"interrupted ({stop.reason}); {counts['pending_left']} task(s) "
+            f"still pending, rerun to finish them"
+        )
     elif not counts["failed"]:
         logger.success(f"all {counts['ran']} task(s) exited 0")
     return {"outcome": outcome, "stop_reason": stop.reason, **counts}

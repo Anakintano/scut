@@ -1,4 +1,5 @@
 """Quota accounting: a pending array remainder is one squeue row but many jobs."""
+
 from __future__ import annotations
 
 import subprocess
@@ -9,13 +10,16 @@ from scut.submit import slurm
 from scut.submit.slurm import _array_task_count, current_submitted_count
 
 
-@pytest.mark.parametrize("job_id, expected", [
-    ("662099", 1),
-    ("662100_351", 1),
-    ("662100_[352-467%256]", 116),
-    ("7_[1,3,5-7]", 5),
-    ("8_[0-10:2]", 6),
-])
+@pytest.mark.parametrize(
+    "job_id, expected",
+    [
+        ("662099", 1),
+        ("662100_351", 1),
+        ("662100_[352-467%256]", 116),
+        ("7_[1,3,5-7]", 5),
+        ("8_[0-10:2]", 6),
+    ],
+)
 def test_array_task_count(job_id, expected):
     assert _array_task_count(job_id) == expected
 
@@ -36,8 +40,7 @@ def _fake_squeue(monkeypatch, *, stdout="", returncode=0, stderr="", missing=Fal
 
 
 def test_submitted_count_expands_pending_array(monkeypatch):
-    calls = _fake_squeue(monkeypatch,
-                         stdout="662099\n662100_[352-467%256]\n662100_351\n")
+    calls = _fake_squeue(monkeypatch, stdout="662099\n662100_[352-467%256]\n662100_351\n")
     assert current_submitted_count() == 1 + 116 + 1
     assert calls == [["squeue", "--me", "--noheader", "--format=%i"]]
 
@@ -68,8 +71,11 @@ def test_submitted_count_squeue_missing(monkeypatch):
 
 
 def test_submitted_count_squeue_fails(monkeypatch):
-    _fake_squeue(monkeypatch, returncode=1,
-                 stderr="slurm_load_jobs error: Unable to contact slurm controller\n")
+    _fake_squeue(
+        monkeypatch,
+        returncode=1,
+        stderr="slurm_load_jobs error: Unable to contact slurm controller\n",
+    )
     messages = _capture_die(monkeypatch)
     with pytest.raises(SystemExit):
         current_submitted_count()

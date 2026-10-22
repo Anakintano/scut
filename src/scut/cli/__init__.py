@@ -19,6 +19,7 @@ Verbs, in the order a campaign uses them::
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
 one you almost always mean.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -46,12 +47,17 @@ def _setup_logging(verbose: bool) -> None:
 def _default_tasks_path(explicit) -> Path:
     if explicit:
         return Path(explicit)
-    for candidate in (Path("experiments/latest/tasks.json"),
-                      Path("latest/tasks.json"), Path("tasks.json")):
+    for candidate in (
+        Path("experiments/latest/tasks.json"),
+        Path("latest/tasks.json"),
+        Path("tasks.json"),
+    ):
         if candidate.exists():
             return candidate
-    die("no tasks.json given and none found at experiments/latest/tasks.json — "
-        "pass the path explicitly, or run `scut build` first")
+    die(
+        "no tasks.json given and none found at experiments/latest/tasks.json — "
+        "pass the path explicitly, or run `scut build` first"
+    )
 
 
 def _source_commit() -> str | None:
@@ -62,13 +68,14 @@ def _source_commit() -> str | None:
     ground truth for what code built a campaign.  An installed (non-editable)
     scut is not a work tree, and its ``__version__`` is already exact.
     """
-    pkg = Path(__file__).resolve().parent.parent      # src/scut, not src/scut/cli
+    pkg = Path(__file__).resolve().parent.parent  # src/scut, not src/scut/cli
 
     def git(*argv: str) -> str | None:
         try:
-            done = subprocess.run(["git", "-C", str(pkg), *argv],
-                                  capture_output=True, text=True, check=False)
-        except FileNotFoundError:           # no git on this machine
+            done = subprocess.run(
+                ["git", "-C", str(pkg), *argv], capture_output=True, text=True, check=False
+            )
+        except FileNotFoundError:  # no git on this machine
             return None
         return done.stdout.strip() if done.returncode == 0 else None
 
@@ -82,18 +89,28 @@ def _source_commit() -> str | None:
 
 def cmd_build(args) -> int:
     cfg, variables, sources, prompted = config.load(
-        args.config, args.defines, ask=None if args.no_input else prompt.ask,
-        forget=True if args.reprompt else tuple(args.forget))
+        args.config,
+        args.defines,
+        ask=None if args.no_input else prompt.ask,
+        forget=True if args.reprompt else tuple(args.forget),
+    )
     if args.extend:
         from .. import extend
-        result = extend.extend(args.extend, cfg, variables, args.config,
-                               variable_sources=sources,
-                               allow_new_arms=args.allow_new_arms)
+
+        result = extend.extend(
+            args.extend,
+            cfg,
+            variables,
+            args.config,
+            variable_sources=sources,
+            allow_new_arms=args.allow_new_arms,
+        )
         variables_mod.save_stored(args.config, prompted)
         if args.json:
             print(json.dumps(result, indent=2))
-        logger.success(f"added {result['added']} task(s) to {result['tasks_path']} "
-                       f"({result['total']} in all)")
+        logger.success(
+            f"added {result['added']} task(s) to {result['tasks_path']} ({result['total']} in all)"
+        )
         return 0
     if args.allow_new_arms:
         raise Refusal("--allow-new-arms only applies with --extend")
@@ -106,34 +123,45 @@ def cmd_build(args) -> int:
     wrapper = tasks_mod.wrapper_invocation()
 
     tasks_path = version_dir / "tasks.json"
-    tasks_path.write_text(json.dumps({
-        "source_config": str(args.config),
-        "scut_version": __version__,
-        "scut_source": _source_commit(),
-        "variables": variables,
-        # "define" | "stored" | "prompt": a stored value is the one that can go
-        # stale without anybody noticing, so the record says which ones were.
-        "variable_sources": sources,
-        "slurm": cfg["slurm"],
-        "resource_limits": cfg["resource_limits"],
-        "factors": cfg.get("factors", {}),
-        # Size of one input's block of adjacent tasks.  `submit` keeps array
-        # chunks a multiple of this so an input's arms are never split across
-        # two job arrays -- which would reintroduce the confound the ordering
-        # exists to remove.
-        "variants_per_instance": per_instance,
-        **wrapper,
-        "tasks": task_list,
-    }, indent=2))
+    tasks_path.write_text(
+        json.dumps(
+            {
+                "source_config": str(args.config),
+                "scut_version": __version__,
+                "scut_source": _source_commit(),
+                "variables": variables,
+                # "define" | "stored" | "prompt": a stored value is the one that can go
+                # stale without anybody noticing, so the record says which ones were.
+                "variable_sources": sources,
+                "slurm": cfg["slurm"],
+                "resource_limits": cfg["resource_limits"],
+                "factors": cfg.get("factors", {}),
+                # Size of one input's block of adjacent tasks.  `submit` keeps array
+                # chunks a multiple of this so an input's arms are never split across
+                # two job arrays -- which would reintroduce the confound the ordering
+                # exists to remove.
+                "variants_per_instance": per_instance,
+                **wrapper,
+                "tasks": task_list,
+            },
+            indent=2,
+        )
+    )
 
     version.update_latest_symlink(experiment_root, version_dir)
     # Only now: a value typed at the prompt that broke the build is not kept.
     variables_mod.save_stored(args.config, prompted)
     if args.json:
-        print(json.dumps({"tasks_path": str(tasks_path), "added": len(task_list),
-                          "total": len(task_list)}, indent=2))
-    logger.success(f"wrote {len(task_list)} tasks to {tasks_path}  "
-                   f"(experiment_root/latest -> {version_dir.name})")
+        print(
+            json.dumps(
+                {"tasks_path": str(tasks_path), "added": len(task_list), "total": len(task_list)},
+                indent=2,
+            )
+        )
+    logger.success(
+        f"wrote {len(task_list)} tasks to {tasks_path}  "
+        f"(experiment_root/latest -> {version_dir.name})"
+    )
     return 0
 
 
@@ -147,8 +175,7 @@ def cmd_plan(args) -> int:
     path = _default_tasks_path(args.tasks_path)
     data = json.loads(path.read_text())
     task_list = data["tasks"]
-    wrapper = {"wrapper_python": data["wrapper_python"],
-               "wrapper_path": data["wrapper_path"]}
+    wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
 
     print(f"{path}")
     print(f"  scut            {data.get('scut_version', '?')}")
@@ -159,8 +186,9 @@ def cmd_plan(args) -> int:
     inputs = len(task_list) // max(1, data.get("variants_per_instance", 1))
     print(f"  inputs          {inputs}")
     if data.get("factors"):
-        print("  factors         " + ", ".join(
-            f"{k}({len(v)})" for k, v in data["factors"].items()))
+        print(
+            "  factors         " + ", ".join(f"{k}({len(v)})" for k, v in data["factors"].items())
+        )
         print("                  rightmost varies fastest, so its levels are adjacent")
     print(f"  wrapper         {data['wrapper_python']} {data['wrapper_path']}")
 
@@ -193,9 +221,10 @@ def _used(args, names) -> list[str]:
 
 def _check_slurm_options(args) -> None:
     if args.at:
-        raise Refusal("--at schedules a *local* run; it needs --local",
-                      "add --local (Slurm has its own --begin, which scut "
-                      "does not expose)")
+        raise Refusal(
+            "--at schedules a *local* run; it needs --local",
+            "add --local (Slurm has its own --begin, which scut does not expose)",
+        )
     used = _used(args, _LOCAL_ONLY + _AT_ONLY)
     if used:
         raise Refusal(f"{', '.join(map(_flag, used))} only apply with --local")
@@ -209,9 +238,10 @@ def _check_local_options(args) -> None:
     if (args.jobs or 1) < 1:
         raise Refusal("--jobs must be at least 1")
     if args.at and args.limit is not None:
-        raise Refusal("--limit is not supported with --at",
-                      "a scheduled run takes every pending task; use --until to "
-                      "bound it by time instead")
+        raise Refusal(
+            "--limit is not supported with --at",
+            "a scheduled run takes every pending task; use --until to bound it by time instead",
+        )
 
 
 def cmd_submit(args) -> int:
@@ -230,21 +260,26 @@ def _run_local_now(args, tasks_path: Path) -> int:
     """Run now -- or as systemd's ExecStart, which sets --not-after/--schedule-id."""
     until = clock.parse_when(args.until) if args.until else None
     not_after = clock.parse_when(args.not_after) if args.not_after else None
-    return local.run_local(tasks_path, limit=args.limit, jobs=args.jobs or 1,
-                           until=until, not_after=not_after,
-                           schedule_id=args.schedule_id, json_out=args.json)
+    return local.run_local(
+        tasks_path,
+        limit=args.limit,
+        jobs=args.jobs or 1,
+        until=until,
+        not_after=not_after,
+        schedule_id=args.schedule_id,
+        json_out=args.json,
+    )
 
 
 def _schedule_local(args, tasks_path: Path) -> int:
     from .. import systemd
+
     jobs = args.jobs or 1
     at = clock.parse_when(args.at)
     # A relative or HH:MM --until counts from the start, not from now.
     until = clock.parse_when(args.until, base=at) if args.until else None
-    grace = None if args.catch_up else clock.parse_duration(
-        args.grace or systemd.DEFAULT_GRACE)
-    info = systemd.plan(tasks_path, at=at, until=until, jobs=jobs, grace=grace,
-                         wake=args.wake)
+    grace = None if args.catch_up else clock.parse_duration(args.grace or systemd.DEFAULT_GRACE)
+    info = systemd.plan(tasks_path, at=at, until=until, jobs=jobs, grace=grace, wake=args.wake)
     if args.dry_run:
         units = info.pop("_units")
         if args.json:
@@ -270,14 +305,17 @@ def _print_schedule(info: dict) -> None:
         print(f"  skipped if  not started by {info['not_after']}")
     if info["until"]:
         print(f"  stops at    {info['until']}  (cut-off tasks go back to pending)")
-    print(f"  tasks       {info['pending_tasks']} pending in {info['tasks_path']}, "
-          f"{info['jobs']} at a time")
+    print(
+        f"  tasks       {info['pending_tasks']} pending in {info['tasks_path']}, "
+        f"{info['jobs']} at a time"
+    )
     print(f"  log         {info['log']}")
     print(f"  cancel      scut schedule cancel {info['id']}")
 
 
 def cmd_schedule_list(args) -> int:
     from .. import systemd
+
     path = Path(args.tasks_path) if args.tasks_path else None
     found = systemd.list_schedules(path)
     if args.json:
@@ -295,6 +333,7 @@ def cmd_schedule_list(args) -> int:
 
 def cmd_schedule_cancel(args) -> int:
     from .. import systemd
+
     if bool(args.ids) == args.finished:
         raise Refusal("give either schedule IDs or --finished, not both or neither")
     removed = systemd.cancel(args.ids, finished=args.finished, stop=args.stop)
@@ -307,6 +346,7 @@ def cmd_schedule_cancel(args) -> int:
 
 def cmd_agent_help(args) -> int:
     from .. import agent_help
+
     if args.install_skill:
         path = agent_help.install_skill()
         if args.json:
@@ -329,27 +369,37 @@ def cmd_status(args) -> int:
 
 def cmd_collect(args) -> int:
     from .. import products
-    result = products.collect(_default_tasks_path(args.tasks_path), into=args.into,
-                              product=args.product, suffix=args.suffix,
-                              link=args.link, replace=args.replace)
+
+    result = products.collect(
+        _default_tasks_path(args.tasks_path),
+        into=args.into,
+        product=args.product,
+        suffix=args.suffix,
+        link=args.link,
+        replace=args.replace,
+    )
     if args.json:
         print(json.dumps(result, indent=2))
         return 0
-    print(f"{result['product']} -> {result['into']}: {result['collected']} collected, "
-          f"{result['skipped']} already there, {len(result['not_produced'])} not produced")
+    print(
+        f"{result['product']} -> {result['into']}: {result['collected']} collected, "
+        f"{result['skipped']} already there, {len(result['not_produced'])} not produced"
+    )
     for tid in result["changed_since_outcome"]:
         print(f"  changed since its outcome was recorded, not collected: {tid}")
     return 0
 
 
 def cmd_nodes(args) -> int:
-    return nodes.collect(_default_tasks_path(args.tasks_path),
-                         output=args.output, sacct_file=args.sacct_file)
+    return nodes.collect(
+        _default_tasks_path(args.tasks_path), output=args.output, sacct_file=args.sacct_file
+    )
 
 
 def cmd_run(args) -> int:
     """Run one command under the wrapper, by hand.  Debugging aid."""
     from .. import wrap
+
     argv = ["run"]
     if args.parser:
         argv += ["--parser", args.parser]
@@ -366,6 +416,7 @@ def cmd_run(args) -> int:
 
 def cmd_replay(args) -> int:
     from .. import wrap
+
     argv = ["replay", "--parser", args.parser]
     argv += ["--root", args.root] if args.root else ["--run-dir", args.run_dir]
     return wrap.main(argv)
@@ -374,20 +425,39 @@ def cmd_replay(args) -> int:
 def _add_build_parser(sub) -> None:
     b = sub.add_parser("build", help="config -> a new numbered tasks.json")
     b.add_argument("config", type=Path)
-    b.add_argument("-D", dest="defines", action="append", default=[],
-                   metavar="KEY=VALUE", help="substitute ${KEY} in the config")
-    b.add_argument("--no-input", action="store_true",
-                   help="never prompt for a missing ${KEY}; fail instead")
-    b.add_argument("--forget", action="append", default=[], metavar="KEY",
-                   help="ignore the stored value of KEY and prompt for it again")
-    b.add_argument("--reprompt", action="store_true",
-                   help="ignore all stored values and prompt for them again")
-    b.add_argument("--extend", type=Path, metavar="TASKS",
-                   help="append only the new tasks to this campaign instead of "
-                        "making a new one")
-    b.add_argument("--allow-new-arms", action="store_true",
-                   help="with --extend: also accept new factor levels or programs "
-                        "for inputs the campaign already has")
+    b.add_argument(
+        "-D",
+        dest="defines",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="substitute ${KEY} in the config",
+    )
+    b.add_argument(
+        "--no-input", action="store_true", help="never prompt for a missing ${KEY}; fail instead"
+    )
+    b.add_argument(
+        "--forget",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="ignore the stored value of KEY and prompt for it again",
+    )
+    b.add_argument(
+        "--reprompt", action="store_true", help="ignore all stored values and prompt for them again"
+    )
+    b.add_argument(
+        "--extend",
+        type=Path,
+        metavar="TASKS",
+        help="append only the new tasks to this campaign instead of making a new one",
+    )
+    b.add_argument(
+        "--allow-new-arms",
+        action="store_true",
+        help="with --extend: also accept new factor levels or programs "
+        "for inputs the campaign already has",
+    )
     b.add_argument("--json", action="store_true")
     b.set_defaults(func=cmd_build)
 
@@ -400,33 +470,47 @@ def _add_plan_parser(sub) -> None:
 
 
 def _add_submit_parser(sub) -> None:
-    s = sub.add_parser("submit", help="submit pending tasks within quota, or run "
-                                      "them here (--local), now or later (--at)")
+    s = sub.add_parser(
+        "submit",
+        help="submit pending tasks within quota, or run them here (--local), now or later (--at)",
+    )
     s.add_argument("tasks_path", nargs="?")
-    s.add_argument("--local", action="store_true",
-                   help="run here instead of submitting to Slurm")
+    s.add_argument("--local", action="store_true", help="run here instead of submitting to Slurm")
     s.add_argument("--limit", type=int, help="take at most this many tasks")
     loc = s.add_argument_group("local runs")
     loc.add_argument("--jobs", type=int, metavar="N", help="tasks at once (default 1)")
-    loc.add_argument("--until", metavar="WHEN",
-                     help="stop by then; cut-off tasks go back to pending.  "
-                          "Relative to --at when scheduling")
-    loc.add_argument("--json", action="store_true",
-                     help="print one JSON object on stdout; logs stay on stderr")
+    loc.add_argument(
+        "--until",
+        metavar="WHEN",
+        help="stop by then; cut-off tasks go back to pending.  Relative to --at when scheduling",
+    )
+    loc.add_argument(
+        "--json", action="store_true", help="print one JSON object on stdout; logs stay on stderr"
+    )
     at = s.add_argument_group("scheduling a local run (systemd user timer)")
-    at.add_argument("--at", metavar="WHEN",
-                    help="start then instead of now: +30s/+90m/+2h/+1d, HH:MM (next "
-                         "occurrence), or ISO-8601")
-    at.add_argument("--grace", metavar="DURATION",
-                    help=f"skip the run as missed if it cannot start within this of "
-                         f"--at (default {DEFAULT_GRACE})")
-    at.add_argument("--catch-up", action="store_true",
-                    help="run however late, instead of skipping a missed run")
+    at.add_argument(
+        "--at",
+        metavar="WHEN",
+        help="start then instead of now: +30s/+90m/+2h/+1d, HH:MM (next occurrence), or ISO-8601",
+    )
+    at.add_argument(
+        "--grace",
+        metavar="DURATION",
+        help=f"skip the run as missed if it cannot start within this of "
+        f"--at (default {DEFAULT_GRACE})",
+    )
+    at.add_argument(
+        "--catch-up", action="store_true", help="run however late, instead of skipping a missed run"
+    )
     at.add_argument("--wake", action="store_true", help="wake the machine from suspend")
-    at.add_argument("--no-linger-check", action="store_true",
-                    help="schedule even though logging out would cancel it")
-    at.add_argument("--dry-run", action="store_true",
-                    help="print the units and resolved times; change nothing")
+    at.add_argument(
+        "--no-linger-check",
+        action="store_true",
+        help="schedule even though logging out would cancel it",
+    )
+    at.add_argument(
+        "--dry-run", action="store_true", help="print the units and resolved times; change nothing"
+    )
     # Set by the systemd unit, not by people.
     s.add_argument("--not-after", help=argparse.SUPPRESS)
     s.add_argument("--schedule-id", help=argparse.SUPPRESS)
@@ -440,23 +524,30 @@ def _add_schedule_parser(sub) -> None:
     sl.add_argument("tasks_path", nargs="?", help="only schedules of this tasks.json")
     sl.add_argument("--json", action="store_true")
     sl.set_defaults(func=cmd_schedule_list)
-    scc = scs.add_parser("cancel", help="remove schedules (refuses running ones "
-                                        "without --stop)")
+    scc = scs.add_parser("cancel", help="remove schedules (refuses running ones without --stop)")
     scc.add_argument("ids", nargs="*", metavar="ID")
-    scc.add_argument("--finished", action="store_true",
-                     help="remove every schedule that is no longer scheduled or running")
-    scc.add_argument("--stop", action="store_true",
-                     help="also stop a running one; its in-flight tasks go back to pending")
+    scc.add_argument(
+        "--finished",
+        action="store_true",
+        help="remove every schedule that is no longer scheduled or running",
+    )
+    scc.add_argument(
+        "--stop",
+        action="store_true",
+        help="also stop a running one; its in-flight tasks go back to pending",
+    )
     scc.add_argument("--json", action="store_true")
     scc.set_defaults(func=cmd_schedule_cancel)
 
 
 def _add_agent_help_parser(sub) -> None:
-    ah = sub.add_parser("agent-help", help="operating instructions for an AI agent "
-                                           "driving scut")
+    ah = sub.add_parser("agent-help", help="operating instructions for an AI agent driving scut")
     ah.add_argument("--json", action="store_true")
-    ah.add_argument("--install-skill", action="store_true",
-                    help="install a Claude Code skill that points agents here")
+    ah.add_argument(
+        "--install-skill",
+        action="store_true",
+        help="install a Claude Code skill that points agents here",
+    )
     ah.set_defaults(func=cmd_agent_help)
 
 
@@ -469,15 +560,20 @@ def _add_status_parser(sub) -> None:
 
 def _add_collect_parser(sub) -> None:
     from ..products import LINK_MODES
-    c = sub.add_parser("collect", help="place every produced task's product in one "
-                                       "directory, uniquely named")
+
+    c = sub.add_parser(
+        "collect", help="place every produced task's product in one directory, uniquely named"
+    )
     c.add_argument("tasks_path", nargs="?")
     c.add_argument("--product", help="which declared product (default: the only one)")
     c.add_argument("--into", type=Path, required=True, metavar="DIR")
     c.add_argument("--suffix", default="", help="appended to each name, e.g. .fzn")
     c.add_argument("--link", choices=LINK_MODES, default="hard")
-    c.add_argument("--replace", action="store_true",
-                   help="overwrite a collected file whose content has changed")
+    c.add_argument(
+        "--replace",
+        action="store_true",
+        help="overwrite a collected file whose content has changed",
+    )
     c.add_argument("--json", action="store_true")
     c.set_defaults(func=cmd_collect)
 
@@ -486,8 +582,12 @@ def _add_nodes_parser(sub) -> None:
     n = sub.add_parser("nodes", help="join sacct: which node ran each task")
     n.add_argument("tasks_path", nargs="?")
     n.add_argument("-o", "--output", type=Path, default=None)
-    n.add_argument("--sacct-file", type=Path, default=None,
-                   help="read sacct output from a file instead of invoking it")
+    n.add_argument(
+        "--sacct-file",
+        type=Path,
+        default=None,
+        help="read sacct output from a file instead of invoking it",
+    )
     n.set_defaults(func=cmd_nodes)
 
 
@@ -495,8 +595,9 @@ def _add_run_parser(sub) -> None:
     r = sub.add_parser("run", help="run one command under the wrapper (debugging)")
     r.add_argument("--parser")
     r.add_argument("--redir", action="store_true")
-    r.add_argument("--output-envs", action="store_true",
-                   help="also dump the environment to env.txt")
+    r.add_argument(
+        "--output-envs", action="store_true", help="also dump the environment to env.txt"
+    )
     r.add_argument("--run-dir")
     r.add_argument("--product", dest="products", action="append", default=[])
     r.add_argument("cmd", nargs=argparse.REMAINDER)
@@ -526,10 +627,11 @@ _SUBCOMMANDS = (
 
 
 def build_argparser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="scut", description=(
-        "A tool for researchers whose CV shouldn't read "
-        "'expert in sbatch flags.'"),
-        epilog="AI agents operating scut: run `scut agent-help` first.")
+    p = argparse.ArgumentParser(
+        prog="scut",
+        description=("A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"),
+        epilog="AI agents operating scut: run `scut agent-help` first.",
+    )
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("-V", "--version", action="version", version=f"scut {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -549,4 +651,3 @@ def main(argv=None) -> int:
         else:
             logger.error(r.message + (f"\n  -> {r.remedy}" if r.remedy else ""))
         return 1
-

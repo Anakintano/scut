@@ -15,6 +15,7 @@ be lying in a run dir, so a killed task is never ``produced``.
 the variant when the campaign has only one of each, so it keeps the run dirs'
 no-collision guarantee (invariant 2) instead of re-deriving names by stem.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -45,8 +46,7 @@ def is_produced(task: dict) -> bool:
 
 def produced_from(code: int | None, outcome: dict | None) -> bool:
     """A runner's verdict: the wrapper's, but only for the exit it just saw."""
-    return bool(code == 0 and outcome and outcome.get("produced")
-                and outcome.get("exit_code") == 0)
+    return bool(code == 0 and outcome and outcome.get("produced") and outcome.get("exit_code") == 0)
 
 
 def reconcile(data: dict) -> bool:
@@ -115,10 +115,11 @@ def _place(src: Path, target: Path, link: str) -> None:
         else:
             shutil.copy2(src, tmp)
     except OSError as e:
-        if link == "hard" and e.errno == 18:          # EXDEV: across file systems
-            raise CollectRefused(f"cannot hard-link {src} into {target.parent}: "
-                                 f"different file systems",
-                                 "pass --link copy (or --link sym)") from e
+        if link == "hard" and e.errno == 18:  # EXDEV: across file systems
+            raise CollectRefused(
+                f"cannot hard-link {src} into {target.parent}: different file systems",
+                "pass --link copy (or --link sym)",
+            ) from e
         raise
     os.replace(tmp, target)
 
@@ -126,9 +127,10 @@ def _place(src: Path, target: Path, link: str) -> None:
 @dataclass(frozen=True)
 class Collection:
     """A campaign, read for collecting one product."""
-    tasks: list[dict]              # those declaring `product`, reconciled in memory
+
+    tasks: list[dict]  # those declaring `product`, reconciled in memory
     product: str
-    names: dict[str, str]          # task id -> collected name, see `run_names`
+    names: dict[str, str]  # task id -> collected name, see `run_names`
 
 
 def prepare_collection(tasks_path: Path, product: str | None = None) -> Collection:
@@ -140,17 +142,25 @@ def prepare_collection(tasks_path: Path, product: str | None = None) -> Collecti
     declared = sorted({p for t in tasks for p in t.get("products", [])})
     if product is None:
         if len(declared) != 1:
-            raise CollectRefused(f"{tasks_path} declares {len(declared)} products "
-                                 f"{declared}; say which one", "pass --product NAME")
+            raise CollectRefused(
+                f"{tasks_path} declares {len(declared)} products {declared}; say which one",
+                "pass --product NAME",
+            )
         product = declared[0]
     if product not in declared:
-        raise CollectRefused(f"no task in {tasks_path} declares product {product!r}",
-                             f"declared products: {declared}" if declared else
-                             "add `products = [...]` to the [program] block and rebuild")
+        raise CollectRefused(
+            f"no task in {tasks_path} declares product {product!r}",
+            f"declared products: {declared}"
+            if declared
+            else "add `products = [...]` to the [program] block and rebuild",
+        )
     # Names over the whole campaign: whether the program or the variant can be
     # dropped depends on every task, not just those declaring this product.
-    return Collection(tasks=[t for t in tasks if product in t.get("products", [])],
-                      product=product, names=run_names(tasks))
+    return Collection(
+        tasks=[t for t in tasks if product in t.get("products", [])],
+        product=product,
+        names=run_names(tasks),
+    )
 
 
 @dataclass(frozen=True)
@@ -161,6 +171,7 @@ class Step:
     ``changed``: its file no longer matches its outcome; left alone.
     ``skip``: ``target`` already holds it.  ``place``: put it at ``target``.
     """
+
     task: dict
     action: Literal["not_produced", "changed", "skip", "place"]
     src: Path | None = None
@@ -181,28 +192,38 @@ def plan_task(t: dict, product: str, target: Path, *, replace: bool = False) -> 
     if target.exists() and (target.samefile(src) or _sha256(target) == rec["sha256"]):
         return Step(t, "skip", src, target)
     if (target.exists() or target.is_symlink()) and not replace:
-        raise CollectRefused(f"{target} already holds a different {product} than "
-                             f"{t['id']} produced; a rerun changed a product that "
-                             f"may already have been consumed",
-                             "pass --replace if that is intended")
+        raise CollectRefused(
+            f"{target} already holds a different {product} than "
+            f"{t['id']} produced; a rerun changed a product that "
+            f"may already have been consumed",
+            "pass --replace if that is intended",
+        )
     return Step(t, "place", src, target)
 
 
-def collect(tasks_path: Path, *, into: Path, product: str | None = None,
-            suffix: str = "", link: str = "hard", replace: bool = False) -> dict:
+def collect(
+    tasks_path: Path,
+    *,
+    into: Path,
+    product: str | None = None,
+    suffix: str = "",
+    link: str = "hard",
+    replace: bool = False,
+) -> dict:
     """Place every produced task's `product` under `into`.  Read-only on the
     campaign, so it is safe while the campaign runs."""
     c = prepare_collection(tasks_path, product)
     steps: list[Step] = []
     claimed: dict[Path, str] = {}
     for t in c.tasks:
-        step = plan_task(t, c.product, into / (c.names[t["id"]] + suffix),
-                         replace=replace)
+        step = plan_task(t, c.product, into / (c.names[t["id"]] + suffix), replace=replace)
         if step.target is not None:
             if step.target in claimed:
-                raise CollectRefused(f"{claimed[step.target]} and {t['id']} would both "
-                                     f"be collected to {step.target}",
-                                     "use distinct inputs or a different --suffix")
+                raise CollectRefused(
+                    f"{claimed[step.target]} and {t['id']} would both "
+                    f"be collected to {step.target}",
+                    "use distinct inputs or a different --suffix",
+                )
             claimed[step.target] = t["id"]
         steps.append(step)
 
@@ -215,9 +236,20 @@ def collect(tasks_path: Path, *, into: Path, product: str | None = None,
     def having(action: str) -> list[dict]:
         return [s.task for s in steps if s.action == action]
 
-    return {"tasks_path": str(tasks_path), "into": str(into), "product": c.product,
-            "collected": len(having("place")), "skipped": len(having("skip")),
-            "changed_since_outcome": [t["id"] for t in having("changed")],
-            "not_produced": [{"id": t["id"], "file": t["file"], "status": t["status"],
-                              "exit_code": t.get("exit_code", t.get("last_exit_code"))}
-                             for t in having("not_produced")]}
+    return {
+        "tasks_path": str(tasks_path),
+        "into": str(into),
+        "product": c.product,
+        "collected": len(having("place")),
+        "skipped": len(having("skip")),
+        "changed_since_outcome": [t["id"] for t in having("changed")],
+        "not_produced": [
+            {
+                "id": t["id"],
+                "file": t["file"],
+                "status": t["status"],
+                "exit_code": t.get("exit_code", t.get("last_exit_code")),
+            }
+            for t in having("not_produced")
+        ],
+    }

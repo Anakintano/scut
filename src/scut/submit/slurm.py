@@ -16,6 +16,7 @@ quietly corrupting a comparison:
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
 """
+
 from __future__ import annotations
 
 import json
@@ -29,7 +30,7 @@ from ..products import reconcile
 from ..tasks import task_argv
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
-CHUNK = 1000            # per-sbatch-array cap (MaxArraySize), not a per-run cap
+CHUNK = 1000  # per-sbatch-array cap (MaxArraySize), not a per-run cap
 FALLBACK_QUOTA = 500
 
 
@@ -42,7 +43,9 @@ def get_submit_quota() -> int | None:
     try:
         r = subprocess.run(
             ["sacctmgr", "show", "qos", "format=MaxSubmitPU", "--parsable2", "--noheader"],
-            capture_output=True, text=True)
+            capture_output=True,
+            text=True,
+        )
         for token in r.stdout.split():
             try:
                 return int(token)
@@ -61,7 +64,7 @@ def _array_task_count(job_id: str) -> int:
     """
     if "[" not in job_id:
         return 1
-    spec = job_id[job_id.index("[") + 1:job_id.rindex("]")].split("%")[0]
+    spec = job_id[job_id.index("[") + 1 : job_id.rindex("]")].split("%")[0]
     count = 0
     for part in spec.split(","):
         lo, _, rest = part.partition("-")
@@ -74,8 +77,12 @@ def current_submitted_count() -> int:
     """Jobs of ours that count against ``MaxSubmitPU``: one ``squeue --me`` row each,
     except pending array remainders, which count as their whole task range."""
     try:
-        out = subprocess.run(["squeue", "--me", "--noheader", "--format=%i"],
-                             capture_output=True, text=True, check=True).stdout
+        out = subprocess.run(
+            ["squeue", "--me", "--noheader", "--format=%i"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
     except FileNotFoundError:
         die("squeue not found; please check your Slurm configuration")
     except subprocess.CalledProcessError as e:
@@ -91,8 +98,7 @@ def run_one(argv, run_dir) -> int:
 def submit(tasks_path: Path, *, limit: int | None = None) -> int:
     with task_lock(tasks_path) as held:
         if not held:
-            logger.error(f"{tasks_path} is locked by a running local scut run; "
-                         f"not submitting")
+            logger.error(f"{tasks_path} is locked by a running local scut run; not submitting")
             return LOCKED
         return _submit(tasks_path, limit=limit)
 
@@ -100,8 +106,7 @@ def submit(tasks_path: Path, *, limit: int | None = None) -> int:
 def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     data = json.loads(tasks_path.read_text())
     slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
-    wrapper = {"wrapper_python": data["wrapper_python"],
-               "wrapper_path": data["wrapper_path"]}
+    wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
 
     # Tasks whose wrapper has finished leave `submitted` here, from their
     # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)
@@ -122,22 +127,25 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
 
     # Older tasks.json files predate the field and get 1 (no alignment).
     group = max(1, int(data.get("variants_per_instance", 1)))
-    logger.debug(f"pending={len(remaining)} queued/running={queued} "
-                 f"budget={budget} chunk-cap={CHUNK} block={group}")
+    logger.debug(
+        f"pending={len(remaining)} queued/running={queued} "
+        f"budget={budget} chunk-cap={CHUNK} block={group}"
+    )
 
     if budget == 0:
         logger.info("nothing submitted this run (no quota headroom)")
     else:
         import submitit
+
         executor = submitit.AutoExecutor(folder=str(tasks_path.parent / "slurmlogs"))
         executor.update_parameters(
             slurm_partition=slurm_cfg["partition"],
             slurm_account=slurm_cfg["account"],
             timeout_min=limits["time_limit_minutes"],
             cpus_per_task=limits["cpus"],
-            slurm_additional_parameters={"mem-per-cpu": str(limits["mem_per_cpu"]),
-                                         "ntasks": 1},
-            name=slurm_cfg["experiment_name"])
+            slurm_additional_parameters={"mem-per-cpu": str(limits["mem_per_cpu"]), "ntasks": 1},
+            name=slurm_cfg["experiment_name"],
+        )
 
         submitted = 0
         while remaining and budget > 0:
@@ -151,8 +159,9 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
             chunk, remaining = remaining[:batch_size], remaining[batch_size:]
 
             with executor.batch():
-                jobs = [executor.submit(run_one, task_argv(t, wrapper), t["run_dir"])
-                        for t in chunk]
+                jobs = [
+                    executor.submit(run_one, task_argv(t, wrapper), t["run_dir"]) for t in chunk
+                ]
             for t, job in zip(chunk, jobs):
                 t["status"], t["slurm_job_id"] = "submitted", job.job_id
                 logger.debug(f"{t['id']} -> job {job.job_id}")
@@ -160,8 +169,10 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
             persist(data, tasks_path)
             budget -= batch_size
             submitted += batch_size
-            logger.info(f"submitted batch of {batch_size} (budget remaining: {budget}, "
-                        f"pending remaining: {len(remaining)})")
+            logger.info(
+                f"submitted batch of {batch_size} (budget remaining: {budget}, "
+                f"pending remaining: {len(remaining)})"
+            )
 
     n_pending = sum(1 for t in tasks if t["status"] == "pending")
     n_submitted = sum(1 for t in tasks if t["status"] == "submitted")

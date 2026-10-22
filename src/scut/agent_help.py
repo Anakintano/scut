@@ -10,6 +10,7 @@ it describes.
 "run ``scut agent-help``". It carries no instructions of its own, so upgrading
 scut can never leave a stale copy behind.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -71,8 +72,10 @@ def _installed_marker(path: Path) -> tuple[str, str] | None:
 def install_skill() -> Path:
     path = skill_path()
     if path.exists() and _installed_marker(path) == ("", ""):
-        raise Refusal(f"{path} exists and was not written by scut; not overwriting it",
-                      "move it aside, or merge `scut agent-help` into it by hand")
+        raise Refusal(
+            f"{path} exists and was not written by scut; not overwriting it",
+            "move it aside, or merge `scut agent-help` into it by hand",
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(SKILL)
     logger.success(f"installed the scut skill at {path}")
@@ -82,6 +85,8 @@ def install_skill() -> Path:
 def warn_if_skill_stale() -> None:
     marker = _installed_marker(skill_path())
     if marker and marker[0] and marker[1] != _text_hash():
-        logger.warning(f"the installed scut skill is from scut {marker[0]}, whose agent "
-                       f"help differs from this {__version__}'s; refresh it with "
-                       f"`scut agent-help --install-skill`")
+        logger.warning(
+            f"the installed scut skill is from scut {marker[0]}, whose agent "
+            f"help differs from this {__version__}'s; refresh it with "
+            f"`scut agent-help --install-skill`"
+        )

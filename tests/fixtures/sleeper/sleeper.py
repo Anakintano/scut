@@ -10,6 +10,7 @@ that a cut-off run still recorded how far it got.
 ``--marker-dir`` gets an empty file per run *at start*, so a test can prove a
 run never started.
 """
+
 import argparse
 import json
 import signal

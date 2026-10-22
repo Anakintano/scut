@@ -10,6 +10,7 @@ designed around, but it is optional: without it the same line goes to stderr in
 a loguru-shaped format, so a program can adopt the convention without adopting
 the dependency.
 """
+
 from __future__ import annotations
 
 import json
@@ -20,9 +21,9 @@ from datetime import datetime
 # maxsplit=2, so the marker survives inside the message field intact.
 EVENT_MARKER = "| EVT "
 
-try:                                        # pragma: no cover - trivial
+try:  # pragma: no cover - trivial
     from loguru import logger
-except ImportError:                         # pragma: no cover - trivial
+except ImportError:  # pragma: no cover - trivial
     logger = None
 
 

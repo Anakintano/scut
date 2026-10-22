@@ -1,5 +1,6 @@
 """Wall-clock helpers: aware local times, and the ``+2h`` / ``22:00`` / ISO-8601
 and ``15m`` notations the CLI accepts for them."""
+
 from __future__ import annotations
 
 import re
@@ -18,10 +19,10 @@ def now() -> datetime:
 def parse_duration(text: str) -> timedelta:
     """``90m``, ``1h30m``, ``0s``."""
     if not text or _DURATION.sub("", text):
-        raise Refusal(f"{text!r} is not a duration",
-                      "use digits followed by s/m/h/d, e.g. 15m or 1h30m")
-    return sum((timedelta(**{_UNITS[u]: int(n)}) for n, u in _DURATION.findall(text)),
-               timedelta())
+        raise Refusal(
+            f"{text!r} is not a duration", "use digits followed by s/m/h/d, e.g. 15m or 1h30m"
+        )
+    return sum((timedelta(**{_UNITS[u]: int(n)}) for n, u in _DURATION.findall(text)), timedelta())
 
 
 def parse_when(text: str, base: datetime | None = None) -> datetime:
@@ -46,10 +47,11 @@ def parse_when(text: str, base: datetime | None = None) -> datetime:
     try:
         t = datetime.fromisoformat(text)
     except ValueError:
-        raise Refusal(f"cannot read {text!r} as a time",
-                      "use +30s/+90m/+2h/+1d, HH:MM, or ISO-8601 "
-                      "(2026-10-02T22:00)") from None
-    return t.astimezone().replace(microsecond=0)    # naive -> local
+        raise Refusal(
+            f"cannot read {text!r} as a time",
+            "use +30s/+90m/+2h/+1d, HH:MM, or ISO-8601 (2026-10-02T22:00)",
+        ) from None
+    return t.astimezone().replace(microsecond=0)  # naive -> local
 
 
 def iso(t: datetime | None) -> str | None:

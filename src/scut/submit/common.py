@@ -1,5 +1,6 @@
 """What the Slurm and local runners share: the lock, atomic persistence, and
 starting one task's process."""
+
 from __future__ import annotations
 
 import fcntl
@@ -9,7 +10,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
-LOCKED = 3              # exit code: another scut run holds this task set
+LOCKED = 3  # exit code: another scut run holds this task set
 
 
 @contextmanager
@@ -48,8 +49,12 @@ def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subproc
     Path(run_dir).mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["EXPERIMENT_RUN_DIR"] = run_dir
-    return subprocess.Popen([os.path.expanduser(argv[0])] + list(argv[1:]),
-                            env=env, stdout=stdout, start_new_session=own_group)
+    return subprocess.Popen(
+        [os.path.expanduser(argv[0])] + list(argv[1:]),
+        env=env,
+        stdout=stdout,
+        start_new_session=own_group,
+    )
 
 
 def persist(data, tasks_path: Path) -> None:
