@@ -47,8 +47,27 @@ line-length = 100
 target-version = "py311"          # matches requires-python
 
 [tool.ruff.lint]
-# Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
-select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ", "S", "PGH", "PL", "PERF", "PT", "TID", "ERA", "N", "RUF"]
+# Explicit, not "ALL": an upgrade must not silently enable new rules.
+select = [
+    "F", "E", "W",   # pyflakes, pycodestyle
+    "I",             # import order
+    "UP",            # pyupgrade (bounded by target-version)
+    "B",             # bugbear: likely bugs
+    "A",             # shadowing builtins
+    "C4",            # comprehensions
+    "SIM", "RET", "PIE",
+    "PTH",           # pathlib over os.path
+    "DTZ",           # timezone-aware datetimes
+    "S",             # bandit, for the shell rules (S602, S604, S605)
+    "PGH",           # no blanket `type: ignore`
+    "PL",            # pylint subset, ignores below
+    "PERF",
+    "PT",            # pytest style
+    "TID",           # tidy imports
+    "ERA",           # commented-out code
+    "N",             # naming
+    "RUF",           # incl. RUF100: unused noqa
+]
 ignore = [
     "S603", "S607",  # subprocess use is scut's job; shell=True (S602) stays banned
     "PLR2004",       # magic numbers: too noisy for CLI defaults; revisit
