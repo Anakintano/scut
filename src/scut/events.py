@@ -47,5 +47,5 @@ def emit_event(payload: dict, level: str = "DEBUG", message: str = "") -> None:
     if logger is not None:
         logger.opt(depth=1).log(level, text)
     else:
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]  # noqa: DTZ005 -- display-only, local like loguru's
         print(f"{ts} | {level:<8s} | {text}", file=sys.stderr, flush=True)

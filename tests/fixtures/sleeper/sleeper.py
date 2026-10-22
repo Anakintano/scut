@@ -21,7 +21,7 @@ from pathlib import Path
 
 
 def evt(payload):
-    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]  # noqa: DTZ005 -- local, like loguru
     print(f"{ts} | DEBUG    | | EVT {json.dumps(payload)}", file=sys.stderr, flush=True)
 
 

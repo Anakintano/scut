@@ -48,7 +48,7 @@ target-version = "py311"          # matches requires-python
 
 [tool.ruff.lint]
 # Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
-select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH"]
+select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ"]
 ignore = [
     "RET503",        # can't see that die() is NoReturn across modules; mypy checks returns
 ]

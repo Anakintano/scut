@@ -31,7 +31,8 @@ def on_start(ctx):
 def _parse_time(ts):
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(ts, fmt).timestamp()
+            # loguru writes local time without an offset; say so explicitly.
+            return datetime.strptime(ts, fmt).astimezone().timestamp()
         except ValueError:
             continue
     raise ValueError(ts)
