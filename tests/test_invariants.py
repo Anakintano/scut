@@ -14,11 +14,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from scut import cli, version, wrap
+from scut import cli, config, version, wrap
 from scut import tasks as tasks_mod
+from scut.model import TasksFile
 
 # --------------------------------------------------------------------------
 # helpers
@@ -67,7 +69,7 @@ def read_events(run_dir: Path) -> list[dict]:
     return [json.loads(line) for line in files[0].read_text().splitlines() if line.strip()]
 
 
-def build(tmp_path: Path, body: str = CONFIG, defines=None) -> dict:
+def build(tmp_path: Path, body: str = CONFIG, defines=None) -> TasksFile:
     cfg = write_config(tmp_path, body)
     argv = ["build", str(cfg), f"-Droot={tmp_path}"] + (defines or [])
     assert cli.main(argv) == 0
@@ -182,7 +184,7 @@ arguments = ["std", "path|${root}/inputs/**/*.dzn"]
 def test_duplicate_ids_abort(tmp_path, monkeypatch):
     """The refusal itself, exercised directly on the expansion."""
 
-    cfg = {
+    cfg: dict[str, Any] = {
         "experiment_root": str(tmp_path),
         "input": {"a": {"arguments": ["std", f"path|{tmp_path}/inputs/*.dzn"]}},
         "program": {"p": {"command": ["echo"]}},
@@ -198,7 +200,7 @@ def test_duplicate_ids_abort(tmp_path, monkeypatch):
         lambda args: iter([("std", "f.dzn", Path("dup")), ("std", "g.dzn", Path("dup"))]),
     )
     with pytest.raises(SystemExit):
-        tasks_mod.build_tasks(cfg, tmp_path / "experiments")
+        tasks_mod.build_tasks(config.validate(cfg, "sweep.toml"), tmp_path / "experiments")
 
 
 # --------------------------------------------------------------------------

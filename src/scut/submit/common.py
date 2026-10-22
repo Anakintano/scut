@@ -7,14 +7,18 @@ import fcntl
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO, Any
+
+from scut.model import Task, TasksFile
 
 LOCKED = 3  # exit code: another scut run holds this task set
 
 
 @contextmanager
-def task_lock(tasks_path: Path):
+def task_lock(tasks_path: Path) -> Iterator[bool]:
     """Yield whether this process holds the task set's lock.
 
     Held for the whole of a local run, and around a Slurm submission, so a
@@ -33,13 +37,19 @@ def task_lock(tasks_path: Path):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def pending_tasks(data: dict, limit: int | None = None) -> list[dict]:
+def pending_tasks(data: TasksFile, limit: int | None = None) -> list[Task]:
     """The pending tasks in list order, at most `limit` of them."""
     pending = [t for t in data["tasks"] if t["status"] == "pending"]
     return pending if limit is None else pending[:limit]
 
 
-def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subprocess.Popen:
+def start_one(
+    argv: list[str],
+    run_dir: str,
+    stdout: int | IO[Any] | None = None,
+    *,
+    own_group: bool = False,
+) -> subprocess.Popen[bytes]:
     """Start one task's wrapper.
 
     With `own_group`, the wrapper leads a new session, so it and everything its
@@ -58,14 +68,14 @@ def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subproc
     )
 
 
-def persist(data, tasks_path: Path) -> None:
+def persist(data: TasksFile, tasks_path: Path) -> None:
     """Atomic replace: a crash mid-write must not truncate the task set."""
     tmp = tasks_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     tmp.replace(tasks_path)
 
 
-def write_json(path: Path, obj: dict) -> None:
+def write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, indent=2), encoding="utf-8")

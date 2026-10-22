@@ -20,11 +20,12 @@ from pathlib import Path
 from loguru import logger
 
 from .config import die
+from .model import Task
 
 FIELDS = ["JobID", "NodeList", "State", "Elapsed"]
 
 
-def base_job_ids(tasks) -> list[str]:
+def base_job_ids(tasks: list[Task]) -> list[str]:
     """The array job ids to query, i.e. everything before the ``_<index>`` suffix."""
     ids = set()
     for t in tasks:
@@ -34,7 +35,7 @@ def base_job_ids(tasks) -> list[str]:
     return sorted(ids)
 
 
-def query_sacct(job_ids) -> str:
+def query_sacct(job_ids: list[str]) -> str:
     cmd = [
         "sacct",
         "-j",
@@ -54,7 +55,7 @@ def query_sacct(job_ids) -> str:
     return r.stdout
 
 
-def parse_sacct(text: str) -> dict:
+def parse_sacct(text: str) -> dict[str, tuple[str, str, str]]:
     """JobID -> (node, state, elapsed), whole array tasks only.
 
     ``sacct`` emits a row per job *step* as well (``<id>.batch``,
@@ -74,7 +75,7 @@ def parse_sacct(text: str) -> dict:
 
 
 def collect(tasks_path: Path, output: Path | None = None, sacct_file: Path | None = None) -> int:
-    tasks = json.loads(tasks_path.read_text())["tasks"]
+    tasks: list[Task] = json.loads(tasks_path.read_text())["tasks"]
     submitted = [t for t in tasks if t.get("slurm_job_id")]
     if not submitted:
         die("no task in this tasks.json has a slurm_job_id — nothing was submitted yet")
@@ -102,7 +103,7 @@ def collect(tasks_path: Path, output: Path | None = None, sacct_file: Path | Non
             f.write("\t".join(r) + "\n")
 
     # The headline number: of inputs whose arms all have a node, how many shared one.
-    by_instance: dict = {}
+    by_instance: dict[str, dict[tuple[str, str], str]] = {}
     for _, program, variant, instance, _, node, _, _ in rows:
         if node:
             by_instance.setdefault(instance, {})[(program, variant)] = node

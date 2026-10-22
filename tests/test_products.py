@@ -13,6 +13,7 @@ import sys
 import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -125,6 +126,7 @@ def test_wrapper_clears_a_stale_outcome_and_product(tmp_path):
     code = wrap.main(["run", "--run-dir", str(run_dir), "--product", "out.txt", "--", "true"])
     assert code == 0
     out = products.read_outcome(run_dir)
+    assert out is not None
     assert out["produced"] is False
     assert out["products"] == {"out.txt": None}
     assert not (run_dir / "out.txt").exists()
@@ -145,7 +147,9 @@ def test_empty_product_does_not_count(tmp_path):
             str(run_dir / "out.txt"),
         ]
     )
-    assert products.read_outcome(run_dir)["produced"] is False
+    out = products.read_outcome(run_dir)
+    assert out is not None
+    assert out["produced"] is False
 
 
 def test_reconcile_settles_submitted_tasks_from_their_outcome(tmp_path):
@@ -155,7 +159,7 @@ def test_reconcile_settles_submitted_tasks_from_their_outcome(tmp_path):
     (done / "out.txt").write_text("ok")
     wrap.write_outcome(done, 0, None, ["out.txt"])
     wrap.write_outcome(killed, 143, 15, ["out.txt"])
-    data = {
+    data: Any = {  # a partial record: only what reconcile reads
         "tasks": [
             {"status": "submitted", "run_dir": str(d), "products": ["out.txt"]}
             for d in (done, killed, queued)
@@ -222,7 +226,9 @@ def campaign(tmp_path: Path, **over) -> tuple[dict, dict, Path]:
         **over,
     }
     version_dir = root / "1"
-    built, per_instance = tasks_mod.build_tasks(cfg, version_dir / "experiments")
+    built, per_instance = tasks_mod.build_tasks(
+        config_mod.validate(cfg, "sweep.toml"), version_dir / "experiments"
+    )
     data = {
         "tasks": built,
         "slurm": cfg["slurm"],
@@ -231,6 +237,11 @@ def campaign(tmp_path: Path, **over) -> tuple[dict, dict, Path]:
         "variants_per_instance": per_instance,
     }
     return cfg, data, version_dir
+
+
+def plan(data, cfg: dict, version_dir: Path, **kw) -> extend.Extension:
+    """`extend.plan_extension` on a raw config dict, validated as `build` would."""
+    return extend.plan_extension(data, config_mod.validate(cfg, "sweep.toml"), version_dir, **kw)
 
 
 def widened(cfg: dict) -> dict:
@@ -247,7 +258,7 @@ def widened(cfg: dict) -> dict:
 
 def test_plan_extension_adds_the_inputs_a_widened_glob_finds(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
-    ext = extend.plan_extension(data, widened(cfg), vdir)
+    ext = plan(data, widened(cfg), vdir)
     assert [t["id"] for t in ext.added] == ["w/arm=x/cases/c"]
     assert ext.new_arms == 0
     assert ext.variants_per_instance == 1
@@ -255,7 +266,7 @@ def test_plan_extension_adds_the_inputs_a_widened_glob_finds(tmp_path):
 
 def test_plan_extension_with_nothing_new_adds_nothing(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
-    assert extend.plan_extension(data, cfg, vdir).added == []
+    assert plan(data, cfg, vdir).added == []
 
 
 @pytest.mark.parametrize(
@@ -293,7 +304,7 @@ def test_plan_extension_with_nothing_new_adds_nothing(tmp_path):
 def test_plan_extension_refuses_a_changed_task(tmp_path, change, field):
     cfg, data, vdir = campaign(tmp_path)
     with pytest.raises(extend.ExtendRefused) as e:
-        extend.plan_extension(data, change(widened(cfg)), vdir)
+        plan(data, change(widened(cfg)), vdir)
     assert f"task w/arm=x/cases/a changed its {field}" in e.value.message
 
 
@@ -301,20 +312,20 @@ def test_plan_extension_refuses_a_removed_input(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
     (tmp_path / "inputs" / "b.txt").unlink()
     with pytest.raises(extend.ExtendRefused, match=r"w/arm=x/cases/b .* not in the rebuilt"):
-        extend.plan_extension(data, cfg, vdir)
+        plan(data, cfg, vdir)
 
 
 @pytest.mark.parametrize("key", ["slurm", "resource_limits"])
 def test_plan_extension_refuses_changed_scheduling(tmp_path, key):
     cfg, data, vdir = campaign(tmp_path)
     with pytest.raises(extend.ExtendRefused, match=rf"\[{key}\] differs"):
-        extend.plan_extension(data, {**cfg, key: {"other": 1}}, vdir)
+        plan(data, {**cfg, key: {"other": 1}}, vdir)
 
 
 def test_plan_extension_refuses_another_experiment_root(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
     with pytest.raises(extend.ExtendRefused, match="experiment_root"):
-        extend.plan_extension(data, {**cfg, "experiment_root": str(tmp_path / "elsewhere")}, vdir)
+        plan(data, {**cfg, "experiment_root": str(tmp_path / "elsewhere")}, vdir)
 
 
 @pytest.mark.parametrize(
@@ -333,10 +344,10 @@ def test_plan_extension_refuses_new_arms_unless_allowed(tmp_path, more):
     cfg, data, vdir = campaign(tmp_path)
     grown = {**widened(cfg), **more}
     with pytest.raises(extend.ExtendRefused, match="new arms") as e:
-        extend.plan_extension(data, grown, vdir)
+        plan(data, grown, vdir)
     assert "--allow-new-arms" in (e.value.remedy or "")
 
-    ext = extend.plan_extension(data, grown, vdir, allow_new_arms=True)
+    ext = plan(data, grown, vdir, allow_new_arms=True)
     # Two old inputs gain one arm each; the new input c brings both of its own.
     assert ext.new_arms == 2
     assert len(ext.added) == 4
@@ -487,7 +498,7 @@ def test_collect_names_same_stem_inputs_apart(tmp_path, capsys):
 # One task at a time, on `plan_task` directly: a run dir, an outcome, a target.
 
 
-def produced_task(tmp_path: Path, content: str = "v1") -> dict:
+def produced_task(tmp_path: Path, content: str = "v1") -> Any:  # a partial Task
     run_dir = tmp_path / "run"
     run_dir.mkdir(exist_ok=True)
     (run_dir / "out.txt").write_text(content)
@@ -599,7 +610,7 @@ def test_prepare_collection_picks_or_refuses_the_product(tmp_path):
 
 
 def test_run_names_keep_program_and_variant_when_they_distinguish():
-    ts = [
+    ts: Any = [
         {"id": f"{p}/arm={a}/cases/i", "program": p, "factors": {"arm": a}}
         for p in ("p", "q")
         for a in ("x", "y")
@@ -610,5 +621,5 @@ def test_run_names_keep_program_and_variant_when_they_distinguish():
         "q/arm=x/cases/i",
         "q/arm=y/cases/i",
     ]
-    one = [{"id": "p/arm=x/cases/i", "program": "p", "factors": {"arm": "x"}}]
+    one: Any = [{"id": "p/arm=x/cases/i", "program": "p", "factors": {"arm": "x"}}]
     assert products.run_names(one) == {"p/arm=x/cases/i": "cases/i"}

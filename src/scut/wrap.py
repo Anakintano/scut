@@ -43,7 +43,10 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
+from types import FrameType, ModuleType
+from typing import IO, Any, Protocol
 
 OUTCOME_FILE = "outcome.json"
 
@@ -51,7 +54,7 @@ OUTCOME_FILE = "outcome.json"
 class Context:
     """What a parser is handed: the run directory, and a way to emit events."""
 
-    def __init__(self, run_dir, argv):
+    def __init__(self, run_dir: str | Path, argv: list[str]) -> None:
         self.run_dir = Path(run_dir)
         self.argv = argv
         self.start_time = time.time()
@@ -62,16 +65,16 @@ class Context:
         # once per run, while the parser *module* is loaded once per process and
         # reused across every run of a ``replay --root`` sweep -- state kept on
         # the module would leak from one run into the next.
-        self.state = None
-        self.killed_by = None  # the signal forwarded to the child, if any
+        self.state: Any = None
+        self.killed_by: int | None = None  # the signal forwarded to the child, if any
 
-    def _init_events_file(self):
+    def _init_events_file(self) -> IO[str]:
         events_dir = self.run_dir / "events"
         events_dir.mkdir(parents=True, exist_ok=True)
         path = events_dir / f"events-{int(self.start_time)}.jsonl"
         return path.open("a", buffering=1)  # line-buffered: see module docstring
 
-    def emit(self, event: dict) -> None:
+    def emit(self, event: dict[str, Any]) -> None:
         event = dict(event)
         event["_ts"] = time.time()
         self.events_path.write(json.dumps(event) + "\n")
@@ -80,7 +83,33 @@ class Context:
         self.events_path.close()
 
 
-def load_parser(path):
+class Parser(Protocol):
+    """The plugin API, for reading: what a ``--parser`` file may define.
+
+    Every hook is **optional** -- a parser defines the ones it needs, as plain
+    module-level functions, and the wrapper calls only those that exist (which
+    is why dispatch is ``hasattr``, not this Protocol).  Each gets the run's
+    `Context`; ``ctx.emit({...})`` records an event, and ``ctx.state`` is the
+    parser's own per-run scratch space.
+
+    A parser runs under the same interpreter as the wrapper: the compute
+    node's ``python3``, **3.9 or newer**, with only the standard library.
+    """
+
+    def on_start(self, ctx: Context) -> None:
+        """Before the command starts (or before a replay reads anything)."""
+
+    def on_stdout(self, ctx: Context, line: str) -> None:
+        """Each line of the command's stdout, without its newline."""
+
+    def on_stderr(self, ctx: Context, line: str) -> None:
+        """Each line of the command's stderr, without its newline."""
+
+    def on_exit(self, ctx: Context, code: int | None) -> None:
+        """After the command exits; `code` is None in a replay."""
+
+
+def load_parser(path: str | Path) -> ModuleType:
     """Import a parser given by *path*, so that it can import its siblings.
 
     A parser is loaded by path, not imported, so its own directory is not on
@@ -111,22 +140,22 @@ def load_parser(path):
     return module
 
 
-def _call(parser, hook, *args):
+def _call(parser: ModuleType | None, hook: str, *args: object) -> None:
     if parser is not None and hasattr(parser, hook):
         getattr(parser, hook)(*args)
 
 
-def run_live(ctx, parser, cmd, redir: bool) -> int:
+def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: bool) -> int:
     files = contextlib.ExitStack()
     stdout_f = stderr_f = None
     if redir:
         stdout_f = files.enter_context((ctx.run_dir / "stdout").open("wb"))
         stderr_f = files.enter_context((ctx.run_dir / "stderr").open("wb"))
 
-    proc = None
-    forwarded = {}
+    proc: subprocess.Popen[str] | None = None
+    forwarded: dict[str, int] = {}
 
-    def forward(signum, _frame=None):
+    def forward(signum: int, _frame: FrameType | None = None) -> None:
         """Pass the scheduler's signal to the child, then let it die.
 
         Slurm sends SIGTERM (and SIGXCPU near the CPU limit) to the job step.
@@ -170,8 +199,9 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         # below forwards the signal to a child that is already gone.
         while sel.get_map():
             for key, _ in sel.select():
-                stream = key.fileobj
-                line = stream.readline()  # type: ignore[union-attr]
+                # The registered object itself, typed: `key.fileobj` is not.
+                stream = out_stream if key.fileobj is out_stream else err_stream
+                line = stream.readline()
                 if not line:
                     sel.unregister(stream)
                     continue
@@ -205,7 +235,7 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         files.close()
 
 
-def run_replay(ctx, parser) -> None:
+def run_replay(ctx: Context, parser: ModuleType | None) -> None:
     _call(parser, "on_start", ctx)
     for name, hook in (("stdout", "on_stdout"), ("stderr", "on_stderr")):
         path = ctx.run_dir / name
@@ -218,7 +248,7 @@ def run_replay(ctx, parser) -> None:
     ctx.emit({"type": "meta", "source": "replay"})
 
 
-def find_run_dirs(root: Path):
+def find_run_dirs(root: Path) -> list[Path]:
     """Run directories sit at ``program/variant/input/<glob-relative path>``, so
     their depth varies with how deep the input glob reached -- a single
     ``iterdir()`` would miss them.  Identify them by content instead."""
@@ -229,7 +259,7 @@ def find_run_dirs(root: Path):
     )
 
 
-def replay_many(root_dir, parser) -> None:
+def replay_many(root_dir: str | Path, parser: ModuleType) -> None:
     root = Path(root_dir)
     run_dirs = find_run_dirs(root)
     if not run_dirs:
@@ -245,7 +275,7 @@ def replay_many(root_dir, parser) -> None:
             ctx.close()
 
 
-def dump_metadata(ctx, output_envs=False) -> None:
+def dump_metadata(ctx: Context, output_envs: bool = False) -> None:
     (ctx.run_dir / "argv.json").write_text(json.dumps(ctx.argv, indent=2))
     if output_envs:
         with (ctx.run_dir / "env.txt").open("w") as f:
@@ -253,7 +283,7 @@ def dump_metadata(ctx, output_envs=False) -> None:
                 f.write(f"{k}={v}\n")
 
 
-def clear_outcome(run_dir: Path, products) -> None:
+def clear_outcome(run_dir: Path, products: Iterable[str]) -> None:
     """Remove the previous run's sentinel and products before this one starts.
 
     A stale ``outcome.json`` would vouch for a run that has not finished.
@@ -272,9 +302,11 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def write_outcome(run_dir: Path, code, killed_by, products) -> dict:
+def write_outcome(
+    run_dir: Path, code: int, killed_by: int | None, products: Iterable[str]
+) -> dict[str, Any]:
     """Check the products and write ``outcome.json``, last and atomically."""
-    found = {}
+    found: dict[str, dict[str, Any] | None] = {}
     for name in products:
         p = run_dir / name
         found[name] = {"size": p.stat().st_size, "sha256": _sha256(p)} if p.is_file() else None
@@ -295,7 +327,7 @@ def write_outcome(run_dir: Path, code, killed_by, products) -> dict:
     return outcome
 
 
-def build_argparser():
+def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="scut-wrap")
     sub = parser.add_subparsers(dest="mode", required=True)
 
@@ -320,7 +352,7 @@ def build_argparser():
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
 
     if args.mode == "run":

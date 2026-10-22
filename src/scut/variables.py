@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
@@ -49,7 +50,7 @@ def _store_key(config_path: Path) -> str:
     return Path(config_path).name
 
 
-def _read_all(path: Path) -> dict:
+def _read_all(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:

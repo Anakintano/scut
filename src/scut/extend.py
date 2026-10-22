@@ -23,9 +23,11 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from . import clock
 from .config import Refusal
+from .model import Config, ExtensionRecord, Task, TasksFile
 from .submit.common import persist, task_lock
 from .tasks import build_tasks
 
@@ -44,7 +46,7 @@ DEFINING = (
 )
 
 
-def _definition(t: dict) -> dict:
+def _definition(t: Task) -> dict[str, Any]:
     d = {k: t.get(k) for k in DEFINING}
     d["products"] = t.get("products", [])
     d["run_dir"] = str(Path(t["run_dir"]).resolve())
@@ -61,28 +63,29 @@ class ExtendRefused(Refusal):
 class Extension:
     """What `plan_extension` found the rebuild adds to a campaign."""
 
-    added: list[dict]  # in rebuild order, so still instance-major
+    added: list[Task]  # in rebuild order, so still instance-major
     new_arms: int  # how many of `added` are arms of old inputs
-    factors: dict
+    factors: dict[str, list[Any]]
     variants_per_instance: int
 
 
 def plan_extension(
-    data: dict, cfg: dict, version_dir: Path, *, allow_new_arms: bool = False
+    data: TasksFile, cfg: Config, version_dir: Path, *, allow_new_arms: bool = False
 ) -> Extension:
     """Rebuild `cfg` against the campaign in `data`, and check that the result
     only *adds* to it.  Pure: no lock, no write.  Raises `ExtendRefused`."""
-    root = Path(cfg["experiment_root"])
+    root = Path(cfg.experiment_root)
     if root.resolve() != version_dir.parent:
         raise ExtendRefused(
             f"this config's experiment_root is {root}, but the "
             f"campaign lives under {version_dir.parent}",
             "pass the -D values the campaign was built with",
         )
-    for key in ("slurm", "resource_limits"):
-        if cfg[key] != data.get(key):
+    for key, ours in (("slurm", cfg.slurm), ("resource_limits", cfg.resource_limits)):
+        theirs = data.get(key)
+        if ours != theirs:
             raise ExtendRefused(
-                f"[{key}] differs from the campaign's: {cfg[key]} vs {data.get(key)}",
+                f"[{key}] differs from the campaign's: {ours} vs {theirs}",
                 "extending is for more inputs; a different experiment "
                 "is a new `scut build` without --extend",
             )
@@ -124,20 +127,20 @@ def plan_extension(
     return Extension(
         added=added,
         new_arms=len(new_arms),
-        factors=cfg.get("factors", {}),
+        factors=cfg.factors,
         variants_per_instance=per_instance,
     )
 
 
 def extend(
     tasks_path: Path,
-    cfg: dict,
-    variables: dict,
+    cfg: Config,
+    variables: dict[str, str],
     config_path: Path,
     *,
-    variable_sources: dict | None = None,
+    variable_sources: dict[str, str] | None = None,
     allow_new_arms: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     tasks_path = tasks_path.resolve()  # `latest` -> its number
     with task_lock(tasks_path) as held:
         if not held:
@@ -145,24 +148,23 @@ def extend(
                 f"{tasks_path} is locked by a running scut run",
                 "extend it after that run finishes (scut schedule list)",
             )
-        data = json.loads(tasks_path.read_text())
+        data: TasksFile = json.loads(tasks_path.read_text())
         ext = plan_extension(data, cfg, tasks_path.parent, allow_new_arms=allow_new_arms)
 
         data["tasks"].extend(ext.added)
         data["factors"] = ext.factors
         data["variants_per_instance"] = ext.variants_per_instance
-        data.setdefault("extensions", []).append(
-            {
-                "at": clock.iso(clock.now()),
-                "config": str(config_path),
-                "config_sha256": hashlib.sha256(Path(config_path).read_bytes()).hexdigest(),
-                "variables": variables,
-                "variable_sources": variable_sources or {},
-                "added": len(ext.added),
-                "new_arms": ext.new_arms,
-                "allow_new_arms": allow_new_arms,
-            }
-        )
+        record: ExtensionRecord = {
+            "at": clock.iso(clock.now()),
+            "config": str(config_path),
+            "config_sha256": hashlib.sha256(Path(config_path).read_bytes()).hexdigest(),
+            "variables": variables,
+            "variable_sources": variable_sources or {},
+            "added": len(ext.added),
+            "new_arms": ext.new_arms,
+            "allow_new_arms": allow_new_arms,
+        }
+        data.setdefault("extensions", []).append(record)
         persist(data, tasks_path)
     return {
         "tasks_path": str(tasks_path),

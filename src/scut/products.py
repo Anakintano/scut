@@ -25,32 +25,34 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from .config import Refusal
+from .model import Task, TasksFile
 from .tasks import variant_slug
 from .wrap import OUTCOME_FILE
 
 LINK_MODES = ("hard", "sym", "copy")
 
 
-def read_outcome(run_dir) -> dict | None:
+def read_outcome(run_dir: str | Path) -> dict[str, Any] | None:
     try:
-        return json.loads((Path(run_dir) / OUTCOME_FILE).read_text())
+        out: dict[str, Any] = json.loads((Path(run_dir) / OUTCOME_FILE).read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    return out
 
 
-def is_produced(task: dict) -> bool:
+def is_produced(task: Task) -> bool:
     return task.get("produced") is True
 
 
-def produced_from(code: int | None, outcome: dict | None) -> bool:
+def produced_from(code: int | None, outcome: dict[str, Any] | None) -> bool:
     """A runner's verdict: the wrapper's, but only for the exit it just saw."""
     return bool(code == 0 and outcome and outcome.get("produced") and outcome.get("exit_code") == 0)
 
 
-def reconcile(data: dict) -> bool:
+def reconcile(data: TasksFile) -> bool:
     """Settle ``submitted`` tasks whose wrapper has written its outcome.
 
     Slurm runs never report back into ``tasks.json``; their ``outcome.json``
@@ -83,7 +85,7 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def run_names(tasks: list[dict]) -> dict[str, str]:
+def run_names(tasks: list[Task]) -> dict[str, str]:
     """Task id -> collected name: the id minus a prefix that every task shares."""
     single_program = len({t["program"] for t in tasks}) == 1
     single_variant = len({variant_slug(t.get("factors") or {}) for t in tasks}) == 1
@@ -129,7 +131,7 @@ def _place(src: Path, target: Path, link: str) -> None:
 class Collection:
     """A campaign, read for collecting one product."""
 
-    tasks: list[dict]  # those declaring `product`, reconciled in memory
+    tasks: list[Task]  # those declaring `product`, reconciled in memory
     product: str
     names: dict[str, str]  # task id -> collected name, see `run_names`
 
@@ -137,7 +139,7 @@ class Collection:
 def prepare_collection(tasks_path: Path, product: str | None = None) -> Collection:
     """Read the campaign and settle which product to collect.  Read-only: the
     reconciliation stays in memory.  Raises `CollectRefused`."""
-    data = json.loads(tasks_path.read_text())
+    data: TasksFile = json.loads(tasks_path.read_text())
     reconcile(data)
     tasks = data["tasks"]
     declared = sorted({p for t in tasks for p in t.get("products", [])})
@@ -173,13 +175,13 @@ class Step:
     ``skip``: ``target`` already holds it.  ``place``: put it at ``target``.
     """
 
-    task: dict
+    task: Task
     action: Literal["not_produced", "changed", "skip", "place"]
     src: Path | None = None
     target: Path | None = None
 
 
-def plan_task(t: dict, product: str, target: Path, *, replace: bool = False) -> Step:
+def plan_task(t: Task, product: str, target: Path, *, replace: bool = False) -> Step:
     """Decide what collecting `product` of task `t` to `target` would do.
     Touches nothing.  Raises `CollectRefused` on a conflicting target."""
     out = read_outcome(t["run_dir"]) if is_produced(t) else None
@@ -210,7 +212,7 @@ def collect(
     suffix: str = "",
     link: str = "hard",
     replace: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Place every produced task's `product` under `into`.  Read-only on the
     campaign, so it is safe while the campaign runs."""
     c = prepare_collection(tasks_path, product)
@@ -235,7 +237,7 @@ def collect(
             assert step.target is not None  # noqa: S101 -- narrowing
             _place(step.src, step.target, link)
 
-    def having(action: str) -> list[dict]:
+    def having(action: str) -> list[Task]:
         return [s.task for s in steps if s.action == action]
 
     return {

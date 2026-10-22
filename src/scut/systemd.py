@@ -42,6 +42,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
@@ -182,7 +183,7 @@ def render_units(
 # --------------------------------------------------------------------------
 
 
-def _run(argv: list[str]) -> subprocess.CompletedProcess:
+def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
     logger.debug("$ " + " ".join(argv))
     try:
         return subprocess.run(argv, capture_output=True, text=True, check=False)
@@ -190,7 +191,7 @@ def _run(argv: list[str]) -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: not found")
 
 
-def _systemctl(*args: str) -> subprocess.CompletedProcess:
+def _systemctl(*args: str) -> subprocess.CompletedProcess[str]:
     return _run(["systemctl", "--user", *args])
 
 
@@ -237,7 +238,7 @@ def plan(
     grace: timedelta | None,
     wake: bool,
     current: datetime | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Resolve everything a schedule needs, without touching systemd."""
     current = current or now()
     tasks_path = tasks_path.resolve()  # `latest` may be repointed before it fires
@@ -283,7 +284,7 @@ def plan(
     }
 
 
-def _next_steps(schedule_id: str, tasks_path: Path) -> dict:
+def _next_steps(schedule_id: str, tasks_path: Path) -> dict[str, str]:
     return {
         "status": "scut schedule list --json",
         "cancel": f"scut schedule cancel {schedule_id} --json",
@@ -292,7 +293,7 @@ def _next_steps(schedule_id: str, tasks_path: Path) -> dict:
     }
 
 
-def install(info: dict, *, check_linger: bool = True) -> dict:
+def install(info: dict[str, Any], *, check_linger: bool = True) -> dict[str, Any]:
     """Write and enable the units `plan` produced.  -> `info`, confirmed."""
     _preflight(check_linger)
     sid = info["id"]
@@ -341,7 +342,7 @@ def _remove_units(sid: str) -> None:
     _systemctl("reset-failed", f"{sid}.timer", f"{sid}.service")
 
 
-def _read_x_keys(service_file: Path) -> dict:
+def _read_x_keys(service_file: Path) -> dict[str, str]:
     keys = {}
     for line in service_file.read_text().splitlines():
         if line.startswith("X-Scut"):
@@ -350,7 +351,7 @@ def _read_x_keys(service_file: Path) -> dict:
     return keys
 
 
-def list_schedules(tasks_filter: Path | None = None) -> list[dict]:
+def list_schedules(tasks_filter: Path | None = None) -> list[dict[str, Any]]:
     d = unit_dir()
     if tasks_filter is not None:
         tasks_filter = tasks_filter.resolve()
@@ -382,7 +383,7 @@ def list_schedules(tasks_filter: Path | None = None) -> list[dict]:
     return out
 
 
-def cancel(ids: list[str], *, finished: bool = False, stop: bool = False) -> list[dict]:
+def cancel(ids: list[str], *, finished: bool = False, stop: bool = False) -> list[dict[str, Any]]:
     known = {s["id"]: s for s in list_schedules()}
     if finished:
         targets = [s for s in known.values() if s["state"] in outcome.TERMINAL]

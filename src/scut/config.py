@@ -24,18 +24,21 @@ from __future__ import annotations
 import string
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from loguru import logger
 
+from .model import Config, ProgramSpec
 
-def die(message) -> NoReturn:
+
+def die(message: str) -> NoReturn:
     logger.error(message)
     sys.exit(1)
 
 
-def parse_defines(raw_defines: list[str]) -> dict:
+def parse_defines(raw_defines: list[str]) -> dict[str, str]:
     variables = {}
     for item in raw_defines:
         if "=" not in item:
@@ -51,7 +54,7 @@ def parse_defines(raw_defines: list[str]) -> dict:
     return variables
 
 
-def substitute(raw_toml: str, variables: dict, config_path) -> str:
+def substitute(raw_toml: str, variables: dict[str, str], config_path: Path) -> str:
     """Resolve ``${name}`` against `variables`.
 
     ``${name}`` rather than ``{name}`` specifically to avoid colliding with
@@ -97,7 +100,7 @@ def deferred_names(raw_toml: str) -> list[str]:
     return _declared_factor_names(raw_toml) + list(TASK_PLACEHOLDERS)
 
 
-def missing_names(raw_toml: str, variables: dict) -> list[str]:
+def missing_names(raw_toml: str, variables: dict[str, str]) -> list[str]:
     """Referenced, not deferred, not supplied -- in order of first appearance."""
     deferred = set(deferred_names(raw_toml))
     return [n for n in referenced_names(raw_toml) if n not in deferred and n not in variables]
@@ -111,7 +114,8 @@ def _declared_factor_names(raw_toml: str) -> list[str]:
     the ``[factors]`` table is enough -- the keys are plain identifiers, and
     getting this wrong fails loudly at substitution rather than silently.
     """
-    names, in_factors = [], False
+    names: list[str] = []
+    in_factors = False
     for line in raw_toml.splitlines():
         s = line.strip()
         if s.startswith("["):
@@ -126,10 +130,18 @@ class CannotAsk(Exception):  # noqa: N818 -- names the outcome, read as `except 
     """Raised by an `ask` callback that cannot reach anyone; says why."""
 
 
+#: `ask(names, context)` in `load`: context maps a name to (``file:line``, line).
+AskFn = Callable[[list[str], dict[str, tuple[str, str]]], dict[str, str]]
+
+
 def load(
-    config_path: Path, defines: list[str], *, ask=None, forget: tuple[str, ...] | bool = ()
-) -> tuple[dict, dict, dict, dict]:
-    """-> (config dict, the variables that produced it, where each came from,
+    config_path: Path,
+    defines: list[str],
+    *,
+    ask: AskFn | None = None,
+    forget: tuple[str, ...] | bool = (),
+) -> tuple[Config, dict[str, str], dict[str, str], dict[str, str]]:
+    """-> (the validated config, the variables that produced it, where each came from,
     the values `ask` supplied this time -- for the caller to store once the
     build has succeeded).
 
@@ -198,13 +210,13 @@ def load(
             + (f" ({why_not})" if why_not else "")
         )
 
-    cfg = tomllib.loads(substitute(raw, variables, config_path))
-    validate(cfg, config_path)
+    raw_cfg = tomllib.loads(substitute(raw, variables, config_path))
+    cfg = validate(raw_cfg, config_path)
 
     # The factor scan in `_declared_factor_names` is line-based; a factor it
     # misses (dotted key, inline table) would be treated as a config variable,
     # and its value would replace every level.  Refuse rather than run that.
-    shadowed = sorted(set(variables) & set(cfg.get("factors", {})))
+    shadowed = sorted(set(variables) & set(cfg.factors))
     if shadowed:
         die(
             f"{shadowed} are [factors] in {config_path} but were also given a value "
@@ -217,7 +229,8 @@ def load(
 REQUIRED_SECTIONS = ("experiment_root", "input", "program", "slurm", "resource_limits")
 
 
-def validate(cfg: dict, config_path) -> None:
+def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
+    """The one place a ``tomllib`` dict becomes a `Config`; dies if it can't."""
     for key in REQUIRED_SECTIONS:
         if key not in cfg:
             die(f"{config_path} has no {key!r} — required")
@@ -262,8 +275,17 @@ def validate(cfg: dict, config_path) -> None:
         if not isinstance(levels, list) or not levels:
             die(f"[factors].{fname} must be a non-empty list of levels")
 
+    return Config(
+        experiment_root=cfg["experiment_root"],
+        inputs={name: list(icfg["arguments"]) for name, icfg in cfg["input"].items()},
+        programs={name: program_spec(pcfg) for name, pcfg in cfg["program"].items()},
+        slurm=cfg["slurm"],
+        resource_limits=cfg["resource_limits"],
+        factors=cfg.get("factors", {}),
+    )
 
-def program_spec(pcfg: dict) -> dict:
+
+def program_spec(pcfg: dict[str, Any]) -> ProgramSpec:
     """Normalise either schema into ``{command, parser, redirect, output_envs}``.
 
     The legacy form's command *is* a wrapper invocation, so it is passed
@@ -272,28 +294,28 @@ def program_spec(pcfg: dict) -> dict:
     twice by two different wrappers.
     """
     if "command" in pcfg:
-        return {
-            "command": list(pcfg["command"]),
-            "parser": pcfg.get("parser"),
-            "redirect": bool(pcfg.get("redirect", True)),
+        return ProgramSpec(
+            command=list(pcfg["command"]),
+            parser=pcfg.get("parser"),
+            redirect=bool(pcfg.get("redirect", True)),
             # Off by default: env.txt is a few KB per run, which is real
             # money across a six-thousand-task campaign, and most runs
             # never need it.  Turn it on for the campaign where "it worked
             # on my node and not on that one" is the question.
-            "output_envs": bool(pcfg.get("output_envs", False)),
+            output_envs=bool(pcfg.get("output_envs", False)),
             # Files the run must leave in its run dir to count as
             # `produced`; checked by the wrapper after exit.
-            "products": list(pcfg.get("products", [])),
-            "wrapped": True,
-        }
-    return {
-        "command": [pcfg["binary"], *list(pcfg.get("arguments", []))],
-        "parser": None,
-        "redirect": False,
-        "output_envs": False,
-        "products": [],
-        "wrapped": False,
-    }
+            products=list(pcfg.get("products", [])),
+            wrapped=True,
+        )
+    return ProgramSpec(
+        command=[pcfg["binary"], *list(pcfg.get("arguments", []))],
+        parser=None,
+        redirect=False,
+        output_envs=False,
+        products=[],
+        wrapped=False,
+    )
 
 
 class Refusal(Exception):  # noqa: N818 -- a refusal is not an error; see docstring

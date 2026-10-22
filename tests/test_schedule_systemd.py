@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Set as AbstractSet
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -69,7 +70,7 @@ def state_of(sid: str) -> dict:
     return found[0]
 
 
-def wait_for(sid: str, states: set[str], timeout: float = 60) -> tuple[dict, list[str]]:
+def wait_for(sid: str, states: AbstractSet[str], timeout: float = 60) -> tuple[dict, list[str]]:
     seen: list[str] = []
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

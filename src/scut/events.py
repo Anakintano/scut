@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import sys
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from loguru import Logger
@@ -37,7 +37,7 @@ def _optional_loguru() -> Logger | None:
 logger = _optional_loguru()
 
 
-def emit_event(payload: dict, level: str = "DEBUG", message: str = "") -> None:
+def emit_event(payload: dict[str, Any], level: str = "DEBUG", message: str = "") -> None:
     """Log `payload` as a machine-readable event, optionally prefixed by prose.
 
     ``json.dumps`` escapes newlines, so the result is always a single line.

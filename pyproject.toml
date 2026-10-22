@@ -80,11 +80,37 @@ ignore = [
 "tests/**" = ["S", "PLR"]         # asserts, subprocess, literals are what tests are made of
 
 [tool.ruff.per-file-target-version]
-"src/scut/wrap.py" = "py39"       # runs under the compute node's python3; see CONTRIBUTING.md
+# Run under the compute node's python3, not scut's; see CONTRIBUTING.md.
+"src/scut/wrap.py" = "py39"
+"src/scut/parsers/*.py" = "py39"
 
 [tool.mypy]
 python_version = "3.11"
 files = ["src/scut", "tests"]
+strict = true
+warn_unreachable = true
+enable_error_code = [
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+    "possibly-undefined",
+]
+
+[[tool.mypy.overrides]]
+# tests/ is not a package (pytest puts it on sys.path), so its modules are
+# top-level; mypy patterns only glob after a dot, hence the list.
+module = [
+    "test_golden", "test_invariants", "test_products", "test_schedule",
+    "test_schedule_systemd", "test_submit", "test_toolchain", "test_variables",
+    "sleeper", "prog",            # tests/fixtures
+]
+# Tests are checked, but not required to be annotated.
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_any_generics = false
+warn_return_any = false
+check_untyped_defs = true
 
 [tool.pytest]
 strict = true                     # strict_config, strict_markers, strict_xfail, ...

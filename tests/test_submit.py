@@ -35,7 +35,7 @@ def _fake_squeue(monkeypatch, *, stdout="", returncode=0, stderr="", missing=Fal
             raise subprocess.CalledProcessError(returncode, argv, stdout, stderr)
         return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 
-    monkeypatch.setattr(slurm.subprocess, "run", fake_run)
+    monkeypatch.setattr("scut.submit.slurm.subprocess.run", fake_run)
     return calls
 
 

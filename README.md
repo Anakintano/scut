@@ -103,7 +103,12 @@ def on_exit(ctx, code):
 `ctx.emit(dict)` appends one JSON object (timestamped with `_ts`) and **flushes**;
 `ctx.run_dir` is the run's directory; `ctx.state` is yours to put anything in. Parsers are
 experiment-specific by nature, so yours lives in your repo — `scut.parsers.loguru_evt`
-ships as a working starting point to copy.
+ships as a working starting point to copy. The hooks and their arguments are described, with
+types, by `scut.wrap.Parser`.
+
+**A parser runs where the wrapper runs:** under the compute node's `python3`, which must be
+**3.9 or newer**, with the standard library only. On a cluster whose system Python is older,
+`module load` a newer one before `scut build`; the build records the interpreter it found.
 
 Two things about how parsers are loaded, both of which exist because getting them wrong
 cost real time:

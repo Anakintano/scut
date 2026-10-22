@@ -40,11 +40,15 @@ import os
 import signal
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
+from types import FrameType
+from typing import Any
 
 from loguru import logger
 
 from scut import clock
+from scut.model import Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
 from scut.tasks import task_argv
 
@@ -78,8 +82,8 @@ def run_local(
     *,
     limit: int | None = None,
     jobs: int = 1,
-    until=None,
-    not_after=None,
+    until: datetime | None = None,
+    not_after: datetime | None = None,
     schedule_id: str | None = None,
     json_out: bool = False,
 ) -> int:
@@ -122,8 +126,11 @@ def run_local(
 
         # --- Phase 2: claim.  Read under the lock, so the pending set cannot
         # change underneath us.
-        data = json.loads(tasks_path.read_text())
-        wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
+        data: TasksFile = json.loads(tasks_path.read_text())
+        wrapper: WrapperInvocation = {
+            "wrapper_python": data["wrapper_python"],
+            "wrapper_path": data["wrapper_path"],
+        }
         remaining = pending_tasks(data, limit)
         if out_file:
             outcome.write(out_file, {**summary, "outcome": "running"})
@@ -147,7 +154,7 @@ def run_local(
     return 1 if result["failed"] else 0
 
 
-def _report(summary: dict, out_file: Path | None, json_out: bool) -> None:
+def _report(summary: dict[str, Any], out_file: Path | None, json_out: bool) -> None:
     if out_file:
         outcome.write(out_file, summary)
     if json_out:
@@ -155,8 +162,15 @@ def _report(summary: dict, out_file: Path | None, json_out: bool) -> None:
 
 
 def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it scatters its state
-    data, tasks_path, remaining, wrapper, *, jobs: int = 1, until=None, child_stdout=None
-) -> dict:
+    data: TasksFile,
+    tasks_path: Path,
+    remaining: list[Task],
+    wrapper: WrapperInvocation,
+    *,
+    jobs: int = 1,
+    until: datetime | None = None,
+    child_stdout: int | None = None,
+) -> dict[str, Any]:
     """Run `remaining` in list order, at most `jobs` at once.
 
     List order is instance-major, so with ``jobs > 1`` an input's arms run side
@@ -167,7 +181,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     # happens in the loop below, so there is no state change inside a handler.
     stop = _Stop()
 
-    def on_signal(signum, _frame):
+    def on_signal(signum: int, _frame: FrameType | None) -> None:
         stop.reason = signal.Signals(signum).name
 
     previous = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGINT)}
@@ -176,7 +190,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
         + (f", until {until.isoformat()}" if until else "")
     )
     queue = list(remaining)
-    running: dict[subprocess.Popen, dict] = {}
+    running: dict[subprocess.Popen[bytes], Task] = {}
     counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "not_started": 0}
     terminated_at = None
     # Process groups of the tasks a stop cut off.  A group can outlive its

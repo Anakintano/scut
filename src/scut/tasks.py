@@ -31,11 +31,14 @@ import json
 import os
 import string
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
-from .config import die, program_spec
+from .config import die
+from .model import Config, Task, TasksFile, WrapperInvocation
 
 WILDCARD = "*?["
 
@@ -68,7 +71,7 @@ def run_name(pattern: str, fpath: str) -> Path:
     return rel.with_suffix("")
 
 
-def expand_input_args(raw_args: list[str]):
+def expand_input_args(raw_args: list[str]) -> Iterator[tuple[str, str, Path]]:
     kind = raw_args[0]
     pattern = next((a[len("path|") :] for a in raw_args[1:] if a.startswith("path|")), None)
     if pattern is None:
@@ -82,7 +85,7 @@ def expand_input_args(raw_args: list[str]):
         yield kind, f, run_name(pattern, f)
 
 
-def factor_combinations(factors: dict) -> list[dict]:
+def factor_combinations(factors: dict[str, list[Any]]) -> list[dict[str, Any]]:
     """Cartesian product, rightmost factor fastest.  No factors -> one empty combo."""
     if not factors:
         return [{}]
@@ -93,13 +96,13 @@ def factor_combinations(factors: dict) -> list[dict]:
     ]
 
 
-def variant_slug(combo: dict) -> str:
+def variant_slug(combo: dict[str, Any]) -> str:
     """``master=bnc+minimise=maxsat`` -- greppable, shell-safe, and it says what
     the cell *is* rather than making the reader decode a positional code."""
     return "+".join(f"{k}={v}" for k, v in combo.items())
 
 
-def _resolve(tokens: list[str], values: dict) -> list[str]:
+def _resolve(tokens: list[str], values: dict[str, Any]) -> list[str]:
     out = []
     for tok in tokens:
         try:
@@ -112,31 +115,27 @@ def _resolve(tokens: list[str], values: dict) -> list[str]:
     return out
 
 
-def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
+def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]:
     """-> (tasks, variants_per_instance).
 
     ``variants_per_instance`` is the size of one input's block of adjacent
     tasks; ``submit`` keeps array chunks a multiple of it so an input's arms are
     never split across two job arrays.
     """
-    factors = cfg.get("factors", {})
-    combos = factor_combinations(factors)
-    programs = list(cfg["program"].items())
+    combos = factor_combinations(cfg.factors)
+    programs = list(cfg.programs.items())
 
     # Globbing sits outside the variant loop: each pattern is expanded once
     # rather than once per variant, and the expansions must agree for the arms
     # to pair up at all.
-    inputs = [
-        (iname, list(expand_input_args(icfg["arguments"]))) for iname, icfg in cfg["input"].items()
-    ]
+    inputs = [(iname, list(expand_input_args(args))) for iname, args in cfg.inputs.items()]
 
-    tasks: list[dict] = []
+    tasks: list[Task] = []
     claimed_by: dict[str, str] = {}
 
     for iname, matches in inputs:
         for kind, fpath, name in matches:
-            for pname, pcfg in programs:
-                spec = program_spec(pcfg)
+            for pname, spec in programs:
                 for combo in combos:
                     slug = variant_slug(combo)
                     task_id = "/".join(x for x in (pname, slug, iname, str(name)) if x)
@@ -151,41 +150,41 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
                     claimed_by[task_id] = fpath
 
                     values = {**combo, "input": fpath, "kind": kind, "name": str(name)}
-                    command = _resolve(spec["command"], values)
+                    command = _resolve(spec.command, values)
                     # An explicit ${input} wins; otherwise the input's kind and
                     # path are appended, which is the contract every existing
                     # experiment program was written against.
-                    if not any("${input}" in t or "$input" in t for t in spec["command"]):
+                    if not any("${input}" in t or "$input" in t for t in spec.command):
                         command = [*command, kind, fpath]
 
                     parts = [pname] + ([slug] if slug else []) + [iname, str(name)]
-                    tasks.append(
-                        {
-                            "id": task_id,
-                            "program": pname,
-                            "factors": combo,
-                            "command": command,
-                            "parser": spec["parser"],
-                            "redirect": spec["redirect"],
-                            "output_envs": spec["output_envs"],
-                            "wrapped": spec["wrapped"],
-                            # Only when declared, so a campaign without products
-                            # writes exactly the tasks.json it always did.
-                            **({"products": spec["products"]} if spec["products"] else {}),
-                            "kind": kind,
-                            "file": fpath,
-                            "run_dir": str(experiments_folder.joinpath(*parts)),
-                            "status": "pending",
-                            "slurm_job_id": None,
-                        }
-                    )
+                    task: Task = {
+                        "id": task_id,
+                        "program": pname,
+                        "factors": combo,
+                        "command": command,
+                        "parser": spec.parser,
+                        "redirect": spec.redirect,
+                        "output_envs": spec.output_envs,
+                        "wrapped": spec.wrapped,
+                        "kind": kind,
+                        "file": fpath,
+                        "run_dir": str(experiments_folder.joinpath(*parts)),
+                        "status": "pending",
+                        "slurm_job_id": None,
+                    }
+                    # Only when declared, so a campaign without products
+                    # writes exactly the tasks.json it always did.
+                    if spec.products:
+                        task["products"] = spec.products
+                    tasks.append(task)
 
     if not tasks:
         die("expansion produced 0 tasks — check your -D values and glob patterns")
     return tasks, len(programs) * len(combos)
 
 
-def wrapper_invocation() -> dict:
+def wrapper_invocation() -> WrapperInvocation:
     """How the array will start the wrapper, resolved once at build time.
 
     The wrapper runs under a **system** ``python3``, not the tool's own venv
@@ -233,13 +232,14 @@ def _system_python3() -> str:
     return sys.executable
 
 
-def task_argv(task: dict, wrapper: dict) -> list[str]:
+def task_argv(task: Task, wrapper: WrapperInvocation | TasksFile) -> list[str]:
     """The exact argv the array runs for `task`."""
     if not task.get("wrapped", True):
         return list(task["command"])  # legacy: already a wrapper invocation
     argv = [wrapper["wrapper_python"], wrapper["wrapper_path"], "run"]
-    if task.get("parser"):
-        argv += ["--parser", task["parser"]]
+    parser = task.get("parser")
+    if parser:
+        argv += ["--parser", parser]
     if task.get("redirect", True):
         argv += ["--redir"]
     if task.get("output_envs"):
@@ -249,7 +249,7 @@ def task_argv(task: dict, wrapper: dict) -> list[str]:
     return [*argv, "--", *list(task["command"])]
 
 
-def status_counts(data: dict) -> dict[str, int]:
+def status_counts(data: TasksFile) -> dict[str, int]:
     counts: dict[str, int] = {}
     for t in data["tasks"]:
         counts[t["status"]] = counts.get(t["status"], 0) + 1
@@ -259,7 +259,7 @@ def status_counts(data: dict) -> dict[str, int]:
 def status(tasks_path: Path, json_out: bool = False) -> int:
     from . import products
 
-    data = json.loads(tasks_path.read_text())
+    data: TasksFile = json.loads(tasks_path.read_text())
     # Read-only: a finished Slurm task shows as finished here, but only
     # `submit` (under the lock) writes that back.
     products.reconcile(data)

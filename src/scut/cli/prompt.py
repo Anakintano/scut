@@ -12,7 +12,10 @@ import glob
 import os
 import string
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Literal, Self
 
 from scut.config import CannotAsk, die
 from scut.variables import normalise
@@ -53,7 +56,12 @@ def emphasise(line: str, name: str, on: str, off: str) -> str:
     return "".join(out) + line[last:]
 
 
-def ask(names: list[str], context: dict[str, tuple[str, str]], *, input_fn=None) -> dict[str, str]:
+def ask(
+    names: list[str],
+    context: dict[str, tuple[str, str]],
+    *,
+    input_fn: Callable[[str], str] | None = None,
+) -> dict[str, str]:
     """Ask for each name in turn.  `context` maps a name to (``file:line``,
     the text of that line), to show where it is used."""
     if input_fn is None and not available():
@@ -108,8 +116,8 @@ def complete_path(text: str) -> list[str]:
 class _PathCompletion:
     """Tab-complete paths for the duration of the prompts, then restore readline."""
 
-    def __init__(self, enabled: bool):
-        self.rl = None
+    def __init__(self, enabled: bool) -> None:
+        self.rl: ModuleType | None = None
         if not enabled:
             return
         try:
@@ -118,14 +126,14 @@ class _PathCompletion:
             return
         self.rl = readline
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         rl = self.rl
         if rl is None:
             return self
         self.saved = (rl.get_completer(), rl.get_completer_delims())
         cache: list[str] = []
 
-        def completer(text, state):
+        def completer(text: str, state: int) -> str | None:
             if state == 0:
                 cache[:] = complete_path(text)
             return cache[state] if state < len(cache) else None
@@ -140,7 +148,7 @@ class _PathCompletion:
             rl.parse_and_bind("tab: complete")
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> Literal[False]:
         if self.rl is not None:
             self.rl.set_completer(self.saved[0])
             self.rl.set_completer_delims(self.saved[1])

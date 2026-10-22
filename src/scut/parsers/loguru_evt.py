@@ -19,26 +19,30 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # not at run time: a parser runs without scut installed
+    from scut.wrap import Context
 
 EVENT_MARKER = "| EVT "
 PARSER_VERSION = "3.0"
 
 
-def on_start(ctx):
+def on_start(ctx: Context) -> None:
     ctx.emit({"type": "meta", "parser": "loguru_evt", "parser_version": PARSER_VERSION})
 
 
-def _parse_time(ts):
+def _parse_time(ts: str) -> float:
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
         try:
             # loguru writes local time without an offset; say so explicitly.
             return datetime.strptime(ts, fmt).astimezone().timestamp()
-        except ValueError:
+        except ValueError:  # noqa: PERF203 -- two formats, once per line
             continue
     raise ValueError(ts)
 
 
-def on_stderr(ctx, line):
+def on_stderr(ctx: Context, line: str) -> None:
     if not line.strip() or "|" not in line:
         return  # blank, or a "\n" inside a log message
     ts, level, message = (x.strip() for x in line.split("|", 2))
@@ -59,5 +63,5 @@ def on_stderr(ctx, line):
         ctx.emit({"log_time": log_time, "type": "log", "level": level, "message": message[:500]})
 
 
-def on_exit(ctx, code):
+def on_exit(ctx: Context, code: int | None) -> None:
     ctx.emit({"type": "meta", "parser_exit": code})

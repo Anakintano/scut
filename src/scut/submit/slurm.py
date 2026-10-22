@@ -26,6 +26,7 @@ from pathlib import Path
 from loguru import logger
 
 from scut.config import die
+from scut.model import TasksFile, WrapperInvocation
 from scut.products import reconcile
 from scut.tasks import task_argv
 
@@ -92,7 +93,7 @@ def current_submitted_count() -> int:
     return sum(_array_task_count(j) for j in out.split())
 
 
-def run_one(argv, run_dir) -> int:
+def run_one(argv: list[str], run_dir: str) -> int:
     """Executed on the compute node.  Must stay picklable and dependency-light."""
     return start_one(argv, run_dir).wait()
 
@@ -106,9 +107,12 @@ def submit(tasks_path: Path, *, limit: int | None = None) -> int:
 
 
 def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
-    data = json.loads(tasks_path.read_text())
+    data: TasksFile = json.loads(tasks_path.read_text())
     slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
-    wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
+    wrapper: WrapperInvocation = {
+        "wrapper_python": data["wrapper_python"],
+        "wrapper_path": data["wrapper_path"],
+    }
 
     # Tasks whose wrapper has finished leave `submitted` here, from their
     # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)

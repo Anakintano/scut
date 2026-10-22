@@ -26,7 +26,9 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from loguru import logger
 
@@ -34,10 +36,14 @@ from scut import __version__, clock, config, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
 from scut.config import Refusal, die
+from scut.model import TasksFile, WrapperInvocation
 from scut.submit import local, slurm
 from scut.systemd import DEFAULT_GRACE
 
 from . import prompt
+
+if TYPE_CHECKING:
+    Subcommands: TypeAlias = argparse._SubParsersAction[argparse.ArgumentParser]
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -45,7 +51,7 @@ def _setup_logging(verbose: bool) -> None:
     logger.add(sys.stderr, level="DEBUG" if verbose else "INFO")
 
 
-def _default_tasks_path(explicit) -> Path:
+def _default_tasks_path(explicit: str | Path | None) -> Path:
     if explicit:
         return Path(explicit)
     for candidate in (
@@ -88,7 +94,7 @@ def _source_commit() -> str | None:
     return git("describe", "--tags", "--dirty", "--always")
 
 
-def cmd_build(args) -> int:
+def cmd_build(args: argparse.Namespace) -> int:
     cfg, variables, sources, prompted = config.load(
         args.config,
         args.defines,
@@ -116,7 +122,7 @@ def cmd_build(args) -> int:
     if args.allow_new_arms:
         raise Refusal("--allow-new-arms only applies with --extend")
 
-    experiment_root = Path(cfg["experiment_root"])
+    experiment_root = Path(cfg.experiment_root)
     experiment_root.mkdir(parents=True, exist_ok=True)
     version_dir = version.next_version_dir(experiment_root)
 
@@ -134,9 +140,9 @@ def cmd_build(args) -> int:
                 # "define" | "stored" | "prompt": a stored value is the one that can go
                 # stale without anybody noticing, so the record says which ones were.
                 "variable_sources": sources,
-                "slurm": cfg["slurm"],
-                "resource_limits": cfg["resource_limits"],
-                "factors": cfg.get("factors", {}),
+                "slurm": cfg.slurm,
+                "resource_limits": cfg.resource_limits,
+                "factors": cfg.factors,
                 # Size of one input's block of adjacent tasks.  `submit` keeps array
                 # chunks a multiple of this so an input's arms are never split across
                 # two job arrays -- which would reintroduce the confound the ordering
@@ -166,7 +172,7 @@ def cmd_build(args) -> int:
     return 0
 
 
-def cmd_plan(args) -> int:
+def cmd_plan(args: argparse.Namespace) -> int:
     """What would run, without running it.
 
     A six-thousand-task array is far too large to eyeball, and the failure mode
@@ -174,9 +180,12 @@ def cmd_plan(args) -> int:
     So: the counts, the factor grid, and one **fully resolved** command line.
     """
     path = _default_tasks_path(args.tasks_path)
-    data = json.loads(path.read_text())
+    data: TasksFile = json.loads(path.read_text())
     task_list = data["tasks"]
-    wrapper = {"wrapper_python": data["wrapper_python"], "wrapper_path": data["wrapper_path"]}
+    wrapper: WrapperInvocation = {
+        "wrapper_python": data["wrapper_python"],
+        "wrapper_path": data["wrapper_path"],
+    }
 
     print(f"{path}")
     print(f"  scut            {data.get('scut_version', '?')}")
@@ -216,11 +225,11 @@ def _flag(name: str) -> str:
     return "--" + name.replace("_", "-")
 
 
-def _used(args, names) -> list[str]:
+def _used(args: argparse.Namespace, names: Iterable[str]) -> list[str]:
     return [n for n in names if getattr(args, n) not in (None, False)]
 
 
-def _check_slurm_options(args) -> None:
+def _check_slurm_options(args: argparse.Namespace) -> None:
     if args.at:
         raise Refusal(
             "--at schedules a *local* run; it needs --local",
@@ -231,7 +240,7 @@ def _check_slurm_options(args) -> None:
         raise Refusal(f"{', '.join(map(_flag, used))} only apply with --local")
 
 
-def _check_local_options(args) -> None:
+def _check_local_options(args: argparse.Namespace) -> None:
     if not args.at:
         used = _used(args, _AT_ONLY)
         if used:
@@ -245,7 +254,7 @@ def _check_local_options(args) -> None:
         )
 
 
-def cmd_submit(args) -> int:
+def cmd_submit(args: argparse.Namespace) -> int:
     if not args.local:
         _check_slurm_options(args)
         return slurm.submit(_default_tasks_path(args.tasks_path), limit=args.limit)
@@ -257,7 +266,7 @@ def cmd_submit(args) -> int:
     return _run_local_now(args, tasks_path)
 
 
-def _run_local_now(args, tasks_path: Path) -> int:
+def _run_local_now(args: argparse.Namespace, tasks_path: Path) -> int:
     """Run now -- or as systemd's ExecStart, which sets --not-after/--schedule-id."""
     until = clock.parse_when(args.until) if args.until else None
     not_after = clock.parse_when(args.not_after) if args.not_after else None
@@ -272,7 +281,7 @@ def _run_local_now(args, tasks_path: Path) -> int:
     )
 
 
-def _schedule_local(args, tasks_path: Path) -> int:
+def _schedule_local(args: argparse.Namespace, tasks_path: Path) -> int:
     from scut import systemd
 
     jobs = args.jobs or 1
@@ -299,7 +308,7 @@ def _schedule_local(args, tasks_path: Path) -> int:
     return 0
 
 
-def _print_schedule(info: dict) -> None:
+def _print_schedule(info: dict[str, Any]) -> None:
     print(f"{info['id']}")
     print(f"  runs at     {info['scheduled_for']}")
     if info["not_after"]:
@@ -314,7 +323,7 @@ def _print_schedule(info: dict) -> None:
     print(f"  cancel      scut schedule cancel {info['id']}")
 
 
-def cmd_schedule_list(args) -> int:
+def cmd_schedule_list(args: argparse.Namespace) -> int:
     from scut import systemd
 
     path = Path(args.tasks_path) if args.tasks_path else None
@@ -332,7 +341,7 @@ def cmd_schedule_list(args) -> int:
     return 0
 
 
-def cmd_schedule_cancel(args) -> int:
+def cmd_schedule_cancel(args: argparse.Namespace) -> int:
     from scut import systemd
 
     if bool(args.ids) == args.finished:
@@ -345,7 +354,7 @@ def cmd_schedule_cancel(args) -> int:
     return 0
 
 
-def cmd_agent_help(args) -> int:
+def cmd_agent_help(args: argparse.Namespace) -> int:
     from scut import agent_help
 
     if args.install_skill:
@@ -364,11 +373,11 @@ def cmd_agent_help(args) -> int:
     return 0
 
 
-def cmd_status(args) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     return tasks_mod.status(_default_tasks_path(args.tasks_path), json_out=args.json)
 
 
-def cmd_collect(args) -> int:
+def cmd_collect(args: argparse.Namespace) -> int:
     from scut import products
 
     result = products.collect(
@@ -391,13 +400,13 @@ def cmd_collect(args) -> int:
     return 0
 
 
-def cmd_nodes(args) -> int:
+def cmd_nodes(args: argparse.Namespace) -> int:
     return nodes.collect(
         _default_tasks_path(args.tasks_path), output=args.output, sacct_file=args.sacct_file
     )
 
 
-def cmd_run(args) -> int:
+def cmd_run(args: argparse.Namespace) -> int:
     """Run one command under the wrapper, by hand.  Debugging aid."""
     from scut import wrap
 
@@ -415,7 +424,7 @@ def cmd_run(args) -> int:
     return wrap.main([*argv, "--", *args.cmd])
 
 
-def cmd_replay(args) -> int:
+def cmd_replay(args: argparse.Namespace) -> int:
     from scut import wrap
 
     argv = ["replay", "--parser", args.parser]
@@ -423,7 +432,7 @@ def cmd_replay(args) -> int:
     return wrap.main(argv)
 
 
-def _add_build_parser(sub) -> None:
+def _add_build_parser(sub: Subcommands) -> None:
     b = sub.add_parser("build", help="config -> a new numbered tasks.json")
     b.add_argument("config", type=Path)
     b.add_argument(
@@ -463,14 +472,14 @@ def _add_build_parser(sub) -> None:
     b.set_defaults(func=cmd_build)
 
 
-def _add_plan_parser(sub) -> None:
+def _add_plan_parser(sub: Subcommands) -> None:
     pl = sub.add_parser("plan", help="what will run, without running it")
     pl.add_argument("tasks_path", nargs="?")
     pl.add_argument("--index", type=int, help="show this task instead of the first")
     pl.set_defaults(func=cmd_plan)
 
 
-def _add_submit_parser(sub) -> None:
+def _add_submit_parser(sub: Subcommands) -> None:
     s = sub.add_parser(
         "submit",
         help="submit pending tasks within quota, or run them here (--local), now or later (--at)",
@@ -518,7 +527,7 @@ def _add_submit_parser(sub) -> None:
     s.set_defaults(func=cmd_submit)
 
 
-def _add_schedule_parser(sub) -> None:
+def _add_schedule_parser(sub: Subcommands) -> None:
     sc = sub.add_parser("schedule", help="list or cancel scheduled local runs")
     scs = sc.add_subparsers(dest="schedule_cmd", required=True)
     sl = scs.add_parser("list", help="every scut schedule and its state")
@@ -541,7 +550,7 @@ def _add_schedule_parser(sub) -> None:
     scc.set_defaults(func=cmd_schedule_cancel)
 
 
-def _add_agent_help_parser(sub) -> None:
+def _add_agent_help_parser(sub: Subcommands) -> None:
     ah = sub.add_parser("agent-help", help="operating instructions for an AI agent driving scut")
     ah.add_argument("--json", action="store_true")
     ah.add_argument(
@@ -552,14 +561,14 @@ def _add_agent_help_parser(sub) -> None:
     ah.set_defaults(func=cmd_agent_help)
 
 
-def _add_status_parser(sub) -> None:
+def _add_status_parser(sub: Subcommands) -> None:
     st = sub.add_parser("status", help="task counts by status")
     st.add_argument("tasks_path", nargs="?")
     st.add_argument("--json", action="store_true")
     st.set_defaults(func=cmd_status)
 
 
-def _add_collect_parser(sub) -> None:
+def _add_collect_parser(sub: Subcommands) -> None:
     from scut.products import LINK_MODES
 
     c = sub.add_parser(
@@ -579,7 +588,7 @@ def _add_collect_parser(sub) -> None:
     c.set_defaults(func=cmd_collect)
 
 
-def _add_nodes_parser(sub) -> None:
+def _add_nodes_parser(sub: Subcommands) -> None:
     n = sub.add_parser("nodes", help="join sacct: which node ran each task")
     n.add_argument("tasks_path", nargs="?")
     n.add_argument("-o", "--output", type=Path, default=None)
@@ -592,7 +601,7 @@ def _add_nodes_parser(sub) -> None:
     n.set_defaults(func=cmd_nodes)
 
 
-def _add_run_parser(sub) -> None:
+def _add_run_parser(sub: Subcommands) -> None:
     r = sub.add_parser("run", help="run one command under the wrapper (debugging)")
     r.add_argument("--parser")
     r.add_argument("--redir", action="store_true")
@@ -605,7 +614,7 @@ def _add_run_parser(sub) -> None:
     r.set_defaults(func=cmd_run)
 
 
-def _add_replay_parser(sub) -> None:
+def _add_replay_parser(sub: Subcommands) -> None:
     rp = sub.add_parser("replay", help="re-parse already-captured output")
     rp.add_argument("--parser", required=True)
     rp.add_argument("--run-dir")
@@ -641,11 +650,12 @@ def build_argparser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
     _setup_logging(args.verbose)
     try:
-        return args.func(args)
+        code: int = args.func(args)
+        return code
     except Refusal as r:
         if getattr(args, "json", False):
             print(json.dumps({"error": r.message, "remedy": r.remedy}, indent=2))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from .common import write_json
 
@@ -26,11 +27,16 @@ def path(tasks_path: Path, schedule_id: str) -> Path:
 write = write_json
 
 
-def read(file: Path) -> dict | None:
-    return json.loads(file.read_text()) if file.exists() else None
+def read(file: Path) -> dict[str, Any] | None:
+    if not file.exists():
+        return None
+    out: dict[str, Any] = json.loads(file.read_text())
+    return out
 
 
-def derive_state(outcome: dict | None, service: dict, timer: dict) -> str:
+def derive_state(
+    outcome: dict[str, Any] | None, service: dict[str, str], timer: dict[str, str]
+) -> str:
     """The state of one schedule, from what scut and systemd each know.
 
     The outcome file wins: scut wrote it, and unlike systemd's view it
@@ -41,7 +47,7 @@ def derive_state(outcome: dict | None, service: dict, timer: dict) -> str:
     if outcome:
         if outcome.get("outcome") == "running":
             return "running" if active else "lost"
-        return outcome["outcome"]
+        return str(outcome["outcome"])
     if active:
         return "running"
     if timer.get("NextElapseUSecRealtime"):
