@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import fields
 from pathlib import Path
 
 from loguru import logger
 
-from scut.config import die
-from scut.model import TasksFile, WrapperInvocation
+from scut.config import Refusal, die
+from scut.model import ResourceLimits, SlurmSpec, TasksFile, WrapperInvocation
 from scut.products import reconcile
 from scut.tasks import task_argv
 
@@ -93,6 +94,37 @@ def current_submitted_count() -> int:
     return sum(_array_task_count(j) for j in out.split())
 
 
+def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLimits]:
+    """``[slurm]`` and ``[resource_limits]`` as recorded in `data`, checked.
+
+    Checked here, not at build: a campaign that only ever runs locally needs
+    neither table filled in.  Keys are checked for presence only; the values
+    go to submitit as they were written, as they always have.
+    """
+    where = data.get("source_config", str(tasks_path))
+    slurm, limits = data["slurm"], data["resource_limits"]
+    missing = [f"[slurm].{f.name}" for f in fields(SlurmSpec) if f.name not in slurm] + [
+        f"[resource_limits].{f.name}" for f in fields(ResourceLimits) if f.name not in limits
+    ]
+    if missing:
+        raise Refusal(
+            f"{tasks_path} cannot be submitted to Slurm: {where} has no {', '.join(missing)}",
+            f"add {'them' if len(missing) > 1 else 'it'} to {where} and run `scut build` again",
+        )
+    return (
+        SlurmSpec(
+            experiment_name=slurm["experiment_name"],
+            partition=slurm["partition"],
+            account=slurm["account"],
+        ),
+        ResourceLimits(
+            time_limit_minutes=limits["time_limit_minutes"],
+            cpus=limits["cpus"],
+            mem_per_cpu=limits["mem_per_cpu"],
+        ),
+    )
+
+
 def run_one(argv: list[str], run_dir: str) -> int:
     """Executed on the compute node.  Must stay picklable and dependency-light."""
     return start_one(argv, run_dir).wait()
@@ -108,7 +140,7 @@ def submit(tasks_path: Path, *, limit: int | None = None) -> int:
 
 def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     data: TasksFile = json.loads(tasks_path.read_text())
-    slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
+    tasks = data["tasks"]
     wrapper: WrapperInvocation = {
         "wrapper_python": data["wrapper_python"],
         "wrapper_path": data["wrapper_path"],
@@ -124,6 +156,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         logger.info("nothing submitted this run (no pending tasks)")
         return 0
     check_wrapper_python(data, remaining)
+    slurm_cfg, limits = slurm_spec(data, tasks_path)
 
     quota = get_submit_quota()
     if quota is None:
@@ -146,12 +179,12 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
 
         executor = submitit.AutoExecutor(folder=str(tasks_path.parent / "slurmlogs"))
         executor.update_parameters(
-            slurm_partition=slurm_cfg["partition"],
-            slurm_account=slurm_cfg["account"],
-            timeout_min=limits["time_limit_minutes"],
-            cpus_per_task=limits["cpus"],
-            slurm_additional_parameters={"mem-per-cpu": str(limits["mem_per_cpu"]), "ntasks": 1},
-            name=slurm_cfg["experiment_name"],
+            slurm_partition=slurm_cfg.partition,
+            slurm_account=slurm_cfg.account,
+            timeout_min=limits.time_limit_minutes,
+            cpus_per_task=limits.cpus,
+            slurm_additional_parameters={"mem-per-cpu": str(limits.mem_per_cpu), "ntasks": 1},
+            name=slurm_cfg.experiment_name,
         )
 
         submitted = 0

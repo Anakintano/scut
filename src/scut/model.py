@@ -58,17 +58,21 @@ class WrapperInvocation(TypedDict):
     wrapper_python_version: NotRequired[str]
 
 
-class SlurmSpec(TypedDict, total=False):
-    """``[slurm]``.  Read by ``scut submit`` (not ``--local``), which is where a
-    missing key fails; a campaign that only ever runs locally needs none."""
+class SlurmTable(TypedDict, total=False):
+    """``[slurm]`` as written, kept verbatim in ``tasks.json``.
+
+    Nothing is required at build time: a campaign that only ever runs locally
+    needs none of it.  ``scut submit`` turns it into a `SlurmSpec`, and that is
+    where a missing key is refused.
+    """
 
     experiment_name: str
     partition: str
     account: str
 
 
-class ResourceLimits(TypedDict, total=False):
-    """``[resource_limits]``; like `SlurmSpec`, read only at Slurm submission."""
+class ResourceLimitsTable(TypedDict, total=False):
+    """``[resource_limits]`` as written; like `SlurmTable`, checked at submission."""
 
     time_limit_minutes: int
     cpus: int
@@ -94,8 +98,8 @@ class TasksFile(TypedDict):
     wrapper_python: str
     wrapper_path: str
     tasks: list[Task]
-    slurm: SlurmSpec
-    resource_limits: ResourceLimits
+    slurm: SlurmTable
+    resource_limits: ResourceLimitsTable
     source_config: NotRequired[str]
     scut_version: NotRequired[str]
     # `git describe` of an editable checkout; None for an installed scut.
@@ -131,6 +135,24 @@ class Config:
     inputs: dict[str, list[str]]
     #: In file order, which is the order of a block's arms.
     programs: dict[str, ProgramSpec]
-    slurm: SlurmSpec
-    resource_limits: ResourceLimits
+    slurm: SlurmTable
+    resource_limits: ResourceLimitsTable
     factors: dict[str, list[Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class SlurmSpec:
+    """What a Slurm submission needs from ``[slurm]``; see `submit.slurm.slurm_spec`."""
+
+    experiment_name: str
+    partition: str
+    account: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceLimits:
+    """What a Slurm submission needs from ``[resource_limits]``, per array task."""
+
+    time_limit_minutes: int
+    cpus: int
+    mem_per_cpu: int

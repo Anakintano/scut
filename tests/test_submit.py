@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
 
 import pytest
+from test_toolchain import MINIMAL_CONFIG
 
-from scut.config import ScutError
+from scut import cli
+from scut.config import Refusal, ScutError
+from scut.model import ResourceLimits, SlurmSpec
 from scut.submit import slurm
 from scut.submit.slurm import _array_task_count, current_submitted_count
 
@@ -77,3 +82,35 @@ def test_run_one_is_picklable():
     import pickle
 
     assert pickle.loads(pickle.dumps(slurm.run_one)) is slurm.run_one
+
+
+def _built(tmp_path, config: str) -> Path:
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "inputs" / "a.dzn").write_text("x")
+    cfg = tmp_path / "sweep.toml"
+    cfg.write_text(config)
+    assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
+    return (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
+
+
+def test_slurm_spec_reads_what_was_written(tmp_path):
+    tasks = _built(tmp_path, MINIMAL_CONFIG)
+    spec, limits = slurm.slurm_spec(json.loads(tasks.read_text()), tasks)
+    assert spec == SlurmSpec(experiment_name="t", partition="p", account="a")
+    assert limits == ResourceLimits(time_limit_minutes=1, cpus=1, mem_per_cpu=100)
+
+
+def test_a_missing_slurm_key_is_refused_at_submit_not_at_build(tmp_path, monkeypatch):
+    """Build accepts a partial [slurm] (a local-only campaign needs none of it);
+    submitting it names every missing key, before asking Slurm for anything."""
+    partial = MINIMAL_CONFIG.replace('account = "a"\n', "").replace("cpus = 1\n", "")
+    tasks = _built(tmp_path, partial)
+    calls = _fake_squeue(monkeypatch)
+    monkeypatch.setattr(slurm, "get_submit_quota", lambda: pytest.fail("asked for the quota"))
+    with pytest.raises(Refusal) as e:
+        slurm.submit(tasks)
+    assert "[slurm].account" in e.value.message
+    assert "[resource_limits].cpus" in e.value.message
+    assert str(tmp_path / "sweep.toml") in e.value.message
+    assert calls == []
+    assert {t["status"] for t in json.loads(tasks.read_text())["tasks"]} == {"pending"}
