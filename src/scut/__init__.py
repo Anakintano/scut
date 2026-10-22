@@ -1,3 +1,4 @@
 """scut — a tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"""
 
-__version__ = "0.3.0"
+# _version.py is written by hatch-vcs at build time, from `git describe`.
+from ._version import __version__

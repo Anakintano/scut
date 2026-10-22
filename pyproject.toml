@@ -1,30 +1,48 @@
 [project]
 name = "scut-cli"
-version = "0.3.0"
+dynamic = ["version"]             # from git tags via hatch-vcs; see CONTRIBUTING.md
 description = "A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"
 requires-python = ">=3.11"          # tomllib
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "loguru>=0.7",
     "submitit>=1.5",
-    "simple-slurm>=0.3",
 ]
 
 [project.scripts]
 scut = "scut.cli:main"
 
-[project.optional-dependencies]
-dev = ["pytest>=8"]
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "coverage[toml]>=7",
+    "mypy>=1.15",
+    "ruff>=0.13",
+    "prek>=0.4",
+]
+# Exact versions live in uv.lock; the floors above are only for humans.
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27", "hatch-vcs"]   # 1.27: PEP 639 `license`
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+raw-options = { fallback_version = "0.0.0+unknown" }   # a tarball with no .git
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/scut/_version.py"   # generated at build time; gitignored
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/scut"]
 
-[tool.uv.sources]
-# Vendored fork until the job-array squeue fix lands upstream; clone with --recursive.
-simple-slurm = { path = "vendor/simple_slurm" }
+[tool.uv]
+# Rebuild a local (non-editable) install when the commit or tags move, not just
+# when pyproject.toml does -- otherwise the cached wheel keeps the old version.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = ["systemd: creates real systemd user units (opt-in: SCUT_SYSTEMD_TESTS=1)"]

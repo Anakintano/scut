@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import glob
 import itertools
+import json
 import os
 import string
 import sys
@@ -156,6 +157,9 @@ def build_tasks(cfg: dict, experiments_folder: Path) -> tuple[list[dict], int]:
                         "parser": spec["parser"], "redirect": spec["redirect"],
                         "output_envs": spec["output_envs"],
                         "wrapped": spec["wrapped"],
+                        # Only when declared, so a campaign without products
+                        # writes exactly the tasks.json it always did.
+                        **({"products": spec["products"]} if spec["products"] else {}),
                         "kind": kind, "file": fpath,
                         "run_dir": str(experiments_folder.joinpath(*parts)),
                         "status": "pending", "slurm_job_id": None,
@@ -221,4 +225,36 @@ def task_argv(task: dict, wrapper: dict) -> list[str]:
         argv += ["--redir"]
     if task.get("output_envs"):
         argv += ["--output-envs"]
+    for product in task.get("products", []):
+        argv += ["--product", product]
     return argv + ["--"] + list(task["command"])
+
+
+def status_counts(data: dict) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for t in data["tasks"]:
+        counts[t["status"]] = counts.get(t["status"], 0) + 1
+    return counts
+
+
+def status(tasks_path: Path, json_out: bool = False) -> int:
+    from . import products
+    data = json.loads(tasks_path.read_text())
+    # Read-only: a finished Slurm task shows as finished here, but only
+    # `submit` (under the lock) writes that back.
+    products.reconcile(data)
+    counts = status_counts(data)
+    total = len(data["tasks"])
+    declares = any(t.get("products") for t in data["tasks"])
+    produced = sum(1 for t in data["tasks"] if products.is_produced(t)) if declares else None
+    if json_out:
+        print(json.dumps({"tasks_path": str(tasks_path), "total": total,
+                          "counts": counts, "produced": produced}, indent=2))
+        return 0
+    print(f"{tasks_path}  ({total} tasks, "
+          f"{data.get('variants_per_instance', '?')} variants per input)")
+    for k in sorted(counts):
+        print(f"  {k:12s} {counts[k]:6d}")
+    if declares:
+        print(f"  {'produced':12s} {produced:6d}")
+    return 0

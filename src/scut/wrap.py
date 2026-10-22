@@ -17,13 +17,22 @@ What it produces in the run directory:
     events/events-<ts>.jsonl   one JSON object per event, **flushed per line**
     argv.json             exactly what was run
     env.txt               the environment (with ``--output-envs``)
+    outcome.json          written last, after exit: exit code, signal, products
 
 The flush is not incidental: the runs you most want to inspect are the ones
 killed at the wall clock, and an unflushed buffer is exactly what you lose.
+
+``outcome.json`` is the run's sentinel.  It is removed when a run starts and
+written atomically once it has exited, so its presence means "this run
+finished", and its ``produced`` field means "exited 0, unsignalled, and left
+every declared ``--product`` non-empty in the run dir".  A killed run is never
+``produced``, whatever it left lying around, which is why programs need no
+write-to-temp-then-rename of their own.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -33,6 +42,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+OUTCOME_FILE = "outcome.json"
 
 
 class Context:
@@ -50,6 +61,7 @@ class Context:
         # reused across every run of a ``replay --root`` sweep -- state kept on
         # the module would leak from one run into the next.
         self.state = None
+        self.killed_by = None        # the signal forwarded to the child, if any
 
     def _init_events_file(self):
         events_dir = self.run_dir / "events"
@@ -118,7 +130,7 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         Without this the child keeps running while the wrapper exits, so the
         run's last events are lost and the task looks like it vanished.
         """
-        forwarded["signal"] = signum
+        forwarded["signal"] = ctx.killed_by = signum
         ctx.emit({"type": "meta", "signal": signum})
         if proc is not None and proc.poll() is None:
             proc.send_signal(signum)
@@ -231,6 +243,47 @@ def dump_metadata(ctx, output_envs=False) -> None:
                 f.write(f"{k}={v}\n")
 
 
+def clear_outcome(run_dir: Path, products) -> None:
+    """Remove the previous run's sentinel and products before this one starts.
+
+    A stale ``outcome.json`` would vouch for a run that has not finished.
+    Unlinking the products (rather than letting the program truncate them)
+    also leaves any hard link ``scut collect`` made to the old file intact.
+    """
+    for name in (OUTCOME_FILE, *products):
+        try:
+            (run_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def write_outcome(run_dir: Path, code, killed_by, products) -> dict:
+    """Check the products and write ``outcome.json``, last and atomically."""
+    found = {}
+    for name in products:
+        p = run_dir / name
+        found[name] = ({"size": p.stat().st_size, "sha256": _sha256(p)}
+                       if p.is_file() else None)
+    outcome = {
+        "exit_code": code, "signal": killed_by, "finished_at": time.time(),
+        "products": found,
+        "produced": (code == 0 and killed_by is None
+                     and all(v is not None and v["size"] > 0 for v in found.values())),
+    }
+    tmp = run_dir / (OUTCOME_FILE + ".tmp")
+    tmp.write_text(json.dumps(outcome, indent=2))
+    os.replace(tmp, run_dir / OUTCOME_FILE)
+    return outcome
+
+
 def build_argparser():
     parser = argparse.ArgumentParser(prog="scut-wrap")
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -240,6 +293,8 @@ def build_argparser():
     run_p.add_argument("--redir", action="store_true")
     run_p.add_argument("--output-envs", action="store_true")
     run_p.add_argument("--run-dir", default=None)
+    run_p.add_argument("--product", dest="products", action="append", default=[],
+                       help="a file the run must leave in its run dir (repeatable)")
     run_p.add_argument("cmd", nargs=argparse.REMAINDER)
 
     replay_p = sub.add_parser("replay")
@@ -260,13 +315,18 @@ def main(argv=None) -> int:
             print("scut-wrap: no command given", file=sys.stderr)
             return 2
         run_dir = Path(args.run_dir or os.environ.get("EXPERIMENT_RUN_DIR", Path.cwd()))
+        run_dir.mkdir(parents=True, exist_ok=True)
+        clear_outcome(run_dir, args.products)
         ctx = Context(run_dir, cmd)
         dump_metadata(ctx, output_envs=args.output_envs)
         parser_mod = load_parser(args.parser) if args.parser else None
         try:
-            return run_live(ctx, parser_mod, cmd, redir=args.redir)
+            code = run_live(ctx, parser_mod, cmd, redir=args.redir)
         finally:
             ctx.close()
+        # After everything else is closed: the sentinel is the last write.
+        write_outcome(run_dir, code, ctx.killed_by, args.products)
+        return code
 
     parser_mod = load_parser(args.parser)
     if args.root:

@@ -112,7 +112,7 @@ master = ["ihs", "bnc"]
 def test_chunking_never_splits_an_instance_block():
     """`submit` rounds batches down to whole blocks; only the final batch may
     be short."""
-    from scut.submit import CHUNK
+    from scut.submit.slurm import CHUNK
 
     def batch_sizes(n_tasks, group, budget):
         remaining, sizes = n_tasks, []
@@ -275,7 +275,7 @@ def test_wrapper_is_stdlib_only():
     """It runs under a *system* python3 on the compute node, so a third-party
     import here would silently couple the batch job to scut's environment."""
     src = (Path(__file__).parent.parent / "src" / "scut" / "wrap.py").read_text()
-    third_party = ("loguru", "submitit", "simple_slurm", "numpy", "pandas")
+    third_party = ("loguru", "submitit", "numpy", "pandas")
     for name in third_party:
         assert f"import {name}" not in src, f"wrap.py imports {name}"
 

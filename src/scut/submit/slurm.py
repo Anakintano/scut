@@ -1,7 +1,7 @@
-"""Submitting a task set: quota-aware, chunked, and block-aligned.
+"""Submitting a task set to Slurm: quota-aware, chunked, and block-aligned.
 
-Three behaviours worth knowing about, because they are what stop a submission
-from quietly corrupting a comparison:
+Behaviours worth knowing about, because they are what stop a submission from
+quietly corrupting a comparison:
 
 * **Batches are rounded down to whole per-input blocks.**  ``tasks.py`` emits an
   input's variants adjacently so both arms of a comparison share a job array and
@@ -10,6 +10,8 @@ from quietly corrupting a comparison:
 * **State is persisted after every batch**, not at the end.  A crash during
   batch 3 of 5 must not lose the record of batches 1-2 -- those jobs are already
   queued, and a lost record means resubmitting them on top.
+* **One run per task set at a time:** the submission holds ``tasks.json.lock``
+  around its batches; a second finds it locked and does nothing.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
@@ -17,14 +19,15 @@ from quietly corrupting a comparison:
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
 from loguru import logger
 
-from .config import die
-from .tasks import task_argv
+from ..config import die
+from ..products import reconcile
+from ..tasks import task_argv
+from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
 CHUNK = 1000            # per-sbatch-array cap (MaxArraySize), not a per-run cap
 FALLBACK_QUOTA = 500
@@ -50,13 +53,13 @@ def get_submit_quota() -> int | None:
     return None
 
 
-def _array_task_count(job_id) -> int:
+def _array_task_count(job_id: str) -> int:
     """How many submitted jobs one squeue row stands for, as MaxSubmitPU counts them.
 
     A pending array remainder is a single row (``662100_[352-467%256]``) but
     every task in it counts against the quota; everything else is one job.
     """
-    if not isinstance(job_id, str) or "[" not in job_id:
+    if "[" not in job_id:
         return 1
     spec = job_id[job_id.index("[") + 1:job_id.rindex("]")].split("%")[0]
     count = 0
@@ -68,36 +71,47 @@ def _array_task_count(job_id) -> int:
 
 
 def current_submitted_count() -> int:
-    from simple_slurm import Slurm
-    slurm = Slurm()
-    slurm.squeue.update_squeue()
-    return sum(_array_task_count(j) for j in slurm.squeue.jobs)
+    """Jobs of ours that count against ``MaxSubmitPU``: one ``squeue --me`` row each,
+    except pending array remainders, which count as their whole task range."""
+    try:
+        out = subprocess.run(["squeue", "--me", "--noheader", "--format=%i"],
+                             capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:
+        die("squeue not found; please check your Slurm configuration")
+    except subprocess.CalledProcessError as e:
+        die(f"squeue failed: {e.stderr.strip()}")
+    return sum(_array_task_count(j) for j in out.split())
 
 
 def run_one(argv, run_dir) -> int:
     """Executed on the compute node.  Must stay picklable and dependency-light."""
-    Path(run_dir).mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["EXPERIMENT_RUN_DIR"] = run_dir
-    return subprocess.run([os.path.expanduser(argv[0])] + list(argv[1:]),
-                          env=env).returncode
+    return start_one(argv, run_dir).wait()
 
 
-def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -> int:
+def submit(tasks_path: Path, *, limit: int | None = None) -> int:
+    with task_lock(tasks_path) as held:
+        if not held:
+            logger.error(f"{tasks_path} is locked by a running local scut run; "
+                         f"not submitting")
+            return LOCKED
+        return _submit(tasks_path, limit=limit)
+
+
+def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     data = json.loads(tasks_path.read_text())
     slurm_cfg, limits, tasks = data["slurm"], data["resource_limits"], data["tasks"]
     wrapper = {"wrapper_python": data["wrapper_python"],
                "wrapper_path": data["wrapper_path"]}
 
-    remaining = [t for t in tasks if t["status"] == "pending"]
-    if limit is not None:
-        remaining = remaining[:limit]
+    # Tasks whose wrapper has finished leave `submitted` here, from their
+    # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)
+    if reconcile(data):
+        persist(data, tasks_path)
+
+    remaining = pending_tasks(data, limit)
     if not remaining:
         logger.info("nothing submitted this run (no pending tasks)")
         return 0
-
-    if local:
-        return _run_locally(data, tasks_path, remaining, wrapper)
 
     quota = get_submit_quota()
     if quota is None:
@@ -143,7 +157,7 @@ def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -
                 t["status"], t["slurm_job_id"] = "submitted", job.job_id
                 logger.debug(f"{t['id']} -> job {job.job_id}")
 
-            _persist(data, tasks_path)
+            persist(data, tasks_path)
             budget -= batch_size
             submitted += batch_size
             logger.info(f"submitted batch of {batch_size} (budget remaining: {budget}, "
@@ -152,48 +166,4 @@ def submit(tasks_path: Path, *, local: bool = False, limit: int | None = None) -
     n_pending = sum(1 for t in tasks if t["status"] == "pending")
     n_submitted = sum(1 for t in tasks if t["status"] == "submitted")
     logger.success(f"still-pending={n_pending}  total-submitted-so-far={n_submitted}")
-    return 0
-
-
-def _run_locally(data, tasks_path, remaining, wrapper) -> int:
-    """No scheduler: run the tasks here, in order.
-
-    For smoke-testing a config end to end before spending an array on it, and
-    for running the test suite anywhere.  Deliberately serial -- this is a
-    correctness check, not a way to get results.
-    """
-    logger.info(f"running {len(remaining)} task(s) locally, serially")
-    failures = 0
-    for t in remaining:
-        argv = task_argv(t, wrapper)
-        logger.debug(f"{t['id']}: {' '.join(argv)}")
-        code = run_one(argv, t["run_dir"])
-        t["status"] = "done" if code == 0 else "failed"
-        t["exit_code"] = code
-        failures += code != 0
-        _persist(data, tasks_path)
-    if failures:
-        logger.warning(f"{failures} of {len(remaining)} task(s) exited non-zero")
-    else:
-        logger.success(f"all {len(remaining)} task(s) exited 0")
-    return 1 if failures else 0
-
-
-def _persist(data, tasks_path: Path) -> None:
-    """Atomic replace: a crash mid-write must not truncate the task set."""
-    tmp = tasks_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(tasks_path)
-
-
-def status(tasks_path: Path) -> int:
-    data = json.loads(tasks_path.read_text())
-    counts: dict[str, int] = {}
-    for t in data["tasks"]:
-        counts[t["status"]] = counts.get(t["status"], 0) + 1
-    total = len(data["tasks"])
-    print(f"{tasks_path}  ({total} tasks, "
-          f"{data.get('variants_per_instance', '?')} variants per input)")
-    for k in sorted(counts):
-        print(f"  {k:12s} {counts[k]:6d}")
     return 0

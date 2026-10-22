@@ -37,6 +37,7 @@ command     = ["python3", "${here}/prog.py", "--solver", "${solver}", "--seed", 
 parser      = "${here}/parsers/mine.py"   # optional
 redirect    = true                        # optional, default true
 output_envs = false                       # optional, default false: dump env.txt per run
+products    = ["result.json"]             # optional: files the run must leave in its run dir
 
 [slurm]
 experiment_name = "demo"
@@ -58,6 +59,11 @@ mem_per_cpu = 8000
 - **The rightmost factor varies fastest**, so put the factor whose levels you want compared
   last: its levels then land adjacent in the array, sharing a submission and a node pool.
 - `command` is a token list. `scut` never runs anything through a shell.
+- `products` are paths relative to the run dir (`$EXPERIMENT_RUN_DIR`). A task is
+  **`produced`** when it exited 0, was not signalled, and left every product non-empty.
+  That is a field next to `status`, not a status: a task can be `done` without being
+  `produced` (it exited cleanly without its file, say a timeout reported as data), but never
+  the reverse. `scut status` counts it.
 
 ### Variables you'd rather not retype
 
@@ -131,11 +137,49 @@ experiments/
     tasks.json                     the whole campaign: every command, factor, status, job id
     slurmlogs/
     experiments/run/seed=1+solver=cbc/instances/setA/p1/
-        stdout  stderr  argv.json  events/events-<ts>.jsonl
+        stdout  stderr  argv.json  events/events-<ts>.jsonl  outcome.json
 ```
+
+`outcome.json` is each run's sentinel. The wrapper deletes it (and the declared products)
+when the run starts, and writes it last and atomically once the run has exited: exit code,
+forwarded signal, each product's size and sha256, and `produced`. A file left behind by a
+killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
+own. On Slurm, `scut submit` reads these back and moves finished tasks out of `submitted`.
 
 Run directories are named by their factors and their input path, so you can find a cell by
 `ls` and a `grep`, without decoding a positional index.
+
+## Chaining campaigns
+
+When campaign A makes one file per task and campaign B runs over those files:
+
+```bash
+scut collect A/tasks.json --product model.fzn --into corpus/ --suffix .fzn
+scut build certify.toml -Dcorpus=$PWD/corpus --extend B/tasks.json
+scut submit B/tasks.json
+```
+
+Repeat the three as A makes progress. Each B task runs once, and the corpus stays one
+campaign.
+
+- **`scut collect`** places every `produced` task's product at
+  `DIR/<run name><suffix>`. The run name is the task id, minus the program and the variant
+  when the campaign has only one of each, so `a/PSP7.dzn` and `b/PSP7.dzn` stay
+  `cases/a/PSP7.fzn` and `cases/b/PSP7.fzn` (invariant 2). It is safe while A runs, since
+  `produced` is decided after exit. It is idempotent: a target with the same content is
+  skipped, and one with different content (a rerun changed something someone may already
+  have consumed) is a refusal unless you pass `--replace`. `--link hard|sym|copy` (default
+  `hard`). `--json` reports `{collected, skipped, not_produced: [...]}`, where
+  `not_produced` lists the inputs that never made it, with their exit codes.
+- **`scut build --extend TASKS`** rebuilds the task list and appends only the tasks that are
+  new (identity: program, factor values, input file), as `pending`. Existing tasks keep their
+  id, status, run dir and history. The campaign keeps its number, and `tasks.json` gains an
+  `extensions` log. It **refuses** if any existing task would change (its command, parser,
+  products, run dir...), or if one disappeared. A `-D` change that only widens a glob
+  passes; extending is for more inputs, not a different experiment. It also refuses **new
+  arms of existing inputs** (a new factor level or program) unless you pass
+  `--allow-new-arms`: they would run at another time on other nodes than the old arms, which
+  is the confound invariant 1 exists to prevent.
 
 ## Why it exists
 
@@ -183,13 +227,12 @@ voiding an entire ablation) were both joins between two representations that dis
 
 - *Completion is idempotent.* A directory is done when its products exist; everything else
   is eligible again next submit, so transient failures self-heal. `scut` sets a task to
-  `submitted` and nothing ever moves it back — **a run killed by walltime or lost to a node
-  failure stays `submitted` forever and is never retried.** That is a live defect here, and
-  the fix is Row's: write one fixed-name sentinel file last and atomically, on both clean
-  exit and permanent failure, with the outcome inside it.
-- *Sweeps extend incrementally.* Add an axis, and only the new points run. `scut build`
-  allocates a fresh numbered rerun and re-runs everything (see invariant 3 below — the
-  isolation is deliberate, the re-running is not).
+  `submitted`, and only a finished run's `outcome.json` (the sentinel, now stolen) moves it
+  on. **A run whose wrapper was itself SIGKILLed, or lost to a node failure, still stays
+  `submitted` forever and is never retried.**
+- *Sweeps extend incrementally.* Add inputs, and only the new points run. Stolen in part:
+  `scut build --extend` appends new inputs to a campaign, but refuses new arms of existing
+  inputs by default (invariant 1).
 - *The parameter point is the record, not the path.* `scut` is halfway there: `tasks.json`
   carries each task's `factors` explicitly. A per-run statepoint beside `argv.json` would
   finish the job and make provenance independent of directory naming.
@@ -239,12 +282,58 @@ pinned by a test in `tests/test_invariants.py`:
   actually used are recorded in `tasks.json`.
 - **`scut submit` is re-runnable.** It reads your `MaxSubmitPU` and drains as much of the
   backlog as fits, persisting after every batch. Run it again tomorrow for the rest.
-- **`scut submit --local`** runs the tasks serially right here, no scheduler. For smoke-
-  testing a config before spending an array on it.
+- **`scut submit --local`** runs the tasks right here, no scheduler: for smoke-testing a
+  config before spending an array on it, or, with `--jobs` and `--at`, for real results
+  from an idle machine (below).
 - **Slurm-only, on purpose.** The `sacctmgr` / `sacct` / `submitit` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.
 - **Legacy configs still parse.** The old `binary` + `arguments` form (where you spelled the
   wrapper invocation yourself) is read, warned about, and passed through unwrapped.
+
+## Running locally, later
+
+For a box that sits idle overnight. The run happens here, at a fixed time, as a systemd
+user timer:
+
+```bash
+scut submit --local --at 22:00 --until 07:30 --jobs 8   # prints the resolved times
+scut schedule list                                      # scheduled / running / done / ...
+scut schedule cancel <id>                               # refuses a running one without --stop
+```
+
+`WHEN` is `+90m`-style, `HH:MM` (the *next* one, possibly tomorrow), or ISO-8601. When
+scheduling, a relative `--until` counts from `--at`. `--dry-run` shows the unit files
+and changes nothing.
+
+- **A missed run is skipped, not run late.** If the machine was off or asleep and the
+  run cannot start within `--grace` (15 min) of its time, it is recorded as `missed`.
+  `--catch-up` makes it run however late.
+- **`--until` and cancellation do not cost results.** At the deadline, running tasks get
+  SIGTERM, which the wrapper forwards, and go back to `pending` marked `interrupted`.
+  Tasks that were never started stay `pending`. Rerunning picks both up.
+- **A stop reaches everything a task started.** Each local task runs in its own process
+  group, and SIGTERM (then SIGKILL, 30 s later) goes to the whole group, so a program's
+  own children (a solver, a shell script's commands) do not keep running after the
+  deadline. A program that wants to wind its children down itself still gets the
+  SIGTERM first-hand.
+- **Lingering must be on** (`sudo loginctl enable-linger $USER`, once). Without it, user
+  timers die at logout, so a run scheduled before walking away would never fire. scut
+  refuses to schedule until then; `--no-linger-check` overrides that for a session that
+  stays logged in.
+- One run at a time per tasks.json: a second run finds it locked and does nothing (`locked`).
+- Each run leaves `schedules/<id>.log` and `schedules/<id>.json` (its outcome) next to
+  `tasks.json`.
+
+Why systemd rather than cron:
+- **The job is one-shot.** cron only does recurring jobs, and `at` is often not installed.
+- **Each schedule is its own pair of files**, not a line in a shared crontab.
+- **systemd can be asked what happened.** That is what lets `schedule list`, or an
+  agent, tell `scheduled`, `running`, `done`, `failed` and `missed` apart.
+
+**Agents** driving scut should run `scut agent-help`. It is the operating manual,
+versioned with the binary, so it reaches an agent working in the *experiment's* repo,
+which never sees this README. `scut agent-help --install-skill` adds a thin Claude Code
+skill that points every project on the machine at it.
 
 ## Status
 
@@ -252,5 +341,11 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync --extra dev && uv run pytest    # 39 tests
+uv sync && uv run pytest    # 82 tests, ~14 s
+SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
+                                                # manager (creates and removes timers), ~35 s
 ```
+
+## License
+
+MIT; see [LICENSE](LICENSE).
