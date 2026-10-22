@@ -33,6 +33,7 @@ write-to-temp-then-rename of their own.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -116,10 +117,11 @@ def _call(parser, hook, *args):
 
 
 def run_live(ctx, parser, cmd, redir: bool) -> int:
+    files = contextlib.ExitStack()
     stdout_f = stderr_f = None
     if redir:
-        stdout_f = open(ctx.run_dir / "stdout", "wb")
-        stderr_f = open(ctx.run_dir / "stderr", "wb")
+        stdout_f = files.enter_context((ctx.run_dir / "stdout").open("wb"))
+        stderr_f = files.enter_context((ctx.run_dir / "stderr").open("wb"))
 
     proc = None
     forwarded = {}
@@ -137,10 +139,9 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
             proc.send_signal(signum)
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGXCPU):
-        try:
+        # Not all platforms have SIGXCPU.
+        with contextlib.suppress(ValueError, AttributeError, OSError):
             signal.signal(sig, forward)
-        except (ValueError, AttributeError, OSError):
-            pass  # not all platforms have SIGXCPU
 
     try:
         proc = subprocess.Popen(
@@ -200,10 +201,7 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
         )
         return code
     finally:
-        if stdout_f:
-            stdout_f.close()
-        if stderr_f:
-            stderr_f.close()
+        files.close()
 
 
 def run_replay(ctx, parser) -> None:
@@ -262,10 +260,7 @@ def clear_outcome(run_dir: Path, products) -> None:
     also leaves any hard link ``scut collect`` made to the old file intact.
     """
     for name in (OUTCOME_FILE, *products):
-        try:
-            (run_dir / name).unlink()
-        except FileNotFoundError:
-            pass
+        (run_dir / name).unlink(missing_ok=True)
 
 
 def _sha256(path: Path) -> str:
