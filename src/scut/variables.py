@@ -80,8 +80,10 @@ def save_stored(config_path: Path, new_values: dict[str, str]) -> None:
     lines = [HEADER]
     for table in sorted(everything):
         lines.append(f"\n[{json.dumps(table)}]\n")
-        for key in sorted(everything[table]):
-            lines.append(f"{json.dumps(key)} = {json.dumps(str(everything[table][key]))}\n")
+        lines.extend(
+            f"{json.dumps(key)} = {json.dumps(str(everything[table][key]))}\n"
+            for key in sorted(everything[table])
+        )
     tmp = path.with_suffix(".tmp")
     tmp.write_text("".join(lines), encoding="utf-8")
     tmp.replace(path)
