@@ -38,12 +38,18 @@ def pending_tasks(data: dict, limit: int | None = None) -> list[dict]:
     return pending if limit is None else pending[:limit]
 
 
-def start_one(argv, run_dir, stdout=None) -> subprocess.Popen:
+def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subprocess.Popen:
+    """Start one task's wrapper.
+
+    With `own_group`, the wrapper leads a new session, so it and everything its
+    program starts form one process group whose id is the wrapper's pid: the
+    task, not just the program, can then be signalled as a unit.
+    """
     Path(run_dir).mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["EXPERIMENT_RUN_DIR"] = run_dir
     return subprocess.Popen([os.path.expanduser(argv[0])] + list(argv[1:]),
-                            env=env, stdout=stdout)
+                            env=env, stdout=stdout, start_new_session=own_group)
 
 
 def persist(data, tasks_path: Path) -> None:

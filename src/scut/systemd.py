@@ -4,7 +4,10 @@ It installs, inspects and removes systemd user timers that start a local run
 later.  It never runs a task itself; that is ``submit/local.py``.
 
 Each schedule is one ``.timer`` + ``.service`` pair under
-``~/.config/systemd/user``, named ``scut-<experiment>-v<N>-<YYYYmmddTHHMMSS>``.
+``~/.config/systemd/user``, named
+``scut-<experiment>-v<N>-<hash>-<YYYYmmddTHHMMSS>``, where ``<hash>`` is a short
+digest of the tasks.json path: sibling configs share an experiment name and
+often a version number, and must not collide.
 The service runs ``scut submit --local`` on the *resolved* numbered tasks.json
 -- never on ``latest``, which a later ``build`` may repoint before the timer
 fires.
@@ -30,6 +33,7 @@ is what ``list_schedules`` combines with systemd's view to derive each state.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -66,7 +70,8 @@ def log_path(tasks_path: Path, schedule_id: str) -> Path:
 
 def make_id(experiment_name: str, tasks_path: Path, at: datetime) -> str:
     name = re.sub(r"[^A-Za-z0-9_-]+", "_", experiment_name).strip("_") or "run"
-    return f"scut-{name}-v{tasks_path.parent.name}-{at:%Y%m%dT%H%M%S}"
+    digest = hashlib.sha1(str(tasks_path.resolve()).encode()).hexdigest()[:6]
+    return f"scut-{name}-v{tasks_path.parent.name}-{digest}-{at:%Y%m%dT%H%M%S}"
 
 
 def _sd_escape(s: str) -> str:
@@ -118,9 +123,9 @@ def render_units(schedule_id: str, tasks_path: Path, *, at: datetime,
         f"ExecStart={' '.join(_sd_quote(a) for a in argv)}\n"
         f"StandardOutput=append:{log}\n"
         "StandardError=inherit\n"
-        # SIGTERM to scut alone; scut terminates its wrappers, which forward to
-        # the programs (invariant 4).  Whatever is left gets SIGKILL after the
-        # stop timeout.
+        # SIGTERM to scut alone; scut terminates each task's process group, and
+        # the wrappers also forward it to the programs (invariant 4).  Whatever
+        # is left gets SIGKILL after the stop timeout.
         "KillMode=mixed\n"
         "TimeoutStopSec=60\n"
         f"{runtime}"
@@ -248,8 +253,15 @@ def install(info: dict, *, check_linger: bool = True) -> dict:
     d = unit_dir()
     service_f, timer_f = d / f"{sid}.service", d / f"{sid}.timer"
     if service_f.exists() or timer_f.exists():
-        raise Refusal(f"schedule {sid} already exists (same tasks.json, same time)",
-                      "it is already scheduled; `scut schedule list --json` shows it")
+        holder = (_read_x_keys(service_f).get("X-ScutTasks")
+                  if service_f.exists() else None)
+        if holder is None or holder == info["tasks_path"]:
+            raise Refusal(f"schedule {sid} already exists (same tasks.json, same time)",
+                          "it is already scheduled; `scut schedule list --json` shows it")
+        # Only a hash collision gets here: the id is per tasks.json.
+        raise Refusal(f"schedule id {sid} is already taken by {holder}, a different "
+                      f"tasks.json, at the same time",
+                      "schedule this one a second or more apart (e.g. a later --at)")
     d.mkdir(parents=True, exist_ok=True)
     Path(info["log"]).parent.mkdir(parents=True, exist_ok=True)
     service_f.write_text(info["_units"]["service"])

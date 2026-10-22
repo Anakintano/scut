@@ -18,8 +18,11 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
    a slot count: a finished task frees a slot for the next tick.
 4. **Stop (only if requested).**  SIGTERM, SIGINT or the ``--until`` deadline:
    start nothing new, SIGTERM the running tasks, SIGKILL any still alive after
-   ``KILL_GRACE``.  Cut-off tasks go back to ``pending`` (flagged
-   ``interrupted``), not ``failed``; unstarted ones were never touched.
+   ``KILL_GRACE``.  Each task runs in its own process group, and it is the group
+   that is signalled, so whatever the program started dies with it rather than
+   running on as an orphan; the run ends once every such group is gone.
+   Cut-off tasks go back to ``pending`` (flagged ``interrupted``), not
+   ``failed``; unstarted ones were never touched.
 5. **Wrap-up.**  Outcome is ``interrupted``, ``failed`` or ``done``.  It is
    written to ``<version_dir>/schedules/<id>.json`` (if systemd started the run)
    and printed with ``--json``.  Exit code 1 if any task failed, else 0.
@@ -32,6 +35,7 @@ timer that later runs the same command.
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 import time
@@ -46,7 +50,19 @@ from . import outcome
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
 KILL_GRACE = 30         # seconds between SIGTERM and SIGKILL for a local run
+REAP_GRACE = 5          # seconds past the SIGKILL to wait for a group to be gone
 POLL_SECONDS = 0.2
+
+
+def _signal_group(pgid: int, sig: int) -> bool:
+    """Signal a task's process group; -> whether it still had any process."""
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:      # a member changed uid; it is not ours to kill
+        return True
 
 
 class _Stop:
@@ -143,11 +159,16 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
     running: dict[subprocess.Popen, dict] = {}
     counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "not_started": 0}
     terminated_at = None
+    # Process groups of the tasks a stop cut off.  A group can outlive its
+    # wrapper (a grandchild that ignored SIGTERM, or let go of the pipes), so
+    # it is tracked apart from `running` until it is empty.
+    stopped: set[int] = set()
     try:
         # Each pass of this loop is one tick: (a) stop check, (b) top up free
         # slots, (c) reap finished tasks.  It ends when nothing is queued and
-        # nothing is running -- after a stop, once the killed tasks are reaped.
-        while queue or running:
+        # nothing is running -- after a stop, once the killed tasks are reaped
+        # and no process of theirs is left.
+        while queue or running or stopped:
             # --- (a) Phase 4: stop.  The deadline is polled like a signal.  On the
             # first tick after a stop request, drop the queue (those tasks stay
             # `pending` untouched) and ask the running ones to exit.
@@ -157,15 +178,20 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                 counts["not_started"], queue = len(queue), []
                 logger.warning(f"stopping ({stop.reason}): terminating {len(running)} "
                                f"running task(s); {counts['not_started']} not started")
+                # The whole group, not just the wrapper: the wrapper still
+                # forwards it to the program, which may receive it twice.
                 for proc in running:
-                    if proc.poll() is None:
-                        proc.terminate()      # the wrapper forwards it to the program
+                    if _signal_group(proc.pid, signal.SIGTERM):
+                        stopped.add(proc.pid)
                 terminated_at = time.monotonic()
-            # Escalate: anything that ignored SIGTERM for KILL_GRACE is killed.
+            # Escalate: any group that ignored SIGTERM for KILL_GRACE is killed.
             if terminated_at and time.monotonic() - terminated_at > KILL_GRACE:
-                for proc in running:
-                    if proc.poll() is None:
-                        proc.kill()
+                stopped = {g for g in stopped if _signal_group(g, signal.SIGKILL)}
+                if stopped and time.monotonic() - terminated_at > KILL_GRACE + REAP_GRACE:
+                    # Unkillable (e.g. stuck in uninterruptible I/O): say so, don't hang.
+                    logger.error(f"process group(s) {sorted(stopped)} survived SIGKILL; "
+                                 f"giving up on them")
+                    stopped = set()
 
             # --- (b) Phase 3: top up.  Fill free slots in list order.  After a
             # stop the queue is empty, so this is a no-op.
@@ -174,7 +200,7 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                 argv = task_argv(t, wrapper)
                 logger.debug(f"{t['id']}: {' '.join(argv)}")
                 t["started_at"] = clock.iso(clock.now())
-                running[start_one(argv, t["run_dir"], child_stdout)] = t
+                running[start_one(argv, t["run_dir"], child_stdout, own_group=True)] = t
                 counts["ran"] += 1
 
             # --- (c) Phase 3: reap.  A task's status is decided here, from its exit
@@ -198,6 +224,8 @@ def _run_locally(data, tasks_path, remaining, wrapper, *, jobs: int = 1,
                     t["produced"] = (t["status"] == "done" and
                                      produced_from(code, read_outcome(t["run_dir"])))
                 persist(data, tasks_path)
+            # A reaped wrapper's group lingers only while something it started does.
+            stopped = {g for g in stopped if _signal_group(g, 0)}
             if not finished:
                 time.sleep(POLL_SECONDS)     # idle tick; the only place we wait
     finally:

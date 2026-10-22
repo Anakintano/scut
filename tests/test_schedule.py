@@ -8,6 +8,7 @@ real, though, against the fixture program in ``tests/fixtures/sleeper``.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import time
 import uuid
@@ -118,7 +119,13 @@ def test_render_units():
 
 def test_make_id_is_unit_name_safe():
     sid = systemd.make_id("my exp/1.2", Path("/e/7/tasks.json"), BASE)
-    assert sid == "scut-my_exp_1_2-v7-20261002T201500"
+    assert re.fullmatch(r"scut-my_exp_1_2-v7-[0-9a-f]{6}-20261002T201500", sid)
+
+
+def test_make_id_differs_per_tasks_json():
+    a = systemd.make_id("same", Path("/exp-a/1/tasks.json"), BASE)
+    b = systemd.make_id("same", Path("/exp-b/1/tasks.json"), BASE)
+    assert a != b
 
 
 # --------------------------------------------------------------------------
@@ -194,6 +201,30 @@ def test_duplicate_schedule_is_refused(tmp_path, fake_systemd):
     systemd.install(dict(info))
     with pytest.raises(Refusal, match="already exists"):
         systemd.install(dict(info))
+
+
+def test_same_name_same_version_same_time_are_two_schedules(tmp_path, fake_systemd):
+    # Sibling configs: same experiment_name, both version 1, same --at.
+    a = build_sleeper(tmp_path / "a", exp="same-name")
+    b = build_sleeper(tmp_path / "b", exp="same-name")
+    assert a.parent.name == b.parent.name
+    at = clock.now() + timedelta(hours=1)
+    ia, ib = (systemd.install(systemd.plan(t, at=at, until=None, jobs=1,
+                                           grace=timedelta(minutes=15), wake=False))
+              for t in (a, b))
+    assert ia["id"] != ib["id"]
+    assert {s["tasks_path"] for s in systemd.list_schedules()} == {str(a), str(b)}
+
+
+def test_id_held_by_another_tasks_json_names_it(tmp_path, fake_systemd):
+    a = build_sleeper(tmp_path / "a", exp="same-name")
+    b = build_sleeper(tmp_path / "b", exp="same-name")
+    ia = systemd.install(_plan(a))
+    ib = _plan(b)
+    ib["id"] = ia["id"]                                 # force a collision
+    with pytest.raises(Refusal, match=re.escape(str(a))) as e:
+        systemd.install(ib)
+    assert "already scheduled" not in (e.value.remedy or "")
 
 
 def test_no_linger_is_refused_with_remedy(tmp_path, fake_systemd):
@@ -355,3 +386,61 @@ def test_install_skill_is_thin_idempotent_and_polite(tmp_path, monkeypatch):
     p.write_text("someone else's skill")
     with pytest.raises(Refusal):
         agent_help.install_skill()
+
+
+def build_one(root: Path, command: list[str]) -> Path:
+    """A one-task sweep that runs `command` as its program."""
+    (root / "input.txt").touch()
+    toml = root / "c.toml"
+    toml.write_text(f"""\
+experiment_root = "{root}/exp"
+
+[input.one]
+arguments = ["x", "path|{root}/input.txt"]
+
+[program.p]
+command = {json.dumps(command)}
+
+[slurm]
+experiment_name = "t{uuid.uuid4().hex[:8]}"
+partition = "any"
+account = "any"
+
+[resource_limits]
+time_limit_minutes = 1
+cpus = 1
+mem_per_cpu = 100
+""")
+    assert cli.main(["build", str(toml)]) == 0
+    return (root / "exp" / "latest" / "tasks.json").resolve()
+
+
+def survivors(pattern: str) -> list[str]:
+    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return r.stdout.split()
+
+
+@pytest.mark.parametrize("kind", ["python", "shell", "ignores-sigterm"])
+def test_a_stop_leaves_no_process_of_the_task(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(local, "KILL_GRACE", 2)
+    secs = f"{600 + int(uuid.uuid4().int % 10**6) / 10**6:.6f}"   # findable by pgrep
+    prog = tmp_path / "prog.py"
+    prog.write_text("import signal, subprocess\n"
+                    + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                       if kind == "ignores-sigterm" else "")
+                    + f"subprocess.run(['sleep', '{secs}'])\n")
+    command = (["sh", "-c", f"sleep {secs}; true"] if kind == "shell"
+               else ["python3", str(prog)])
+    tasks = build_one(tmp_path, command)
+    try:
+        t0 = time.monotonic()
+        local.run_local(tasks, until=clock.now() + timedelta(seconds=2))
+        assert not survivors(f"sleep {secs}"), "the program's child outlived the stop"
+        assert time.monotonic() - t0 < 20
+        [t] = tasks_of(tasks)
+        assert t["status"] == "pending" and t["interrupted"]
+        if kind != "ignores-sigterm":        # SIGKILLed wrappers record nothing
+            assert any(e.get("type") == "meta" and e.get("signal") == 15
+                       for e in events_of(t))
+    finally:
+        subprocess.run(["pkill", "-KILL", "-f", f"sleep {secs}"])

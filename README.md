@@ -291,6 +291,11 @@ and changes nothing.
 - **`--until` and cancellation do not cost results.** At the deadline, running tasks get
   SIGTERM, which the wrapper forwards, and go back to `pending` marked `interrupted`.
   Tasks that were never started stay `pending`. Rerunning picks both up.
+- **A stop reaches everything a task started.** Each local task runs in its own process
+  group, and SIGTERM (then SIGKILL, 30 s later) goes to the whole group, so a program's
+  own children (a solver, a shell script's commands) do not keep running after the
+  deadline. A program that wants to wind its children down itself still gets the
+  SIGTERM first-hand.
 - **Lingering must be on** (`sudo loginctl enable-linger $USER`, once). Without it, user
   timers die at logout, so a run scheduled before walking away would never fire. scut
   refuses to schedule until then; `--no-linger-check` overrides that for a session that
