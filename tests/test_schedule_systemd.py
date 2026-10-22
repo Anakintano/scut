@@ -24,11 +24,15 @@ from pathlib import Path
 import pytest
 from test_schedule import assert_terminated_cleanly, build_sleeper, tasks_of
 
-from scut import clock, systemd
+from scut import clock, host, systemd
 from scut.submit import common, outcome
 
 pytestmark = [
     pytest.mark.systemd,
+    pytest.mark.skipif(
+        host.has_slurm(),
+        reason="`scut submit --local` in a subprocess, which is refused on a Slurm host",
+    ),
     pytest.mark.skipif(
         os.environ.get("SCUT_SYSTEMD_TESTS") != "1",
         reason="creates real systemd user units; set SCUT_SYSTEMD_TESTS=1",

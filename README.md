@@ -292,9 +292,12 @@ pinned by a test in `tests/test_invariants.py`:
   actually used are recorded in `tasks.json`.
 - **`scut submit` is re-runnable.** It reads your `MaxSubmitPU` and drains as much of the
   backlog as fits, persisting after every batch. Run it again tomorrow for the rest.
-- **`scut submit --local`** runs the tasks right here, no scheduler: for smoke-testing a
-  config before spending an array on it, or, with `--jobs` and `--at`, for real results
-  from an idle machine (below).
+- **`scut submit --local`** runs the tasks right here, no scheduler: with `--jobs` and
+  `--at`, for real results from an idle machine of your own (below).
+- **One way of running per machine.** Where Slurm is (`sbatch` on PATH), local runs
+  (`submit --local`, `scut run`) are refused: a shared login node is no place for them.
+  Where it is not, `submit` and `nodes` are refused, naming `--local` and `--sacct-file`.
+  To smoke-test a config, build it over a tiny glob and `scut submit` that.
 - **Slurm-only, on purpose.** The `sacctmgr` / `sacct` / `submitit` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.
 - **Legacy configs still parse.** The old `binary` + `arguments` form (where you spelled the

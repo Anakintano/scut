@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from scut import __version__, agent_help, cli, clock, systemd
+from scut import __version__, agent_help, cli, clock, host, systemd
 from scut.config import Refusal
 from scut.submit import common, local, outcome
 
@@ -352,16 +352,19 @@ def test_dry_run_json_changes_nothing(tmp_path, capsys, fake_systemd):
 
 
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "slurm_host", "named"),
     [
-        ["submit", "--at", "+1h"],  # --at without --local
-        ["submit", "--jobs", "2"],  # local-only flag for Slurm
-        ["submit", "--local", "--wake"],  # --at-only flag without --at
+        (["submit", "--at", "+1h"], True, "--at"),  # --at without --local
+        (["submit", "--jobs", "2"], True, "--jobs"),  # local-only flag for Slurm
+        (["submit", "--local", "--wake"], False, "--wake"),  # --at-only flag without --at
     ],
 )
-def test_flag_combinations_are_refused(tmp_path, argv):
+def test_flag_combinations_are_refused(tmp_path, monkeypatch, capsys, argv, slurm_host, named):
+    """On the host where the command itself is allowed, so the flags decide."""
     tasks = build_sleeper(tmp_path)
+    monkeypatch.setattr(host, "has_slurm", lambda: slurm_host)
     assert cli.main([*argv, str(tasks)]) == 1
+    assert named in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------

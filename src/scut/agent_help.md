@@ -16,6 +16,13 @@ actions verifiable and resumable.
 - After scheduling, **read `scheduled_for` back and tell the user**. `--at 22:00`
   means the *next* 22:00, which may be tomorrow.
 
+## Where tasks run
+
+A machine with Slurm (`sbatch` on PATH) runs tasks only through `scut submit`; one
+without runs them only through `scut submit --local`. The other is refused, and the
+`remedy` says what to do. Do not look for a way around it: on a cluster, smoke-test by
+building over a tiny glob and submitting that, never with a local run on the login node.
+
 ## Running here, now or later
 
 ```

@@ -43,6 +43,9 @@ about behaviour. The rules they enforce:
   annotated. On-disk records are `TypedDict`s in `scut/model.py`; a new
   `tasks.json` field is `NotRequired`, so older files stay readable.
 - **The coverage floor (`fail_under`) only goes up.**
+- **Tests run as if on a machine without Slurm** (`tests/conftest.py` pins
+  `scut.host.has_slurm`), so the suite behaves the same on a login node. A test
+  of the Slurm side patches it back itself.
 - A new test module goes into the `[[tool.mypy.overrides]]` list in
   `pyproject.toml` (mypy cannot glob top-level module names).
 - `ruff format` was applied to the whole tree in one commit; run

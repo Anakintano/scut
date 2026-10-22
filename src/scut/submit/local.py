@@ -90,8 +90,8 @@ def run_local(
 ) -> int:
     """No scheduler: run the pending tasks here, `jobs` at a time.
 
-    Used both to smoke-test a config before spending an array on it and, with
-    ``scut submit --local --at``, to get real results out of an idle machine.
+    For a machine of your own, now or (``scut submit --local --at``) while it
+    would otherwise sit idle; ``cli`` refuses it where Slurm is (`scut.host`).
     A run cut off by `until` or by SIGTERM puts its in-flight tasks back to
     ``pending`` (flagged ``interrupted``), so the next run picks them up rather
     than counting them as failures.

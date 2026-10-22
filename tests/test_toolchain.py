@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from scut import cli
+from scut import cli, host
 from scut import tasks as tasks_mod
 from scut.config import Refusal
 from scut.submit import local, slurm
@@ -171,3 +171,41 @@ def test_submit_refuses_when_the_wrapper_python_is_gone(tmp_path):
     with pytest.raises(Refusal, match="no longer exists"):
         slurm.submit(tasks)
     assert {t["status"] for t in json.loads(tasks.read_text())["tasks"]} == {"pending"}
+
+
+@pytest.mark.parametrize(
+    ("argv", "slurm_host", "refused"),
+    [
+        (["submit"], False, "needs Slurm"),
+        (["nodes"], False, "needs Slurm"),
+        (["submit", "--local"], True, "login node"),
+        (["submit", "--local", "--at", "+1h"], True, "login node"),
+        (["run", "true"], True, "login node"),
+    ],
+    ids=["submit-here", "nodes-here", "local-on-login", "at-on-login", "run-on-login"],
+)
+def test_each_machine_gets_one_way_of_running(
+    tmp_path, monkeypatch, capsys, argv, slurm_host, refused
+):
+    """Refused first, before the command looks at anything (here: the tasks
+    path does not even exist), and with the other way named as the remedy."""
+    monkeypatch.setattr(host, "has_slurm", lambda: slurm_host)
+    missing = str(tmp_path / "no-such" / "tasks.json")
+    args = argv if argv[0] == "run" else [*argv, missing]
+    assert cli.main(args) == 1
+    err = capsys.readouterr().err
+    assert refused in err
+    assert ("--local" in err or "--sacct-file" in err) if not slurm_host else "scut submit" in err
+
+
+def test_reading_commands_and_sacct_files_work_anywhere(tmp_path, monkeypatch):
+    """Only running tasks is host-specific; the host check never fires here."""
+    cfg = _minimal_campaign(tmp_path)
+    for slurm_host in (False, True):
+        monkeypatch.setattr(host, "has_slurm", lambda s=slurm_host: s)
+        monkeypatch.setattr(host, "require_slurm", lambda *a, **k: pytest.fail("checked"))
+        monkeypatch.setattr(host, "require_no_slurm", lambda *a, **k: pytest.fail("checked"))
+        assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
+        tasks = str(tmp_path / "experiments" / "latest" / "tasks.json")
+        assert cli.main(["plan", tasks]) == 0
+        assert cli.main(["status", tasks]) == 0

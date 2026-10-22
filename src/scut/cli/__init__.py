@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from loguru import logger
 
-from scut import __version__, clock, config, nodes, version
+from scut import __version__, clock, config, host, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
 from scut.config import Refusal, ScutError, die
@@ -650,10 +650,26 @@ def build_argparser() -> argparse.ArgumentParser:
     return p
 
 
+def _check_host(args: argparse.Namespace) -> None:
+    """One way of running tasks per machine; see `scut.host`.
+
+    By handler, not by ``args.cmd``: ``scut run``'s own ``cmd`` overwrites it.
+    """
+    if args.func is cmd_submit and args.local:
+        host.require_no_slurm("`scut submit --local`")
+    elif args.func is cmd_submit:
+        host.require_slurm("`scut submit`", local_alternative="use `scut submit --local`")
+    elif args.func is cmd_run:
+        host.require_no_slurm("`scut run`")
+    elif args.func is cmd_nodes and not args.sacct_file:
+        host.require_slurm("`scut nodes`", local_alternative="pass `--sacct-file`")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
     _setup_logging(args.verbose)
     try:
+        _check_host(args)  # before anything else, so the refusal is the first word
         code: int = args.func(args)
         return code
     except Refusal as r:

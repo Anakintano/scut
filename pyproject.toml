@@ -102,7 +102,7 @@ enable_error_code = [
 module = [
     "test_golden", "test_invariants", "test_products", "test_schedule",
     "test_schedule_systemd", "test_submit", "test_toolchain", "test_variables", "test_wrap_floor",
-    "sleeper", "prog",            # tests/fixtures
+    "conftest", "sleeper", "prog",  # tests/conftest.py, tests/fixtures
 ]
 # Tests are checked, but not required to be annotated.
 disallow_untyped_defs = false

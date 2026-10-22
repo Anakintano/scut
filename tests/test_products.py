@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from scut import cli, clock, extend, products, wrap
+from scut import cli, clock, extend, host, products, wrap
 from scut import config as config_mod
 from scut import tasks as tasks_mod
 from scut.submit import common, local
@@ -405,6 +405,10 @@ def test_extend_refuses_new_arms_unless_allowed(tmp_path, capsys):
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    host.has_slurm(),
+    reason="`scut submit --local` in a subprocess, which is refused on a Slurm host",
+)
 def test_collect_is_safe_while_running_and_idempotent(tmp_path, capsys):
     gate = tmp_path / "gate"
     content = tmp_path / "content.txt"
