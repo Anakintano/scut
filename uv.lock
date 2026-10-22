@@ -513,7 +513,6 @@ name = "scut-cli"
 source = { editable = "." }
 dependencies = [
     { name = "loguru" },
-    { name = "simple-slurm" },
     { name = "submitit" },
 ]
 
@@ -529,7 +528,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "loguru", specifier = ">=0.7" },
-    { name = "simple-slurm", directory = "vendor/simple_slurm" },
     { name = "submitit", specifier = ">=1.5" },
 ]
 
@@ -541,11 +539,6 @@ dev = [
     { name = "pytest", specifier = ">=9" },
     { name = "ruff", specifier = ">=0.13" },
 ]
-
-[[package]]
-name = "simple-slurm"
-version = "0.3.6"
-source = { directory = "vendor/simple_slurm" }
 
 [[package]]
 name = "submitit"

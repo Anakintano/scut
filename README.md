@@ -320,3 +320,7 @@ uv sync && uv run pytest    # 82 tests, ~14 s
 SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
                                                 # manager (creates and removes timers), ~35 s
 ```
+
+## License
+
+MIT; see [LICENSE](LICENSE).

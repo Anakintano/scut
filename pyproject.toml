@@ -3,10 +3,11 @@ name = "scut-cli"
 dynamic = ["version"]             # from git tags via hatch-vcs; see CONTRIBUTING.md
 description = "A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"
 requires-python = ">=3.11"          # tomllib
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "loguru>=0.7",
     "submitit>=1.5",
-    "simple-slurm>=0.3",
 ]
 
 [project.scripts]
@@ -23,7 +24,7 @@ dev = [
 # Exact versions live in uv.lock; the floors above are only for humans.
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling>=1.27", "hatch-vcs"]   # 1.27: PEP 639 `license`
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
@@ -40,10 +41,6 @@ packages = ["src/scut"]
 # Rebuild a local (non-editable) install when the commit or tags move, not just
 # when pyproject.toml does -- otherwise the cached wheel keeps the old version.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
-
-[tool.uv.sources]
-# Vendored fork until the job-array squeue fix lands upstream; clone with --recursive.
-simple-slurm = { path = "vendor/simple_slurm" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

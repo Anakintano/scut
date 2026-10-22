@@ -275,7 +275,7 @@ def test_wrapper_is_stdlib_only():
     """It runs under a *system* python3 on the compute node, so a third-party
     import here would silently couple the batch job to scut's environment."""
     src = (Path(__file__).parent.parent / "src" / "scut" / "wrap.py").read_text()
-    third_party = ("loguru", "submitit", "simple_slurm", "numpy", "pandas")
+    third_party = ("loguru", "submitit", "numpy", "pandas")
     for name in third_party:
         assert f"import {name}" not in src, f"wrap.py imports {name}"
 
