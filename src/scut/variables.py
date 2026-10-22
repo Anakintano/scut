@@ -32,7 +32,7 @@ from typing import Any
 
 from loguru import logger
 
-from .config import die
+from .config import ScutError
 
 STORE_DIR = ".scut"
 STORE_FILE = "variables.toml"
@@ -56,7 +56,7 @@ def _read_all(path: Path) -> dict[str, Any]:
     try:
         return tomllib.loads(path.read_text())
     except tomllib.TOMLDecodeError as e:
-        die(f"{path} is not valid TOML ({e}) — fix or delete it")
+        raise ScutError(f"{path} is not valid TOML ({e}) — fix or delete it") from e
 
 
 def load_stored(config_path: Path) -> dict[str, str]:

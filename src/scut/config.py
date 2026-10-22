@@ -25,7 +25,7 @@ import string
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 from loguru import logger
 
@@ -42,19 +42,14 @@ class ScutError(Exception):
     """
 
 
-def die(message: str) -> NoReturn:
-    """Shorthand for ``raise ScutError(message)``."""
-    raise ScutError(message)
-
-
 def parse_defines(raw_defines: list[str]) -> dict[str, str]:
     variables = {}
     for item in raw_defines:
         if "=" not in item:
-            die(f"-D{item!r} is not in KEY=VALUE form")
+            raise ScutError(f"-D{item!r} is not in KEY=VALUE form")
         key, _, value = item.partition("=")
         if not value:
-            die(
+            raise ScutError(
                 f"-D{key} was given an empty value — "
                 f"if this came from an unset shell variable, that's the bug to fix"
             )
@@ -78,11 +73,11 @@ def substitute(raw_toml: str, variables: dict[str, str], config_path: Path) -> s
         return template.substitute(**{**passthrough, **variables})
     except KeyError as e:
         missing = e.args[0]
-        die(
+        raise ScutError(
             f"{config_path} references ${{{missing}}}, but no -D{missing}=... was "
             f"supplied, no [factors] entry declares it, and it is not one of "
             f"the per-task placeholders {TASK_PLACEHOLDERS}"
-        )
+        ) from None
 
 
 #: Resolved per task in `tasks.py`, not per config: the input file, its kind
@@ -211,7 +206,7 @@ def load(
             sources.update(dict.fromkeys(prompted, "prompt"))
             missing = []
     if missing:
-        die(
+        raise ScutError(
             f"{config_path} references variable(s) with no value: "
             + ", ".join(f"${{{n}}} (line {referenced[n]})" for n in missing)
             + "\nsupply "
@@ -227,7 +222,7 @@ def load(
     # and its value would replace every level.  Refuse rather than run that.
     shadowed = sorted(set(variables) & set(cfg.factors))
     if shadowed:
-        die(
+        raise ScutError(
             f"{shadowed} are [factors] in {config_path} but were also given a value "
             f"({', '.join(sources[n] for n in shadowed)}) — that would replace every "
             f"level; declare factors as plain `name = [...]` lines under [factors]"
@@ -242,20 +237,20 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
     """The one place a ``tomllib`` dict becomes a `Config`; dies if it can't."""
     for key in REQUIRED_SECTIONS:
         if key not in cfg:
-            die(f"{config_path} has no {key!r} — required")
+            raise ScutError(f"{config_path} has no {key!r} — required")
 
     for pname, pcfg in cfg["program"].items():
         legacy = "binary" in pcfg or "arguments" in pcfg
         current = "command" in pcfg
         if legacy and current:
-            die(
+            raise ScutError(
                 f"[program.{pname}] mixes the current schema (`command`) with the "
                 f"legacy one (`binary`/`arguments`) — pick one"
             )
         if not legacy and not current:
-            die(f"[program.{pname}] has neither `command` nor `binary`/`arguments`")
+            raise ScutError(f"[program.{pname}] has neither `command` nor `binary`/`arguments`")
         if current and not isinstance(pcfg["command"], list):
-            die(
+            raise ScutError(
                 f"[program.{pname}].command must be a list of tokens, not a string — "
                 f"scut never runs anything through a shell"
             )
@@ -264,12 +259,12 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
             isinstance(p, str) and p and not Path(p).is_absolute() and ".." not in Path(p).parts
             for p in products
         ):
-            die(
+            raise ScutError(
                 f"[program.{pname}].products must be a list of file names relative "
                 f"to the run dir (no absolute paths, no `..`)"
             )
         if legacy and products:
-            die(
+            raise ScutError(
                 f"[program.{pname}] declares `products` with the legacy schema; scut "
                 f"does not run that wrapper, so it cannot check them — use `command`"
             )
@@ -282,7 +277,7 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
 
     for fname, levels in cfg.get("factors", {}).items():
         if not isinstance(levels, list) or not levels:
-            die(f"[factors].{fname} must be a non-empty list of levels")
+            raise ScutError(f"[factors].{fname} must be a non-empty list of levels")
 
     return Config(
         experiment_root=cfg["experiment_root"],
@@ -330,7 +325,7 @@ def program_spec(pcfg: dict[str, Any]) -> ProgramSpec:
 class Refusal(Exception):  # noqa: N818 -- a refusal is not an error; see docstring
     """A request scut will not carry out, with what to do instead.
 
-    Raised rather than ``die``-d so that ``--json`` callers get the remedy as a
+    Separate from `ScutError` so that ``--json`` callers get the remedy as a
     field instead of having to scrape it from a log line.
     """
 

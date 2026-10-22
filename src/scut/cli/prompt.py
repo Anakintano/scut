@@ -17,7 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Literal, Self
 
-from scut.config import CannotAsk, die
+from scut.config import CannotAsk, ScutError
 from scut.variables import normalise
 
 
@@ -86,7 +86,7 @@ def ask(
                     raw = read(f"{on}${{{name}}}{off}{hint}: ").strip()
                 except (EOFError, KeyboardInterrupt):
                     print(file=sys.stderr)
-                    die("aborted at the prompt; nothing was stored")
+                    raise ScutError("aborted at the prompt; nothing was stored") from None
                 if raw:
                     break
                 print(f"  ${{{name}}} cannot be empty", file=sys.stderr)

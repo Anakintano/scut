@@ -38,7 +38,7 @@ from typing import Any
 
 from loguru import logger
 
-from .config import Refusal, die
+from .config import Refusal, ScutError
 from .model import Config, Task, TasksFile, WrapperInvocation
 
 WILDCARD = "*?["
@@ -76,7 +76,7 @@ def expand_input_args(raw_args: list[str]) -> Iterator[tuple[str, str, Path]]:
     kind = raw_args[0]
     pattern = next((a[len("path|") :] for a in raw_args[1:] if a.startswith("path|")), None)
     if pattern is None:
-        die(f"Arguments {raw_args} do not have any path segments")
+        raise ScutError(f"Arguments {raw_args} do not have any path segments")
     # glob.glob, not Path.glob: the pattern is the user's, and may be absolute.
     matches = sorted(glob.glob(pattern, recursive=True))  # noqa: PTH207 -- see above
     logger.debug(f"pattern {pattern!r} matched {len(matches)} file(s)")
@@ -109,10 +109,10 @@ def _resolve(tokens: list[str], values: dict[str, Any]) -> list[str]:
         try:
             out.append(string.Template(tok).substitute(**values))
         except KeyError as e:
-            die(
+            raise ScutError(
                 f"command token {tok!r} references ${{{e.args[0]}}}, which is neither "
                 f"a factor nor an input placeholder"
-            )
+            ) from None
     return out
 
 
@@ -141,7 +141,7 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
                     slug = variant_slug(combo)
                     task_id = "/".join(x for x in (pname, slug, iname, str(name)) if x)
                     if task_id in claimed_by:
-                        die(
+                        raise ScutError(
                             f"task id {task_id!r} is claimed by two inputs:\n"
                             f"  {claimed_by[task_id]}\n  {fpath}\n"
                             f"run names must be unique; narrow the fixed prefix of the "
@@ -181,7 +181,7 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
                     tasks.append(task)
 
     if not tasks:
-        die("expansion produced 0 tasks — check your -D values and glob patterns")
+        raise ScutError("expansion produced 0 tasks — check your -D values and glob patterns")
     return tasks, len(programs) * len(combos)
 
 

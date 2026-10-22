@@ -19,7 +19,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from .config import die
+from .config import ScutError
 from .model import Task
 
 FIELDS = ["JobID", "NodeList", "State", "Elapsed"]
@@ -48,9 +48,11 @@ def query_sacct(job_ids: list[str]) -> str:
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except FileNotFoundError:
-        die("sacct not found — run this on a login node, or pass --sacct-file")
+        raise ScutError(
+            "sacct not found — run this on a login node, or pass --sacct-file"
+        ) from None
     if r.returncode != 0:
-        die(f"sacct failed ({r.returncode}): {r.stderr.strip()}")
+        raise ScutError(f"sacct failed ({r.returncode}): {r.stderr.strip()}")
     return r.stdout
 
 
@@ -77,7 +79,7 @@ def collect(tasks_path: Path, output: Path | None = None, sacct_file: Path | Non
     tasks: list[Task] = json.loads(tasks_path.read_text())["tasks"]
     submitted = [t for t in tasks if t.get("slurm_job_id")]
     if not submitted:
-        die("no task in this tasks.json has a slurm_job_id — nothing was submitted yet")
+        raise ScutError("no task in this tasks.json has a slurm_job_id — nothing was submitted yet")
 
     text = sacct_file.read_text() if sacct_file else query_sacct(base_job_ids(submitted))
     acct = parse_sacct(text)

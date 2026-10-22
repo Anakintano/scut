@@ -26,7 +26,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from scut.config import Refusal, die
+from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, TasksFile, WrapperInvocation
 from scut.products import reconcile
 from scut.tasks import task_argv
@@ -56,7 +56,7 @@ def get_submit_quota() -> int | None:
             except ValueError:
                 continue
     except FileNotFoundError:
-        die("sacctmgr not found; please check your Slurm configuration")
+        raise ScutError("sacctmgr not found; please check your Slurm configuration") from None
     return None
 
 
@@ -88,9 +88,9 @@ def current_submitted_count() -> int:
             check=True,
         ).stdout
     except FileNotFoundError:
-        die("squeue not found; please check your Slurm configuration")
+        raise ScutError("squeue not found; please check your Slurm configuration") from None
     except subprocess.CalledProcessError as e:
-        die(f"squeue failed: {e.stderr.strip()}")
+        raise ScutError(f"squeue failed: {e.stderr.strip()}") from e
     return sum(_array_task_count(j) for j in out.split())
 
 

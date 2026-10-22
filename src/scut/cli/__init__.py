@@ -36,7 +36,7 @@ from loguru import logger
 from scut import __version__, clock, config, host, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
-from scut.config import Refusal, ScutError, die
+from scut.config import Refusal, ScutError
 from scut.model import TasksFile, WrapperInvocation
 from scut.submit import local, slurm
 from scut.systemd import DEFAULT_GRACE
@@ -62,7 +62,7 @@ def _default_tasks_path(explicit: str | Path | None) -> Path:
     ):
         if candidate.exists():
             return candidate
-    die(
+    raise ScutError(
         "no tasks.json given and none found at experiments/latest/tasks.json — "
         "pass the path explicitly, or run `scut build` first"
     )
@@ -205,7 +205,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
     idx = args.index if args.index is not None else 0
     if not 0 <= idx < len(task_list):
-        die(f"--index {idx} out of range (0..{len(task_list) - 1})")
+        raise ScutError(f"--index {idx} out of range (0..{len(task_list) - 1})")
     t = task_list[idx]
     print(f"\n  task {idx}: {t['id']}")
     print(f"    run_dir   {t['run_dir']}")
