@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from scut import cli, variables
+from scut.cli import prompt
 
 CONFIG = """
 experiment_root = "${root}/experiments"
@@ -50,7 +51,7 @@ class Answers:
 
     def __init__(self, monkeypatch, *answers):
         self.answers, self.prompts = list(answers), []
-        monkeypatch.setattr(variables, "interactive_available", lambda: True)
+        monkeypatch.setattr(prompt, "available", lambda: True)
         monkeypatch.setattr("builtins.input", self)
 
     def __call__(self, prompt=""):
@@ -72,20 +73,20 @@ def stored(cfg: Path) -> dict:
 
 def test_emphasise_marks_only_that_name():
     line = '$data ${data}/x ${database} $$data ${datum}'
-    assert variables.emphasise(line, "data", "<", ">") == \
+    assert prompt.emphasise(line, "data", "<", ">") == \
         '<$data> <${data}>/x ${database} $$data ${datum}'
 
 
 def test_prompt_is_bold_on_a_terminal(project, monkeypatch):
     tmp, cfg = project
-    monkeypatch.setattr(variables, "style_enabled", lambda: True)
+    monkeypatch.setattr(prompt, "style_enabled", lambda: True)
     ans = Answers(monkeypatch, str(tmp / "data"), "hello")
     build(cfg, f"-Droot={tmp}")
     # The \001..\002 fences around the codes are readline's, never printed.
-    prompt = ans.prompts[0].replace("\001", "").replace("\002", "")
-    b, r = variables.BOLD, variables.RESET
-    assert prompt.startswith(f"{b}${{data}}{r}  (sweep.toml:5: ")
-    assert f'"path|{b}${{data}}{r}/**/*.dzn"' in prompt
+    shown = ans.prompts[0].replace("\001", "").replace("\002", "")
+    b, r = prompt.BOLD, prompt.RESET
+    assert shown.startswith(f"{b}${{data}}{r}  (sweep.toml:5: ")
+    assert f'"path|{b}${{data}}{r}/**/*.dzn"' in shown
 
 
 def test_prompts_in_file_order_and_stores_only_typed_values(project, monkeypatch):
@@ -167,7 +168,7 @@ def test_a_failed_build_stores_nothing(project, monkeypatch):
 
 def test_eof_at_prompt_aborts_and_stores_nothing(project, monkeypatch):
     tmp, cfg = project
-    monkeypatch.setattr(variables, "interactive_available", lambda: True)
+    monkeypatch.setattr(prompt, "available", lambda: True)
 
     def eof(prompt=""):
         raise EOFError
@@ -247,11 +248,11 @@ def test_a_value_for_a_factor_is_refused(project, monkeypatch):
 def test_completion_keeps_slashes_and_marks_directories(tmp_path):
     (tmp_path / "inputs" / "setA").mkdir(parents=True)
     (tmp_path / "inputs" / "setB.txt").write_text("")
-    got = variables.complete_path(f"{tmp_path}/inputs/se")
+    got = prompt.complete_path(f"{tmp_path}/inputs/se")
     assert got == [f"{tmp_path}/inputs/setA/", f"{tmp_path}/inputs/setB.txt"]
 
 
 def test_completion_preserves_a_typed_tilde(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "proj").mkdir()
-    assert variables.complete_path("~/pr") == ["~/proj/"]
+    assert prompt.complete_path("~/pr") == ["~/proj/"]

@@ -29,12 +29,13 @@ from pathlib import Path
 
 from loguru import logger
 
-from . import __version__, clock, config, nodes, version
-from . import tasks as tasks_mod
-from . import variables as variables_mod
-from .config import Refusal, die
-from .submit import local, slurm
-from .systemd import DEFAULT_GRACE
+from .. import __version__, clock, config, nodes, version
+from .. import tasks as tasks_mod
+from .. import variables as variables_mod
+from ..config import Refusal, die
+from ..submit import local, slurm
+from ..systemd import DEFAULT_GRACE
+from . import prompt
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -61,7 +62,7 @@ def _source_commit() -> str | None:
     ground truth for what code built a campaign.  An installed (non-editable)
     scut is not a work tree, and its ``__version__`` is already exact.
     """
-    pkg = Path(__file__).resolve().parent
+    pkg = Path(__file__).resolve().parent.parent      # src/scut, not src/scut/cli
 
     def git(*argv: str) -> str | None:
         try:
@@ -81,10 +82,10 @@ def _source_commit() -> str | None:
 
 def cmd_build(args) -> int:
     cfg, variables, sources, prompted = config.load(
-        args.config, args.defines, interactive=not args.no_input,
+        args.config, args.defines, ask=None if args.no_input else prompt.ask,
         forget=True if args.reprompt else tuple(args.forget))
     if args.extend:
-        from . import extend
+        from .. import extend
         result = extend.extend(args.extend, cfg, variables, args.config,
                                variable_sources=sources,
                                allow_new_arms=args.allow_new_arms)
@@ -235,7 +236,7 @@ def _run_local_now(args, tasks_path: Path) -> int:
 
 
 def _schedule_local(args, tasks_path: Path) -> int:
-    from . import systemd
+    from .. import systemd
     jobs = args.jobs or 1
     at = clock.parse_when(args.at)
     # A relative or HH:MM --until counts from the start, not from now.
@@ -276,7 +277,7 @@ def _print_schedule(info: dict) -> None:
 
 
 def cmd_schedule_list(args) -> int:
-    from . import systemd
+    from .. import systemd
     path = Path(args.tasks_path) if args.tasks_path else None
     found = systemd.list_schedules(path)
     if args.json:
@@ -293,7 +294,7 @@ def cmd_schedule_list(args) -> int:
 
 
 def cmd_schedule_cancel(args) -> int:
-    from . import systemd
+    from .. import systemd
     if bool(args.ids) == args.finished:
         raise Refusal("give either schedule IDs or --finished, not both or neither")
     removed = systemd.cancel(args.ids, finished=args.finished, stop=args.stop)
@@ -305,7 +306,7 @@ def cmd_schedule_cancel(args) -> int:
 
 
 def cmd_agent_help(args) -> int:
-    from . import agent_help
+    from .. import agent_help
     if args.install_skill:
         path = agent_help.install_skill()
         if args.json:
@@ -327,7 +328,7 @@ def cmd_status(args) -> int:
 
 
 def cmd_collect(args) -> int:
-    from . import products
+    from .. import products
     result = products.collect(_default_tasks_path(args.tasks_path), into=args.into,
                               product=args.product, suffix=args.suffix,
                               link=args.link, replace=args.replace)
@@ -348,7 +349,7 @@ def cmd_nodes(args) -> int:
 
 def cmd_run(args) -> int:
     """Run one command under the wrapper, by hand.  Debugging aid."""
-    from . import wrap
+    from .. import wrap
     argv = ["run"]
     if args.parser:
         argv += ["--parser", args.parser]
@@ -364,7 +365,7 @@ def cmd_run(args) -> int:
 
 
 def cmd_replay(args) -> int:
-    from . import wrap
+    from .. import wrap
     argv = ["replay", "--parser", args.parser]
     argv += ["--root", args.root] if args.root else ["--run-dir", args.run_dir]
     return wrap.main(argv)
@@ -467,7 +468,7 @@ def _add_status_parser(sub) -> None:
 
 
 def _add_collect_parser(sub) -> None:
-    from .products import LINK_MODES
+    from ..products import LINK_MODES
     c = sub.add_parser("collect", help="place every produced task's product in one "
                                        "directory, uniquely named")
     c.add_argument("tasks_path", nargs="?")
@@ -549,6 +550,3 @@ def main(argv=None) -> int:
             logger.error(r.message + (f"\n  -> {r.remedy}" if r.remedy else ""))
         return 1
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

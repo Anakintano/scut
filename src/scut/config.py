@@ -119,16 +119,22 @@ def _declared_factor_names(raw_toml: str) -> list[str]:
     return names
 
 
-def load(config_path: Path, defines: list[str], *, interactive: bool = False,
-         forget: tuple[str, ...] | bool = (), input_fn=None
+class CannotAsk(Exception):
+    """Raised by an `ask` callback that cannot reach anyone; says why."""
+
+
+def load(config_path: Path, defines: list[str], *, ask=None,
+         forget: tuple[str, ...] | bool = ()
          ) -> tuple[dict, dict, dict, dict]:
     """-> (config dict, the variables that produced it, where each came from,
-    the values typed at the prompt this time -- for the caller to store once
-    the build has succeeded).
+    the values `ask` supplied this time -- for the caller to store once the
+    build has succeeded).
 
-    Each variable is resolved ``-D`` -> stored -> prompt -> error; see
-    `scut.variables`.  `forget` is a set of stored names to ignore, or True for
-    all of them.
+    Each variable is resolved ``-D`` -> stored -> `ask` -> error; see
+    `scut.variables`.  `ask(names, context)` gets the missing names in file
+    order and, per name, (``file:line``, that line) where it is first used; it
+    returns a value for every name, or raises `CannotAsk`.  `forget` is a set of
+    stored names to ignore, or True for all of them.
     """
     from . import variables as vars_mod
 
@@ -161,19 +167,24 @@ def load(config_path: Path, defines: list[str], *, interactive: bool = False,
 
     prompted: dict[str, str] = {}
     missing = missing_names(raw, variables)
-    if missing and interactive and vars_mod.interactive_available():
+    why_not = None
+    if missing and ask is not None:
         lines = raw.splitlines()
         context = {n: (f"{config_path.name}:{referenced[n]}",
                        lines[referenced[n] - 1].strip()) for n in missing}
-        prompted = vars_mod.prompt_for(missing, context, input_fn=input_fn)
-        variables.update(prompted)
-        sources.update({k: "prompt" for k in prompted})
-    elif missing:
+        try:
+            prompted = ask(missing, context)
+        except CannotAsk as e:
+            why_not = str(e)
+        else:
+            variables.update(prompted)
+            sources.update({k: "prompt" for k in prompted})
+            missing = []
+    if missing:
         die(f"{config_path} references variable(s) with no value: "
             + ", ".join(f"${{{n}}} (line {referenced[n]})" for n in missing)
             + "\nsupply " + " ".join(f"-D{n}=..." for n in missing)
-            + (" (not prompting: stdin/stdout is not a terminal)" if interactive
-               else ""))
+            + (f" ({why_not})" if why_not else ""))
 
     cfg = tomllib.loads(substitute(raw, variables, config_path))
     validate(cfg, config_path)
