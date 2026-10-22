@@ -34,6 +34,10 @@ def main():
     a = p.parse_args()
 
     def on_term(signum, _frame):
+        # SIGTERM comes twice under the local runner (to the process group, and
+        # forwarded by the wrapper); a re-entered handler would interleave its
+        # line with this one's and corrupt the event.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         evt({"type": "terminated", "signal": signum})
         sys.exit(143)
 

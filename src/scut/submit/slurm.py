@@ -30,7 +30,7 @@ from scut.model import TasksFile, WrapperInvocation
 from scut.products import reconcile
 from scut.tasks import task_argv
 
-from .common import LOCKED, pending_tasks, persist, start_one, task_lock
+from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_one, task_lock
 
 CHUNK = 1000  # per-sbatch-array cap (MaxArraySize), not a per-run cap
 FALLBACK_QUOTA = 500
@@ -123,6 +123,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     if not remaining:
         logger.info("nothing submitted this run (no pending tasks)")
         return 0
+    check_wrapper_python(data, remaining)
 
     quota = get_submit_quota()
     if quota is None:

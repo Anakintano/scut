@@ -54,6 +54,8 @@ class WrapperInvocation(TypedDict):
 
     wrapper_python: str
     wrapper_path: str
+    #: ``major.minor.micro`` of `wrapper_python`, probed at build time.
+    wrapper_python_version: NotRequired[str]
 
 
 class SlurmSpec(TypedDict, total=False):
@@ -98,7 +100,6 @@ class TasksFile(TypedDict):
     scut_version: NotRequired[str]
     # `git describe` of an editable checkout; None for an installed scut.
     scut_source: NotRequired[str | None]
-    # The wrapper interpreter's version, probed at build time.
     wrapper_python_version: NotRequired[str]
     variables: NotRequired[dict[str, str]]
     variable_sources: NotRequired[dict[str, str]]

@@ -351,10 +351,12 @@ Extracted from a working four-script harness; private while the papers it suppor
 flight, public after.
 
 ```bash
-uv sync && uv run pytest    # 82 tests, ~14 s
+scripts/check               # lint, format, types, tests + coverage: what CI runs, ~30 s
 SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
                                                 # manager (creates and removes timers), ~35 s
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules the checks enforce.
 
 ## License
 

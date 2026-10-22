@@ -30,6 +30,7 @@ import itertools
 import json
 import os
 import string
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -37,7 +38,7 @@ from typing import Any
 
 from loguru import logger
 
-from .config import die
+from .config import Refusal, die
 from .model import Config, Task, TasksFile, WrapperInvocation
 
 WILDCARD = "*?["
@@ -184,6 +185,11 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
     return tasks, len(programs) * len(combos)
 
 
+#: The oldest Python the wrapper (and so every parser) supports.  DelftBlue's
+#: system python3 is 3.6; a `module load`-ed one is expected first on PATH.
+WRAPPER_FLOOR = (3, 9)
+
+
 def wrapper_invocation() -> WrapperInvocation:
     """How the array will start the wrapper, resolved once at build time.
 
@@ -194,10 +200,43 @@ def wrapper_invocation() -> WrapperInvocation:
     ``tasks.json`` records which interpreter and which wrapper file a campaign
     actually used.
     """
+    python = _system_python3()
     return {
-        "wrapper_python": _system_python3(),
+        "wrapper_python": python,
         "wrapper_path": str(Path(__file__).with_name("wrap.py")),
+        "wrapper_python_version": ".".join(map(str, probe_python(python))),
     }
+
+
+def probe_python(python: str) -> tuple[int, ...]:
+    """`python`'s version; refuses one the wrapper cannot run under.
+
+    Checked at build time because the alternative is finding out on the
+    compute node, as every task of the array failing at once.
+    """
+    remedy = (
+        f"put a Python >= {'.'.join(map(str, WRAPPER_FLOOR))} first on PATH before "
+        f"`scut build`, e.g. `module load python` on a cluster"
+    )
+    try:
+        r = subprocess.run(
+            [python, "-c", "import sys; print(*sys.version_info[:3])"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        version = tuple(int(x) for x in r.stdout.split())
+    except (OSError, ValueError):
+        version = ()
+    if not version:
+        raise Refusal(f"could not run {python} to check its version", remedy)
+    if version < WRAPPER_FLOOR:
+        raise Refusal(
+            f"{python} is Python {'.'.join(map(str, version))}, which the wrapper "
+            f"(and your parser) cannot run under",
+            remedy,
+        )
+    return version
 
 
 def _system_python3() -> str:

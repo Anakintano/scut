@@ -1,0 +1,115 @@
+"""The wrapper under the oldest Python it supports, without scut's environment.
+
+That is how a compute node runs it: its own ``python3``, nothing installed.
+The interpreter is ``$SCUT_FLOOR_PYTHON`` (CI's wrapper-floor job sets it), or
+whatever ``uv python find`` reports for the floor; skipped if neither exists.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scut.tasks import WRAPPER_FLOOR
+
+SRC = Path(__file__).resolve().parent.parent / "src" / "scut"
+FLOOR = ".".join(map(str, WRAPPER_FLOOR))
+
+
+def _floor_python() -> str | None:
+    if os.environ.get("SCUT_FLOOR_PYTHON"):
+        return os.environ["SCUT_FLOOR_PYTHON"]
+    if shutil.which("uv") is None:
+        return None
+    r = subprocess.run(
+        ["uv", "python", "find", "--no-project", FLOOR],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+@pytest.fixture(scope="module")
+def floor_python() -> str:
+    python = _floor_python()
+    if python is None:
+        pytest.skip(f"no Python {FLOOR} (set SCUT_FLOOR_PYTHON, or `uv python install {FLOOR}`)")
+    version = subprocess.run(
+        [python, "-c", "import sys; print(*sys.version_info[:2])"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert tuple(map(int, version)) == WRAPPER_FLOOR, f"{python} is not Python {FLOOR}"
+    return python
+
+
+def test_wrapper_runs_under_the_floor_python(floor_python, tmp_path):
+    """A full run: the stock parser, a product, the outcome sentinel."""
+    program = (
+        "import sys, pathlib; "
+        'print(\'2026-01-01 00:00:00.000 | DEBUG    | | EVT {"type": "result"}\', '
+        "file=sys.stderr); "
+        "pathlib.Path('out.txt').write_text('x')"
+    )
+    run_dir = tmp_path / "run"
+    r = subprocess.run(
+        [
+            floor_python,
+            "-I",  # nothing from the environment: no PYTHONPATH, no user site
+            str(SRC / "wrap.py"),
+            "run",
+            "--parser",
+            str(SRC / "parsers" / "loguru_evt.py"),
+            "--redir",
+            "--output-envs",
+            "--run-dir",
+            str(run_dir),
+            "--product",
+            "out.txt",
+            "--",
+            sys.executable,
+            "-c",
+            f"import os; os.chdir({str(run_dir)!r}); {program}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    [events_file] = (run_dir / "events").glob("*.jsonl")
+    events = [json.loads(line) for line in events_file.read_text().splitlines()]
+    assert any(e.get("type") == "result" for e in events), events
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert outcome["produced"] is True
+
+
+def test_replay_runs_under_the_floor_python(floor_python, tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    (run_dir / "stderr").write_text("2026-01-01 00:00:00.000 | WARNING  | something odd\n")
+    r = subprocess.run(
+        [
+            floor_python,
+            "-I",
+            str(SRC / "wrap.py"),
+            "replay",
+            "--parser",
+            str(SRC / "parsers" / "loguru_evt.py"),
+            "--run-dir",
+            str(run_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r.returncode == 0, r.stderr
+    [events_file] = (run_dir / "events").glob("*.jsonl")
+    assert '"level": "WARNING"' in events_file.read_text()

@@ -48,12 +48,13 @@ from typing import Any
 from loguru import logger
 
 from scut import clock
+from scut.config import Refusal
 from scut.model import Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
 from scut.tasks import task_argv
 
 from . import outcome
-from .common import LOCKED, pending_tasks, persist, start_one, task_lock
+from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_one, task_lock
 
 KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL for a local run
 REAP_GRACE = 5  # seconds past the SIGKILL to wait for a group to be gone
@@ -132,6 +133,12 @@ def run_local(
             "wrapper_path": data["wrapper_path"],
         }
         remaining = pending_tasks(data, limit)
+        try:
+            check_wrapper_python(data, remaining)
+        except Refusal as r:
+            if out_file:  # so `schedule list` says why, rather than `missed`
+                outcome.write(out_file, {**summary, "outcome": "failed", "error": r.message})
+            raise
         if out_file:
             outcome.write(out_file, {**summary, "outcome": "running"})
 

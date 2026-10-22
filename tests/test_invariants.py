@@ -272,7 +272,7 @@ def test_killed_run_keeps_its_events(tmp_path):
     events = run_dir / "events"
     while time.time() < deadline:
         files = list(events.glob("*.jsonl")) if events.exists() else []
-        if files and sum(1 for _ in files[0].open()) >= 3:
+        if files and len(files[0].read_text().splitlines()) >= 3:
             break
         time.sleep(0.2)
 

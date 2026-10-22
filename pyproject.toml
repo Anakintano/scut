@@ -101,7 +101,7 @@ enable_error_code = [
 # top-level; mypy patterns only glob after a dot, hence the list.
 module = [
     "test_golden", "test_invariants", "test_products", "test_schedule",
-    "test_schedule_systemd", "test_submit", "test_toolchain", "test_variables",
+    "test_schedule_systemd", "test_submit", "test_toolchain", "test_variables", "test_wrap_floor",
     "sleeper", "prog",            # tests/fixtures
 ]
 # Tests are checked, but not required to be annotated.
@@ -118,12 +118,13 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = ["systemd: creates real systemd user units (opt-in: SCUT_SYSTEMD_TESTS=1)"]
 addopts = ["-ra"]
+filterwarnings = ["error"]        # a new DeprecationWarning fails the suite
 
 [tool.coverage.run]
 branch = true
 source = ["scut"]
 
 [tool.coverage.report]
-fail_under = 0                    # raised to the measured baseline; only ever goes up
+fail_under = 76                   # measured 76.7% (2026-10-22); only ever goes up
 show_missing = true
 skip_covered = true

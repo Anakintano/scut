@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
 
+from scut.config import Refusal
 from scut.model import Task, TasksFile
 
 LOCKED = 3  # exit code: another scut run holds this task set
@@ -41,6 +42,21 @@ def pending_tasks(data: TasksFile, limit: int | None = None) -> list[Task]:
     """The pending tasks in list order, at most `limit` of them."""
     pending = [t for t in data["tasks"] if t["status"] == "pending"]
     return pending if limit is None else pending[:limit]
+
+
+def check_wrapper_python(data: TasksFile, tasks: list[Task]) -> None:
+    """Refuse when the interpreter recorded at build time is gone.
+
+    A retired software stack would otherwise fail every task in the queue,
+    one by one, instead of once here.  Legacy tasks name their own wrapper.
+    """
+    python = data["wrapper_python"]
+    if any(t.get("wrapped", True) for t in tasks) and not os.access(python, os.X_OK):
+        raise Refusal(
+            f"the wrapper interpreter {python}, recorded when this campaign was "
+            f"built, no longer exists",
+            "`module load` a Python >= 3.9 and rebuild the campaign with `scut build`",
+        )
 
 
 def start_one(

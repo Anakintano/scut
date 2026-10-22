@@ -183,6 +183,8 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         assert proc.stdout is not None  # noqa: S101 -- see above
         assert proc.stderr is not None  # noqa: S101 -- see above
         out_stream, err_stream = proc.stdout, proc.stderr
+        files.callback(out_stream.close)
+        files.callback(err_stream.close)
 
         sel = selectors.DefaultSelector()
         sel.register(out_stream, selectors.EVENT_READ)

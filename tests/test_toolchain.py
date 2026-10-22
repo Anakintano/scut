@@ -6,15 +6,20 @@ so a well-meant manual change fails loudly instead of silently winning.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
 from scut import cli
+from scut import tasks as tasks_mod
+from scut.config import Refusal
+from scut.submit import local, slurm
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -80,3 +85,89 @@ def test_build_records_source_commit(tmp_path):
 
     data = json.loads((tmp_path / "experiments" / "latest" / "tasks.json").read_text())
     assert data["scut_source"].startswith(describe.stdout.strip())
+
+
+def _runtime_imports(path: Path) -> set[str]:
+    """Top-level modules `path` imports at run time (``TYPE_CHECKING`` blocks excluded)."""
+    tree = ast.parse(path.read_text())
+    skip = {
+        id(node)
+        for guard in ast.walk(tree)
+        if isinstance(guard, ast.If) and ast.unparse(guard.test).endswith("TYPE_CHECKING")
+        for stmt in guard.body
+        for node in ast.walk(stmt)
+    }
+    found = set()
+    for node in ast.walk(tree):
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Import):
+            found |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".")[0])
+    return found
+
+
+@pytest.mark.parametrize(
+    "rel", ["src/scut/wrap.py", "src/scut/parsers/loguru_evt.py"], ids=["wrap", "loguru_evt"]
+)
+def test_wrap_is_stdlib_only(rel):
+    """The wrapper and the stock parser run under the compute node's python3,
+    without scut's environment: an import outside the stdlib would fail there."""
+    third_party = _runtime_imports(REPO / rel) - set(sys.stdlib_module_names) - {"__future__"}
+    assert not third_party, f"{rel} imports {sorted(third_party)}; see wrap.py's docstring"
+
+
+def _fake_python(tmp_path: Path, version: str) -> str:
+    exe = tmp_path / "bin" / "python3"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text(f"#!/bin/sh\necho {version}\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def _minimal_campaign(tmp_path: Path) -> Path:
+    (tmp_path / "inputs").mkdir(exist_ok=True)
+    (tmp_path / "inputs" / "a.dzn").write_text("x")
+    cfg = tmp_path / "sweep.toml"
+    cfg.write_text(MINIMAL_CONFIG)
+    return cfg
+
+
+def test_build_records_the_wrapper_python_version(tmp_path):
+    cfg = _minimal_campaign(tmp_path)
+    assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
+    data = json.loads((tmp_path / "experiments" / "latest" / "tasks.json").read_text())
+    probed = subprocess.run(
+        [data["wrapper_python"], "-c", "import platform; print(platform.python_version())"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert data["wrapper_python_version"] == probed.stdout.strip()
+
+
+def test_build_refuses_a_wrapper_python_below_the_floor(tmp_path, monkeypatch, capsys):
+    cfg = _minimal_campaign(tmp_path)
+    monkeypatch.setattr(tasks_mod, "_system_python3", lambda: _fake_python(tmp_path, "3 6 8"))
+    assert cli.main(["build", str(cfg), f"-Droot={tmp_path}", "--json"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert "3.6.8" in out["error"]
+    assert "module load" in out["remedy"]
+    assert not (tmp_path / "experiments" / "latest").exists()
+
+
+def test_submit_refuses_when_the_wrapper_python_is_gone(tmp_path):
+    """A retired software stack: refuse once, instead of failing every task."""
+    cfg = _minimal_campaign(tmp_path)
+    assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
+    tasks = (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
+    data = json.loads(tasks.read_text())
+    data["wrapper_python"] = str(tmp_path / "retired" / "python3")
+    tasks.write_text(json.dumps(data))
+
+    with pytest.raises(Refusal, match="no longer exists"):
+        local.run_local(tasks)
+    with pytest.raises(Refusal, match="no longer exists"):
+        slurm.submit(tasks)
+    assert {t["status"] for t in json.loads(tasks.read_text())["tasks"]} == {"pending"}
