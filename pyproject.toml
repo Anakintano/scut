@@ -48,7 +48,7 @@ target-version = "py311"          # matches requires-python
 
 [tool.ruff.lint]
 # Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
-select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ", "S", "PGH", "PL", "PERF", "PT"]
+select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ", "S", "PGH", "PL", "PERF", "PT", "TID"]
 ignore = [
     "S603", "S607",  # subprocess use is scut's job; shell=True (S602) stays banned
     "PLR2004",       # magic numbers: too noisy for CLI defaults; revisit

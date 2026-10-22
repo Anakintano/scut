@@ -44,9 +44,10 @@ from pathlib import Path
 
 from loguru import logger
 
-from .. import clock
-from ..products import produced_from, read_outcome
-from ..tasks import task_argv
+from scut import clock
+from scut.products import produced_from, read_outcome
+from scut.tasks import task_argv
+
 from . import outcome
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 

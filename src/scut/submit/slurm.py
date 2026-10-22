@@ -25,9 +25,10 @@ from pathlib import Path
 
 from loguru import logger
 
-from ..config import die
-from ..products import reconcile
-from ..tasks import task_argv
+from scut.config import die
+from scut.products import reconcile
+from scut.tasks import task_argv
+
 from .common import LOCKED, pending_tasks, persist, start_one, task_lock
 
 CHUNK = 1000  # per-sbatch-array cap (MaxArraySize), not a per-run cap

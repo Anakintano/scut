@@ -30,12 +30,13 @@ from pathlib import Path
 
 from loguru import logger
 
-from .. import __version__, clock, config, nodes, version
-from .. import tasks as tasks_mod
-from .. import variables as variables_mod
-from ..config import Refusal, die
-from ..submit import local, slurm
-from ..systemd import DEFAULT_GRACE
+from scut import __version__, clock, config, nodes, version
+from scut import tasks as tasks_mod
+from scut import variables as variables_mod
+from scut.config import Refusal, die
+from scut.submit import local, slurm
+from scut.systemd import DEFAULT_GRACE
+
 from . import prompt
 
 
@@ -95,7 +96,7 @@ def cmd_build(args) -> int:
         forget=True if args.reprompt else tuple(args.forget),
     )
     if args.extend:
-        from .. import extend
+        from scut import extend
 
         result = extend.extend(
             args.extend,
@@ -272,7 +273,7 @@ def _run_local_now(args, tasks_path: Path) -> int:
 
 
 def _schedule_local(args, tasks_path: Path) -> int:
-    from .. import systemd
+    from scut import systemd
 
     jobs = args.jobs or 1
     at = clock.parse_when(args.at)
@@ -314,7 +315,7 @@ def _print_schedule(info: dict) -> None:
 
 
 def cmd_schedule_list(args) -> int:
-    from .. import systemd
+    from scut import systemd
 
     path = Path(args.tasks_path) if args.tasks_path else None
     found = systemd.list_schedules(path)
@@ -332,7 +333,7 @@ def cmd_schedule_list(args) -> int:
 
 
 def cmd_schedule_cancel(args) -> int:
-    from .. import systemd
+    from scut import systemd
 
     if bool(args.ids) == args.finished:
         raise Refusal("give either schedule IDs or --finished, not both or neither")
@@ -345,7 +346,7 @@ def cmd_schedule_cancel(args) -> int:
 
 
 def cmd_agent_help(args) -> int:
-    from .. import agent_help
+    from scut import agent_help
 
     if args.install_skill:
         path = agent_help.install_skill()
@@ -368,7 +369,7 @@ def cmd_status(args) -> int:
 
 
 def cmd_collect(args) -> int:
-    from .. import products
+    from scut import products
 
     result = products.collect(
         _default_tasks_path(args.tasks_path),
@@ -398,7 +399,7 @@ def cmd_nodes(args) -> int:
 
 def cmd_run(args) -> int:
     """Run one command under the wrapper, by hand.  Debugging aid."""
-    from .. import wrap
+    from scut import wrap
 
     argv = ["run"]
     if args.parser:
@@ -415,7 +416,7 @@ def cmd_run(args) -> int:
 
 
 def cmd_replay(args) -> int:
-    from .. import wrap
+    from scut import wrap
 
     argv = ["replay", "--parser", args.parser]
     argv += ["--root", args.root] if args.root else ["--run-dir", args.run_dir]
@@ -559,7 +560,7 @@ def _add_status_parser(sub) -> None:
 
 
 def _add_collect_parser(sub) -> None:
-    from ..products import LINK_MODES
+    from scut.products import LINK_MODES
 
     c = sub.add_parser(
         "collect", help="place every produced task's product in one directory, uniquely named"

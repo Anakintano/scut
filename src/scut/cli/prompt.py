@@ -14,8 +14,8 @@ import string
 import sys
 from pathlib import Path
 
-from ..config import CannotAsk, die
-from ..variables import normalise
+from scut.config import CannotAsk, die
+from scut.variables import normalise
 
 
 def available() -> bool:
