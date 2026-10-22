@@ -48,7 +48,7 @@ target-version = "py311"          # matches requires-python
 
 [tool.ruff.lint]
 # Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
-select = ["E", "F", "I", "W", "UP"]
+select = ["E", "F", "I", "W", "UP", "B"]
 
 [tool.ruff.per-file-target-version]
 "src/scut/wrap.py" = "py39"       # runs under the compute node's python3; see CONTRIBUTING.md

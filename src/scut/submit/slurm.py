@@ -162,7 +162,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
                 jobs = [
                     executor.submit(run_one, task_argv(t, wrapper), t["run_dir"]) for t in chunk
                 ]
-            for t, job in zip(chunk, jobs):
+            for t, job in zip(chunk, jobs, strict=True):
                 t["status"], t["slurm_job_id"] = "submitted", job.job_id
                 logger.debug(f"{t['id']} -> job {job.job_id}")
 

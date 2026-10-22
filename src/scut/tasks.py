@@ -86,7 +86,10 @@ def factor_combinations(factors: dict) -> list[dict]:
     if not factors:
         return [{}]
     names = list(factors)
-    return [dict(zip(names, values)) for values in itertools.product(*(factors[n] for n in names))]
+    return [
+        dict(zip(names, values, strict=True))
+        for values in itertools.product(*(factors[n] for n in names))
+    ]
 
 
 def variant_slug(combo: dict) -> str:
