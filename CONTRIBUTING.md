@@ -1,5 +1,8 @@
 # Contributing to scut
 
+Setting up a checkout is in the README's [Development](README.md#development)
+section; agents start from [AGENTS.md](AGENTS.md).
+
 ## Versions and releases
 
 The version is derived from git by [hatch-vcs](https://pypi.org/project/hatch-vcs/);

@@ -1,0 +1,159 @@
+# AGENTS.md: working *on* scut
+
+This file is for agents changing this repository. An agent *operating* scut on
+someone's experiment needs `scut agent-help` instead (`src/scut/agent_help.md`),
+which is a different document for a different job.
+
+## What scut is
+
+A CLI that turns one experiment config (`sweep.toml`) into a campaign of
+thousands of short, single-CPU tasks, and runs them as Slurm job arrays (or, on
+your own machine, as local processes, optionally at a later time through a
+systemd user timer). It records what ran, where, and with what outcome.
+
+Its users are researchers, mostly students, and so are its reviewers. Every
+change must still be reviewable by **a student who knows Python but not this
+toolchain**. Prefer the plain construct to the clever one, and say *why* in a
+comment when the reason isn't visible in the code.
+
+The `README.md` explains the design for humans; read its "four things it
+refuses to get wrong" before touching `tasks.py`, `submit/` or `wrap.py`.
+
+## Layout
+
+```
+src/scut/
+  cli/__init__.py    argparse, one cmd_* per verb; the only place errors become exit codes
+  cli/prompt.py      asking for missing ${name} values at a terminal
+  config.py          ${} substitution, validation: tomllib dict -> model.Config; ScutError, Refusal
+  model.py           the types: TypedDicts for tasks.json, frozen dataclasses for parsed config
+  tasks.py           config -> ordered task list (the invariants live here); wrapper argv
+  version.py         numbered campaign dirs and the `latest` symlink
+  extend.py          `build --extend`: append new inputs to an existing campaign
+  submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
+  submit/local.py    the local runner: N at a time, deadline, signal handling
+  submit/common.py   the tasks.json lock, atomic persist, starting one wrapper
+  systemd.py         `submit --local --at` and `scut schedule`: user timers
+  host.py            Slurm machine or not, and what that allows
+  products.py        declared products: `produced`, `scut collect`
+  nodes.py           which node ran what, from sacct
+  wrap.py            the per-run wrapper (see constraints)
+  parsers/           the stock parser, loguru_evt
+  events.py          emit_event, for experiment programs to import
+  agent_help.md      the manual for agents *using* scut
+tests/
+  test_invariants.py the README's four invariants, one test each (or more)
+  test_golden.py     a legacy config must expand exactly as the old scripts did
+  test_toolchain.py  checks on the repo itself: versioning, stdlib-only, host rules
+  test_wrap_floor.py the wrapper under a real Python 3.9
+  conftest.py        pins every test to "no Slurm on this machine"
+  fixtures/          sleeper (a test program), products, a legacy config
+docs/specs/          design specs; pedantic-toolchain.md explains the tooling
+```
+
+## Constraints
+
+Each of these is enforced somewhere; the "by" column says where, so a red
+check tells you which one you broke. Do not weaken a check to get past it. If a
+constraint is genuinely in the way, stop and ask.
+
+| Constraint | Why | By |
+|---|---|---|
+| **Tasks are instance-major**, and Slurm chunks are whole per-input blocks | arms of a comparison must share an array and a node pool, or hardware confounds the result | `test_invariants.py` (ordering, chunking) |
+| **Run names are unique by construction** (glob-relative path); a collision is refused | naming by stem once overwrote results silently | `test_invariants.py` (names, collision) |
+| **A rerun never overwrites**: new numbered dir, `latest` repointed | the filesystem listing is the state | `test_invariants.py` (reruns) |
+| **A killed run keeps its data**: events flushed per line, signals forwarded, wrapper never outlives its program | the runs you most need are the ones killed at the wall clock | `test_invariants.py` (killed run, short run) |
+| **`wrap.py` and `parsers/` are stdlib-only and run on Python 3.9** | they run under the compute node's `python3`, without scut installed | `test_toolchain.py`, ruff `per-file-target-version`, `test_wrap_floor.py` |
+| **Nothing runs through a shell**: argv lists only | quoting bugs and injection; configs are token lists for this reason | ruff `S602`/`S604`/`S605`, no ignores |
+| **`tasks.json` changes are additive**: a new field is `NotRequired` in `model.py`, readers default it | campaigns outlive scut versions | `test_golden.py`, `model.TasksFile` |
+| **`submit.slurm.run_one` stays a picklable top-level function** | submitit pickles it to the node | `test_submit.py::test_run_one_is_picklable` |
+| **One way of running per machine**: Slurm host → `submit` only; otherwise `--local` only | login nodes are shared; smoke tests belong in the queue | `host.py`, `cli._check_host`, `test_toolchain.py` |
+| **The version comes from git tags only**: never write a version, never bump, never tag | concurrent branches must not conflict on it | `test_toolchain.py` (dynamic version, no `__version__` literal) |
+| **Refactors don't change behaviour** | users depend on exact outputs | the whole suite; golden and invariant tests above all |
+
+Also keep in mind, though nothing checks them:
+
+- **Read-only commands stay read-only**: `plan`, `status`, `collect`, `nodes` never write
+  `tasks.json`. Only code that holds the lock (`submit/common.task_lock`) persists it.
+- **No new runtime dependencies without asking**, and no validation frameworks
+  (pydantic, attrs, ...): dataclasses and `TypedDict` are the house style.
+- **Docs move with behaviour.** A change visible to users updates the README; a change
+  visible to agents operating scut updates `agent_help.md` (which also changes its hash,
+  so installed skills report themselves stale; that is intended).
+
+## Tools
+
+Use **uv** for everything; never `pip`, never a bare `python` outside the venv.
+
+```bash
+uv sync --locked                 # set up or refresh .venv
+scripts/check                    # the definition of done; run before you say you're done
+uv run --locked pytest tests/test_x.py -k name   # a focused run while iterating
+uv run --locked ruff format      # then ruff check --fix for the fixable lints
+uv run --locked mypy             # strict; config in pyproject.toml
+uv run scut …                    # the CLI from this checkout
+```
+
+- Do not run `SCUT_SYSTEMD_TESTS=1` tests unless asked: they install real
+  systemd user units on the machine.
+- `uv add` / `uv add --dev` for dependencies; never edit `uv.lock` by hand.
+- Do not push, tag, or rewrite pushed history unless asked.
+
+## Conventions
+
+- **Style is ruff's.** Format with `ruff format`; don't argue with it in code. The rule set
+  is explicit in `pyproject.toml`; don't add `ALL` and don't widen ignores.
+- **Suppressions name the rule and the reason**:
+  `# noqa: PTH111 -- Path() would turn ./prog into prog`. A bare `# noqa` or
+  `# type: ignore` fails the build. Prefer fixing over suppressing; for types, narrow
+  (`assert x is not None  # noqa: S101 -- narrowing`) rather than ignore.
+- **Types**: strict mypy over `src/`. `dict[str, Any]` appears only at the `tomllib`
+  boundary in `config.validate`; past it, use `model.Config`/`ProgramSpec`, and for
+  `tasks.json` the `Task`/`TasksFile` TypedDicts. Slurm settings are read through
+  `submit.slurm.slurm_spec`.
+- **Errors**:
+  - `raise ScutError("one line that says what and why")` when scut cannot go on.
+    Inside an `except`, add `from e` if the original adds detail, `from None` if the
+    message already says it all (ruff `B904` insists on one).
+  - `raise Refusal(message, remedy)` when scut *declines* a request and can say what to do
+    instead; `--json` callers get both as fields.
+  - Never `sys.exit` in library code: `cli.main` turns errors into a return code, and only
+    the entry points (`cli/__main__.py`, `wrap.py`'s `__main__`) exit.
+- **Paths**: `pathlib`, except where `Path()` would change meaning (completion text, a
+  user's glob, `./prog`): keep the string and say why in the `noqa`.
+- **Imports**: absolute across packages (`from scut.config import …`), relative within one
+  (`from .common import …`). Lazy imports are allowed, to keep `scut --help` fast.
+- **Time**: aware datetimes via `scut.clock` (`now()`, `iso()`); ruff `DTZ` flags naive ones.
+- **Subprocesses**: argv lists, an explicit `check=`, and `capture_output=True` where the
+  output is read.
+- **Comments and docstrings** explain *why*: the bug a line prevents, the measurement that
+  justified it. Module docstrings carry each module's design rationale; keep them true
+  when you change the module. No numpy/google docstring sections.
+- **Logging**: loguru in scut proper (`logger.info/warning/error`); `wrap.py` only prints
+  to stderr, since it has no dependencies.
+
+## Testing your change
+
+- `scripts/check` must pass. It includes `filterwarnings = error` (an unclosed file or a
+  `DeprecationWarning` fails the suite) and a coverage floor that only goes up.
+- **Add a test with the change**, next to its neighbours: invariants in
+  `test_invariants.py`, repo-level rules in `test_toolchain.py`, behaviour in the
+  module's own test file. A bug fix starts with a test that fails without it.
+- **Don't edit `test_golden.py` or `test_invariants.py` to make them pass.** They pin
+  behaviour users rely on; if one fails, the change is what's wrong (or ask).
+- **Tests must not depend on the machine.** `conftest.py` makes every test see "no
+  Slurm"; a test of the Slurm side monkeypatches `host.has_slurm` to `True` itself. Fake
+  `subprocess.run` for `sbatch`/`squeue`/`sacct`; never submit anything for real.
+- **Signal and timing tests are where flakes live.** Under the local runner a program
+  gets SIGTERM twice (to its process group, and forwarded by the wrapper), and test
+  programs must tolerate that (see `fixtures/sleeper/sleeper.py`). If a test fails once
+  in N runs, find the race; don't add sleeps or retries.
+- A new test module goes into the `[[tool.mypy.overrides]]` list in `pyproject.toml`.
+- To prove a check works, break the thing it guards once, watch it fail, and revert.
+
+## Commits
+
+One logical change per commit, `scripts/check` green at each. The subject says
+what changed in the imperative ("Raise ScutError directly; remove die()"); the
+body says why, and anything a reviewer could not tell from the diff. No version
+bumps, ever (see Constraints).

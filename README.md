@@ -354,13 +354,47 @@ skill that points every project on the machine at it.
 Extracted from a working four-script harness; private while the papers it supports are in
 flight, public after.
 
+## Development
+
+**[uv](https://docs.astral.sh/uv/) is the only prerequisite.** It provides Python (3.11 or
+newer), the virtualenv, the dev tools and the lock file; you never need `pip` or a system
+Python for scut itself.
+
 ```bash
-scripts/check               # lint, format, types, tests + coverage: what CI runs, ~30 s
-SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more, against the real systemd user
+git clone <this repo> && cd scut     # a full clone: the version is derived from its tags
+uv sync --locked                     # .venv with scut (editable) and the dev tools, as locked
+uv run prek install                  # git hooks: format, lint, types on every commit
+git config blame.ignoreRevsFile .git-blame-ignore-revs   # blame looks through the reformat
+scripts/check                        # everything CI checks, ~30 s; run it before pushing
+```
+
+Optional, once per machine:
+
+```bash
+uv python install 3.9                # tests/test_wrap_floor.py runs the wrapper under the
+                                     # oldest Python it supports; skipped without it
+SCUT_SYSTEMD_TESTS=1 uv run pytest -m systemd   # 5 more tests against the real systemd user
                                                 # manager (creates and removes timers), ~35 s
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules the checks enforce.
+Day to day:
+
+- **`uv run scut …`** runs your working copy. Its `scut.__version__` is fixed at the last
+  `uv sync` and goes stale as you commit; the campaign's `scut_source` field (`git
+  describe` of the checkout, shown by `scut plan`) is the exact one.
+- **`scripts/check`** is the definition of done: `uv lock --check`, `ruff format --check`,
+  `ruff check`, strict `mypy`, then `pytest` under `coverage` with a floor. CI runs the same
+  script on Python 3.11 and 3.14, plus the wrapper under 3.9.
+- **The tests behave the same everywhere**, a cluster login node included: they run as if
+  the machine had no Slurm, and never submit anything.
+- **Editor type checking** with ty or pyright is fine; mypy is the one that decides.
+- **Dependencies** go through `uv add` (runtime) or `uv add --dev` (tools), which keep
+  `uv.lock` in step; never edit the lock file by hand. `wrap.py` takes none, ever.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules the checks enforce and how releases work;
+[the toolchain spec](docs/specs/pedantic-toolchain.md) has why each tool was chosen.
+AI agents working *on* scut start from [AGENTS.md](AGENTS.md) (agents *using* scut run
+`scut agent-help` instead).
 
 ## License
 
