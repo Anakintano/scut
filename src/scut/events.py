@@ -16,15 +16,25 @@ from __future__ import annotations
 import json
 import sys
 from datetime import datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from loguru import Logger
 
 # Deliberately starts with "|": the parser splits the loguru prefix on "|" with
 # maxsplit=2, so the marker survives inside the message field intact.
 EVENT_MARKER = "| EVT "
 
-try:  # pragma: no cover - trivial
-    from loguru import logger
-except ImportError:  # pragma: no cover - trivial
-    logger = None
+
+def _optional_loguru() -> Logger | None:
+    try:
+        from loguru import logger
+    except ImportError:  # pragma: no cover - trivial
+        return None
+    return logger
+
+
+logger = _optional_loguru()
 
 
 def emit_event(payload: dict, level: str = "DEBUG", message: str = "") -> None:

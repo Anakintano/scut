@@ -18,10 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from scut import agent_help, cli, systemd
-from scut import clock
-from scut.submit import common, local, outcome
+from scut import agent_help, cli, clock, systemd
 from scut.config import Refusal
+from scut.submit import common, local, outcome
 
 SLEEPER = Path(__file__).parent / "fixtures" / "sleeper"
 PARSER = Path(__file__).parent.parent / "src" / "scut" / "parsers" / "loguru_evt.py"
@@ -54,7 +53,7 @@ def tasks_of(path: Path) -> list[dict]:
 
 def events_of(task: dict) -> list[dict]:
     files = sorted((Path(task["run_dir"]) / "events").glob("*.jsonl"))
-    return [json.loads(l) for f in files for l in f.read_text().splitlines() if l]
+    return [json.loads(line) for f in files for line in f.read_text().splitlines() if line]
 
 
 # --------------------------------------------------------------------------

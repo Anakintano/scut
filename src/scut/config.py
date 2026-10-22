@@ -60,7 +60,6 @@ def substitute(raw_toml: str, variables: dict, config_path) -> str:
     are left alone by pre-seeding them as literals.
     """
     template = string.Template(raw_toml)
-    referenced = set(referenced_names(raw_toml))
     passthrough = {f: f"${{{f}}}" for f in deferred_names(raw_toml)}
 
     try:
@@ -159,7 +158,7 @@ def load(
     stored = vars_mod.load_stored(config_path)
     if forget is True:
         stored = {}
-    else:
+    elif forget:
         stored = {k: v for k, v in stored.items() if k not in forget}
     store_file = vars_mod.store_path(config_path)
     for name in missing_names(raw, variables):

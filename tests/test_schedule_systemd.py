@@ -21,11 +21,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-from scut import systemd
-from scut import clock
-from scut.submit import common, outcome
 from test_schedule import assert_terminated_cleanly, build_sleeper, tasks_of
+
+from scut import clock, systemd
+from scut.submit import common, outcome
 
 pytestmark = [
     pytest.mark.systemd,

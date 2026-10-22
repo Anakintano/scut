@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
+from typing import overload
 
 from .config import Refusal
 
@@ -54,5 +55,9 @@ def parse_when(text: str, base: datetime | None = None) -> datetime:
     return t.astimezone().replace(microsecond=0)  # naive -> local
 
 
+@overload
+def iso(t: datetime) -> str: ...
+@overload
+def iso(t: None) -> None: ...
 def iso(t: datetime | None) -> str | None:
     return t.isoformat(timespec="seconds") if t else None

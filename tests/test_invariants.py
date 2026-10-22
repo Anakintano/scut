@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from scut import cli, tasks as tasks_mod, version, wrap
-
+from scut import cli, version, wrap
+from scut import tasks as tasks_mod
 
 # --------------------------------------------------------------------------
 # helpers
@@ -64,7 +64,7 @@ def make_inputs(tmp_path: Path, rel_paths) -> None:
 def read_events(run_dir: Path) -> list[dict]:
     files = sorted((run_dir / "events").glob("*.jsonl"))
     assert files, f"no events file under {run_dir}"
-    return [json.loads(l) for l in files[0].read_text().splitlines() if l.strip()]
+    return [json.loads(line) for line in files[0].read_text().splitlines() if line.strip()]
 
 
 def build(tmp_path: Path, body: str = CONFIG, defines=None) -> dict:
@@ -180,7 +180,6 @@ arguments = ["std", "path|${root}/inputs/**/*.dzn"]
 
 def test_duplicate_ids_abort(tmp_path, monkeypatch):
     """The refusal itself, exercised directly on the expansion."""
-    from scut import config as config_mod
 
     cfg = {
         "experiment_root": str(tmp_path),
@@ -279,7 +278,7 @@ def test_killed_run_keeps_its_events(tmp_path):
 
     files = list((run_dir / "events").glob("*.jsonl"))
     assert files, "no events file was written at all"
-    lines = [json.loads(l) for l in files[0].read_text().splitlines() if l.strip()]
+    lines = [json.loads(line) for line in files[0].read_text().splitlines() if line.strip()]
     ticks = [e for e in lines if e.get("type") == "tick"]
     assert len(ticks) == 3, f"events emitted before the signal were lost: {lines}"
 

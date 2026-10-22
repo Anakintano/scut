@@ -39,9 +39,15 @@ def _text_hash() -> str:
     return hashlib.sha256(text().encode()).hexdigest()[:12]
 
 
+SKILL_DESCRIPTION = (
+    "Use when running, scheduling, submitting, or checking on experiments with the `scut` "
+    "CLI (Slurm job arrays or delayed local runs), or when a project has a scut sweep.toml "
+    "or experiments/*/tasks.json."
+)
+
 SKILL = f"""---
 name: scut
-description: Use when running, scheduling, submitting, or checking on experiments with the `scut` CLI (Slurm job arrays or delayed local runs), or when a project has a scut sweep.toml or experiments/*/tasks.json.
+description: {SKILL_DESCRIPTION}
 ---
 {SKILL_MARKER} {__version__} {_text_hash()}; regenerate with `scut agent-help --install-skill` -->
 
