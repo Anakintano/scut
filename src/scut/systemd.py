@@ -40,7 +40,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from loguru import logger
@@ -157,7 +157,7 @@ def render_units(
         f"{runtime}"
     )
     # UTC in OnCalendar: a local wall-clock time is ambiguous across a DST change.
-    utc = at.astimezone(timezone.utc)
+    utc = at.astimezone(UTC)
     timer = (
         f"{MARKER}\n"
         "[Unit]\n"

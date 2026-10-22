@@ -441,8 +441,7 @@ def test_a_short_run_terminates(tmp_path):
                 "echo",
                 "hi",
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=10,
             env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
         )
