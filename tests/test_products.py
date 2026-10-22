@@ -300,7 +300,7 @@ def test_plan_extension_refuses_a_changed_task(tmp_path, change, field):
 def test_plan_extension_refuses_a_removed_input(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
     (tmp_path / "inputs" / "b.txt").unlink()
-    with pytest.raises(extend.ExtendRefused, match="w/arm=x/cases/b .* not in the rebuilt"):
+    with pytest.raises(extend.ExtendRefused, match=r"w/arm=x/cases/b .* not in the rebuilt"):
         extend.plan_extension(data, cfg, vdir)
 
 

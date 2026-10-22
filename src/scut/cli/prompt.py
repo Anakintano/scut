@@ -59,7 +59,7 @@ def ask(names: list[str], context: dict[str, tuple[str, str]], *, input_fn=None)
     if input_fn is None and not available():
         raise CannotAsk("not prompting: stdin/stdout is not a terminal")
     values: dict[str, str] = {}
-    with _path_completion(enabled=input_fn is None) as completion:
+    with _PathCompletion(enabled=input_fn is None) as completion:
         read = input_fn or input
         on, off = ("", "")
         if style_enabled():
@@ -105,7 +105,7 @@ def complete_path(text: str) -> list[str]:
     return out
 
 
-class _path_completion:
+class _PathCompletion:
     """Tab-complete paths for the duration of the prompts, then restore readline."""
 
     def __init__(self, enabled: bool):

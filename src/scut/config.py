@@ -122,7 +122,7 @@ def _declared_factor_names(raw_toml: str) -> list[str]:
     return names
 
 
-class CannotAsk(Exception):
+class CannotAsk(Exception):  # noqa: N818 -- names the outcome, read as `except CannotAsk`
     """Raised by an `ask` callback that cannot reach anyone; says why."""
 
 
@@ -296,7 +296,7 @@ def program_spec(pcfg: dict) -> dict:
     }
 
 
-class Refusal(Exception):
+class Refusal(Exception):  # noqa: N818 -- a refusal is not an error; see docstring
     """A request scut will not carry out, with what to do instead.
 
     Raised rather than ``die``-d so that ``--json`` callers get the remedy as a
