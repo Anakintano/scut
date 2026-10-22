@@ -153,7 +153,7 @@ def load(
         )
 
     variables = dict(defined)
-    sources = {k: "define" for k in defined}
+    sources = dict.fromkeys(defined, "define")
 
     stored = vars_mod.load_stored(config_path)
     if forget is True:
@@ -187,7 +187,7 @@ def load(
             why_not = str(e)
         else:
             variables.update(prompted)
-            sources.update({k: "prompt" for k in prompted})
+            sources.update(dict.fromkeys(prompted, "prompt"))
             missing = []
     if missing:
         die(
