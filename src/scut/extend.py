@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import clock
@@ -39,70 +40,93 @@ def _definition(t: dict) -> dict:
     return d
 
 
+class ExtendRefused(Refusal):
+    """This config cannot extend this campaign.  One type for every reason: the
+    message says which, and callers only ever need to tell it from other
+    refusals, not the reasons from each other."""
+
+
+@dataclass(frozen=True)
+class Extension:
+    """What `plan_extension` found the rebuild adds to a campaign."""
+    added: list[dict]              # in rebuild order, so still instance-major
+    new_arms: int                  # how many of `added` are arms of old inputs
+    factors: dict
+    variants_per_instance: int
+
+
+def plan_extension(data: dict, cfg: dict, version_dir: Path, *,
+                   allow_new_arms: bool = False) -> Extension:
+    """Rebuild `cfg` against the campaign in `data`, and check that the result
+    only *adds* to it.  Pure: no lock, no write.  Raises `ExtendRefused`."""
+    root = Path(cfg["experiment_root"])
+    if root.resolve() != version_dir.parent:
+        raise ExtendRefused(f"this config's experiment_root is {root}, but the "
+                            f"campaign lives under {version_dir.parent}",
+                            "pass the -D values the campaign was built with")
+    for key in ("slurm", "resource_limits"):
+        if cfg[key] != data.get(key):
+            raise ExtendRefused(f"[{key}] differs from the campaign's: {cfg[key]} vs "
+                                f"{data.get(key)}",
+                                "extending is for more inputs; a different experiment "
+                                "is a new `scut build` without --extend")
+
+    rebuilt, per_instance = build_tasks(cfg, root / version_dir.name / "experiments")
+    by_id = {t["id"]: t for t in rebuilt}
+    for old in data["tasks"]:
+        new = by_id.get(old["id"])
+        if new is None:
+            raise ExtendRefused(f"task {old['id']} ({old['file']}) is not in the "
+                                f"rebuilt task list: an input was removed or a glob "
+                                f"narrowed",
+                                "extending only adds inputs; restore the input, or "
+                                "make a new campaign")
+        a, b = _definition(old), _definition(new)
+        diff = next((k for k in a if a[k] != b[k]), None)
+        if diff is not None:
+            raise ExtendRefused(f"task {old['id']} changed its {diff}: {a[diff]!r} -> "
+                                f"{b[diff]!r}",
+                                "extending is for more inputs; a changed experiment "
+                                "is a new `scut build` without --extend")
+
+    old_ids = {t["id"] for t in data["tasks"]}
+    old_files = {t["file"] for t in data["tasks"]}
+    added = [t for t in rebuilt if t["id"] not in old_ids]
+    new_arms = [t for t in added if t["file"] in old_files]
+    if new_arms and not allow_new_arms:
+        raise ExtendRefused(f"{len(new_arms)} new task(s) are new arms of inputs the "
+                            f"campaign already has, e.g. {new_arms[0]['id']}. They "
+                            f"would run at a different time, in a different "
+                            f"submission, maybe on different nodes from the old arms: "
+                            f"the confound instance-major ordering exists to prevent",
+                            "make a new campaign, or pass --allow-new-arms if a "
+                            "comparison across that boundary is acceptable")
+    return Extension(added=added, new_arms=len(new_arms),
+                     factors=cfg.get("factors", {}), variants_per_instance=per_instance)
+
+
 def extend(tasks_path: Path, cfg: dict, variables: dict, config_path: Path,
            *, allow_new_arms: bool = False) -> dict:
     tasks_path = tasks_path.resolve()          # `latest` -> its number
-    version_dir = tasks_path.parent
     with task_lock(tasks_path) as held:
         if not held:
-            raise Refusal(f"{tasks_path} is locked by a running scut run",
-                          "extend it after that run finishes (scut schedule list)")
+            raise ExtendRefused(f"{tasks_path} is locked by a running scut run",
+                                "extend it after that run finishes (scut schedule list)")
         data = json.loads(tasks_path.read_text())
+        ext = plan_extension(data, cfg, tasks_path.parent, allow_new_arms=allow_new_arms)
 
-        root = Path(cfg["experiment_root"])
-        if root.resolve() != version_dir.parent:
-            raise Refusal(f"this config's experiment_root is {root}, but {tasks_path} "
-                          f"lives under {version_dir.parent}",
-                          "pass the -D values the campaign was built with")
-        for key in ("slurm", "resource_limits"):
-            if cfg[key] != data.get(key):
-                raise Refusal(f"[{key}] differs from the campaign's: {cfg[key]} vs "
-                              f"{data.get(key)}",
-                              "extending is for more inputs; a different experiment "
-                              "is a new `scut build` without --extend")
-
-        rebuilt, per_instance = build_tasks(cfg, root / version_dir.name / "experiments")
-        by_id = {t["id"]: t for t in rebuilt}
-        for old in data["tasks"]:
-            new = by_id.get(old["id"])
-            if new is None:
-                raise Refusal(f"task {old['id']} ({old['file']}) is not in the rebuilt "
-                              f"task list: an input was removed or a glob narrowed",
-                              "extending only adds inputs; restore the input, or "
-                              "make a new campaign")
-            a, b = _definition(old), _definition(new)
-            diff = next((k for k in a if a[k] != b[k]), None)
-            if diff is not None:
-                raise Refusal(f"task {old['id']} changed its {diff}: {a[diff]!r} -> "
-                              f"{b[diff]!r}",
-                              "extending is for more inputs; a changed experiment "
-                              "is a new `scut build` without --extend")
-
-        old_ids = {t["id"] for t in data["tasks"]}
-        old_files = {t["file"] for t in data["tasks"]}
-        added = [t for t in rebuilt if t["id"] not in old_ids]
-        new_arms = [t for t in added if t["file"] in old_files]
-        if new_arms and not allow_new_arms:
-            raise Refusal(f"{len(new_arms)} new task(s) are new arms of inputs the "
-                          f"campaign already has, e.g. {new_arms[0]['id']}. They would "
-                          f"run at a different time, in a different submission, maybe "
-                          f"on different nodes from the old arms: the confound "
-                          f"instance-major ordering exists to prevent",
-                          "make a new campaign, or pass --allow-new-arms if a "
-                          "comparison across that boundary is acceptable")
-
-        data["tasks"].extend(added)
-        data["factors"] = cfg.get("factors", {})
-        data["variants_per_instance"] = per_instance
+        data["tasks"].extend(ext.added)
+        data["factors"] = ext.factors
+        data["variants_per_instance"] = ext.variants_per_instance
         data.setdefault("extensions", []).append({
             "at": clock.iso(clock.now()),
             "config": str(config_path),
             "config_sha256": hashlib.sha256(Path(config_path).read_bytes()).hexdigest(),
             "variables": variables,
-            "added": len(added),
-            "new_arms": len(new_arms),
+            "added": len(ext.added),
+            "new_arms": ext.new_arms,
             "allow_new_arms": allow_new_arms,
         })
         persist(data, tasks_path)
-    return {"tasks_path": str(tasks_path), "added": len(added),
-            "new_arms": len(new_arms), "total": len(data["tasks"])}
+    return {"tasks_path": str(tasks_path), "added": len(ext.added),
+            "new_arms": ext.new_arms, "total": len(data["tasks"])}

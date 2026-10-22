@@ -13,8 +13,12 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from scut import cli, clock, products, wrap
-from scut.submit import local
+import pytest
+
+from scut import cli, clock, extend, products, wrap
+from scut import config as config_mod
+from scut import tasks as tasks_mod
+from scut.submit import common, local
 
 PROG = Path(__file__).parent / "fixtures" / "products" / "prog.py"
 SRC = Path(__file__).parent.parent / "src"
@@ -170,17 +174,122 @@ def test_extend_appends_only_the_new_input(tmp_path, capsys):
     assert entry["added"] == 1 and entry["config_sha256"]
 
 
-def test_extend_refuses_a_changed_command(tmp_path, capsys):
+# The refusals themselves, on `plan_extension` directly: a config dict and a
+# campaign dict, no CLI, no lock, no tasks.json.
+
+def campaign(tmp_path: Path, **over) -> tuple[dict, dict, Path]:
+    """-> (cfg, the campaign data it builds, its version dir).  `over`
+    replaces top-level config keys, for the config the *original* was built from."""
+    root = tmp_path.resolve() / "experiments"
+    for name in ("a.txt", "b.txt", "c.txt"):
+        f = tmp_path / "inputs" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    cfg = {
+        "experiment_root": str(root),
+        "input": {"cases": {"arguments": ["case", f"path|{tmp_path}/inputs/[ab].txt"]}},
+        "program": {"w": {"command": ["prog", "${input}"], "products": ["out.txt"]}},
+        "factors": {"arm": ["x"]},
+        "slurm": {"partition": "p"}, "resource_limits": {"cpus": 1},
+        **over,
+    }
+    version_dir = root / "1"
+    built, per_instance = tasks_mod.build_tasks(cfg, version_dir / "experiments")
+    data = {"tasks": built, "slurm": cfg["slurm"],
+            "resource_limits": cfg["resource_limits"],
+            "factors": cfg["factors"], "variants_per_instance": per_instance}
+    return cfg, data, version_dir
+
+
+def widened(cfg: dict) -> dict:
+    """The same config with the input glob widened from [ab] to every file."""
+    return {**cfg, "input": {"cases": {"arguments": [
+        "case", cfg["input"]["cases"]["arguments"][1].replace("[ab]", "*")]}}}
+
+
+def test_plan_extension_adds_the_inputs_a_widened_glob_finds(tmp_path):
+    cfg, data, vdir = campaign(tmp_path)
+    ext = extend.plan_extension(data, widened(cfg), vdir)
+    assert [t["id"] for t in ext.added] == ["w/arm=x/cases/c"]
+    assert ext.new_arms == 0 and ext.variants_per_instance == 1
+
+
+def test_plan_extension_with_nothing_new_adds_nothing(tmp_path):
+    cfg, data, vdir = campaign(tmp_path)
+    assert extend.plan_extension(data, cfg, vdir).added == []
+
+
+@pytest.mark.parametrize("change, field", [
+    (lambda c: {**c, "program": {"w": {"command": ["other", "${input}"],
+                                       "products": ["out.txt"]}}}, "command"),
+    (lambda c: {**c, "program": {"w": {"command": ["prog", "${input}"],
+                                       "products": ["model.fzn"]}}}, "products"),
+    (lambda c: {**c, "program": {"w": {"command": ["prog", "${input}"],
+                                       "products": ["out.txt"],
+                                       "parser": "p.py"}}}, "parser"),
+])
+def test_plan_extension_refuses_a_changed_task(tmp_path, change, field):
+    cfg, data, vdir = campaign(tmp_path)
+    with pytest.raises(extend.ExtendRefused) as e:
+        extend.plan_extension(data, change(widened(cfg)), vdir)
+    assert f"task w/arm=x/cases/a changed its {field}" in e.value.message
+
+
+def test_plan_extension_refuses_a_removed_input(tmp_path):
+    cfg, data, vdir = campaign(tmp_path)
+    (tmp_path / "inputs" / "b.txt").unlink()
+    with pytest.raises(extend.ExtendRefused, match="w/arm=x/cases/b .* not in the rebuilt"):
+        extend.plan_extension(data, cfg, vdir)
+
+
+@pytest.mark.parametrize("key", ["slurm", "resource_limits"])
+def test_plan_extension_refuses_changed_scheduling(tmp_path, key):
+    cfg, data, vdir = campaign(tmp_path)
+    with pytest.raises(extend.ExtendRefused, match=rf"\[{key}\] differs"):
+        extend.plan_extension(data, {**cfg, key: {"other": 1}}, vdir)
+
+
+def test_plan_extension_refuses_another_experiment_root(tmp_path):
+    cfg, data, vdir = campaign(tmp_path)
+    with pytest.raises(extend.ExtendRefused, match="experiment_root"):
+        extend.plan_extension(data, {**cfg, "experiment_root": str(tmp_path / "elsewhere")},
+                              vdir)
+
+
+@pytest.mark.parametrize("more", [
+    {"factors": {"arm": ["x", "y"]}},                              # a new level
+    {"program": {"w": {"command": ["prog", "${input}"], "products": ["out.txt"]},
+                 "v": {"command": ["prog2", "${input}"]}}},       # a new program
+])
+def test_plan_extension_refuses_new_arms_unless_allowed(tmp_path, more):
+    cfg, data, vdir = campaign(tmp_path)
+    grown = {**widened(cfg), **more}
+    with pytest.raises(extend.ExtendRefused, match="new arms") as e:
+        extend.plan_extension(data, grown, vdir)
+    assert "--allow-new-arms" in (e.value.remedy or "")
+
+    ext = extend.plan_extension(data, grown, vdir, allow_new_arms=True)
+    # Two old inputs gain one arm each; the new input c brings both of its own.
+    assert ext.new_arms == 2 and len(ext.added) == 4
+    assert ext.variants_per_instance == 2
+    assert [t["file"].rsplit("/", 1)[1] for t in ext.added] == \
+        ["a.txt", "b.txt", "c.txt", "c.txt"], "appended in instance-major order"
+
+
+def test_extend_refuses_a_locked_campaign(tmp_path):
     cfg = setup(tmp_path, program("w", "write"))
     assert build(tmp_path, cfg) == 0
     tasks = tasks_json(tmp_path)
-    cfg.write_text(HEAD + program("w", "nowrite"))
-    code, out = json_out(capsys, ["build", str(cfg), f"-Droot={tmp_path}",
-                                  "--extend", str(tasks), "--json"])
-    assert code == 1 and set(out) == {"error", "remedy"}
-    assert "command" in out["error"] and "w/cases/a" in out["error"]
-    assert len(tasks_of(tasks)) == 2
+    before = tasks.read_text()
+    loaded, variables = config_mod.load(cfg, [f"root={tmp_path}"])
+    with common.task_lock(tasks) as held:
+        assert held
+        with pytest.raises(extend.ExtendRefused, match="locked"):
+            extend.extend(tasks, loaded, variables, cfg)
+    assert tasks.read_text() == before
 
+
+# Through the CLI once: the refusal as JSON, the override, and the log.
 
 def test_extend_refuses_new_arms_unless_allowed(tmp_path, capsys):
     cfg = setup(tmp_path, '[factors]\narm = ["x"]\n' + program("w", "write"))
@@ -200,16 +309,6 @@ def test_extend_refuses_new_arms_unless_allowed(tmp_path, capsys):
     [entry] = data["extensions"]
     assert entry["allow_new_arms"] and entry["new_arms"] == 2
     assert data["variants_per_instance"] == 2
-
-
-def test_extend_refuses_a_removed_input(tmp_path, capsys):
-    cfg = setup(tmp_path, program("w", "write"))
-    assert build(tmp_path, cfg) == 0
-    tasks = tasks_json(tmp_path)
-    (tmp_path / "inputs" / "b.txt").unlink()
-    code, out = json_out(capsys, ["build", str(cfg), f"-Droot={tmp_path}",
-                                  "--extend", str(tasks), "--json"])
-    assert code == 1 and "w/cases/b" in out["error"]
 
 
 # --------------------------------------------------------------------------
@@ -284,6 +383,88 @@ def test_collect_names_same_stem_inputs_apart(tmp_path, capsys):
     assert code == 0 and out["collected"] == 2
     got = sorted(str(p.relative_to(corpus)) for p in corpus.rglob("*.fzn"))
     assert got == ["cases/a/PSP7.fzn", "cases/b/PSP7.fzn"]
+
+
+# One task at a time, on `plan_task` directly: a run dir, an outcome, a target.
+
+def produced_task(tmp_path: Path, content: str = "v1") -> dict:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir(exist_ok=True)
+    (run_dir / "out.txt").write_text(content)
+    wrap.write_outcome(run_dir, 0, None, ["out.txt"])
+    return {"id": "w/cases/a", "file": "a.txt", "status": "done", "exit_code": 0,
+            "run_dir": str(run_dir), "products": ["out.txt"], "produced": True}
+
+
+def test_plan_task_places_a_produced_product(tmp_path):
+    t = produced_task(tmp_path)
+    step = products.plan_task(t, "out.txt", tmp_path / "corpus" / "a")
+    assert step.action == "place" and step.src == tmp_path / "run" / "out.txt"
+    assert not (tmp_path / "corpus").exists(), "planning must touch nothing"
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda t: t.update(produced=False),                       # tasks.json says no
+    lambda t: (Path(t["run_dir"]) / wrap.OUTCOME_FILE).unlink(),   # rerun in flight
+    lambda t: wrap.write_outcome(Path(t["run_dir"]), 0, 15, ["out.txt"]),  # signalled
+])
+def test_plan_task_skips_what_was_not_produced(tmp_path, spoil):
+    t = produced_task(tmp_path)
+    spoil(t)
+    step = products.plan_task(t, "out.txt", tmp_path / "a")
+    assert step.action == "not_produced" and step.target is None
+
+
+def test_plan_task_leaves_a_product_changed_since_its_outcome(tmp_path):
+    t = produced_task(tmp_path)
+    (Path(t["run_dir"]) / "out.txt").write_text("edited after exit")
+    assert products.plan_task(t, "out.txt", tmp_path / "a").action == "changed"
+
+
+@pytest.mark.parametrize("same", [
+    lambda src, target: os.link(src, target),                 # the same inode
+    lambda src, target: target.write_text(src.read_text()),   # the same content
+])
+def test_plan_task_skips_a_target_that_already_holds_it(tmp_path, same):
+    t = produced_task(tmp_path)
+    target = tmp_path / "a"
+    same(Path(t["run_dir"]) / "out.txt", target)
+    assert products.plan_task(t, "out.txt", target).action == "skip"
+
+
+def test_plan_task_refuses_to_overwrite_different_content(tmp_path):
+    t = produced_task(tmp_path)
+    target = tmp_path / "a"
+    target.write_text("what someone already consumed")
+    with pytest.raises(products.CollectRefused) as e:
+        products.plan_task(t, "out.txt", target)
+    assert "--replace" in (e.value.remedy or "")
+    assert products.plan_task(t, "out.txt", target, replace=True).action == "place"
+    assert target.read_text() == "what someone already consumed"
+
+
+def test_prepare_collection_picks_or_refuses_the_product(tmp_path):
+    tasks = tmp_path / "tasks.json"
+
+    def campaign_with(*declared):
+        tasks.write_text(json.dumps({"tasks": [
+            {"id": f"p{i}/cases/a", "program": f"p{i}", "factors": {}, "status": "done",
+             "run_dir": str(tmp_path), "products": [d]}
+            for i, d in enumerate(declared)]}))
+
+    campaign_with("out.txt")
+    c = products.prepare_collection(tasks)
+    assert c.product == "out.txt" and len(c.tasks) == 1
+
+    campaign_with("out.txt", "model.fzn")
+    with pytest.raises(products.CollectRefused, match="declares 2 products"):
+        products.prepare_collection(tasks)
+    c = products.prepare_collection(tasks, "model.fzn")
+    assert [t["id"] for t in c.tasks] == ["p1/cases/a"]
+    # Two programs in the campaign, so the program stays in the name.
+    assert c.names["p1/cases/a"] == "p1/cases/a"
+    with pytest.raises(products.CollectRefused, match="declares product 'nope'"):
+        products.prepare_collection(tasks, "nope")
 
 
 def test_run_names_keep_program_and_variant_when_they_distinguish():
