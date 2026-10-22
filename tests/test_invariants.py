@@ -199,7 +199,7 @@ def test_duplicate_ids_abort(tmp_path, monkeypatch):
         "expand_input_args",
         lambda args: iter([("std", "f.dzn", Path("dup")), ("std", "g.dzn", Path("dup"))]),
     )
-    with pytest.raises(SystemExit):
+    with pytest.raises(config.ScutError):
         tasks_mod.build_tasks(config.validate(cfg, "sweep.toml"), tmp_path / "experiments")
 
 

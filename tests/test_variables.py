@@ -169,8 +169,7 @@ def test_empty_answer_is_asked_again(project, monkeypatch):
 def test_a_failed_build_stores_nothing(project, monkeypatch):
     tmp, cfg = project
     Answers(monkeypatch, str(tmp / "empty-glob"), "hello")  # 0 tasks -> die
-    with pytest.raises(SystemExit):
-        cli.main(["build", str(cfg), f"-Droot={tmp}"])
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}"]) == 1
     assert stored(cfg) == {}
 
 
@@ -182,15 +181,13 @@ def test_eof_at_prompt_aborts_and_stores_nothing(project, monkeypatch):
         raise EOFError
 
     monkeypatch.setattr("builtins.input", eof)
-    with pytest.raises(SystemExit):
-        cli.main(["build", str(cfg), f"-Droot={tmp}"])
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}"]) == 1
     assert stored(cfg) == {}
 
 
 def test_without_a_terminal_the_error_names_every_missing_variable(project, capsys):
     tmp, cfg = project  # pytest's stdin is not a TTY
-    with pytest.raises(SystemExit):
-        cli.main(["build", str(cfg), f"-Droot={tmp}"])
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}"]) == 1
     err = capsys.readouterr().err
     assert "${data}" in err
     assert "${greeting}" in err
@@ -200,8 +197,7 @@ def test_without_a_terminal_the_error_names_every_missing_variable(project, caps
 def test_no_input_never_prompts(project, monkeypatch):
     tmp, cfg = project
     Answers(monkeypatch)
-    with pytest.raises(SystemExit):
-        cli.main(["build", str(cfg), f"-Droot={tmp}", "--no-input"])
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}", "--no-input"]) == 1
 
 
 def test_existing_relative_path_is_stored_absolute(project, monkeypatch):
@@ -251,8 +247,7 @@ def test_a_value_for_a_factor_is_refused(project, monkeypatch):
     # A top-level dotted key: valid TOML, invisible to the `[factors]` scan.
     cfg.write_text("factors.seed = [1, 2]\n" + CONFIG.replace('"${greeting}"', '"${seed}"'))
     Answers(monkeypatch, str(tmp / "data"), "7")
-    with pytest.raises(SystemExit):
-        cli.main(["build", str(cfg), f"-Droot={tmp}"])
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}"]) == 1
     assert stored(cfg) == {}
 
 

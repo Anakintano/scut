@@ -22,7 +22,6 @@ changed nothing), but it is not what the README documents.
 from __future__ import annotations
 
 import string
-import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -33,9 +32,19 @@ from loguru import logger
 from .model import Config, ProgramSpec
 
 
+class ScutError(Exception):
+    """scut cannot carry on; the message says why, in a line.
+
+    Raised by library code and reported by ``cli.main``, which logs it and
+    exits 1 -- so ``config``, ``tasks`` and the runners can be called (and
+    tested) without anything calling ``sys.exit`` underneath them.  A request
+    scut *declines*, with a remedy, is a `Refusal` instead.
+    """
+
+
 def die(message: str) -> NoReturn:
-    logger.error(message)
-    sys.exit(1)
+    """Shorthand for ``raise ScutError(message)``."""
+    raise ScutError(message)
 
 
 def parse_defines(raw_defines: list[str]) -> dict[str, str]:

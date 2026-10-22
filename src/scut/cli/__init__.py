@@ -35,7 +35,7 @@ from loguru import logger
 from scut import __version__, clock, config, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
-from scut.config import Refusal, die
+from scut.config import Refusal, ScutError, die
 from scut.model import TasksFile, WrapperInvocation
 from scut.submit import local, slurm
 from scut.systemd import DEFAULT_GRACE
@@ -661,4 +661,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"error": r.message, "remedy": r.remedy}, indent=2))
         else:
             logger.error(r.message + (f"\n  -> {r.remedy}" if r.remedy else ""))
+        return 1
+    except ScutError as e:
+        logger.error(str(e))
         return 1

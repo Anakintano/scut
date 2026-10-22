@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 
+from scut.config import ScutError
 from scut.submit import slurm
 from scut.submit.slurm import _array_task_count, current_submitted_count
 
@@ -50,24 +51,12 @@ def test_submitted_count_empty_queue(monkeypatch):
     assert current_submitted_count() == 0
 
 
-def _capture_die(monkeypatch):
-    messages = []
-
-    def fake_die(message):
-        messages.append(message)
-        raise SystemExit(1)
-
-    monkeypatch.setattr(slurm, "die", fake_die)
-    return messages
-
-
 def test_submitted_count_squeue_missing(monkeypatch):
     """No Slurm on this machine: a one-line error, not a traceback."""
     _fake_squeue(monkeypatch, missing=True)
-    messages = _capture_die(monkeypatch)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ScutError) as e:
         current_submitted_count()
-    assert messages == ["squeue not found; please check your Slurm configuration"]
+    assert str(e.value) == "squeue not found; please check your Slurm configuration"
 
 
 def test_submitted_count_squeue_fails(monkeypatch):
@@ -76,10 +65,11 @@ def test_submitted_count_squeue_fails(monkeypatch):
         returncode=1,
         stderr="slurm_load_jobs error: Unable to contact slurm controller\n",
     )
-    messages = _capture_die(monkeypatch)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ScutError) as e:
         current_submitted_count()
-    assert messages == ["squeue failed: slurm_load_jobs error: Unable to contact slurm controller"]
+    assert str(e.value) == (
+        "squeue failed: slurm_load_jobs error: Unable to contact slurm controller"
+    )
 
 
 def test_run_one_is_picklable():
