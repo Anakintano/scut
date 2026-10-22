@@ -48,14 +48,17 @@ target-version = "py311"          # matches requires-python
 
 [tool.ruff.lint]
 # Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
-select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ", "S", "PGH"]
+select = ["E", "F", "I", "W", "UP", "B", "A", "C4", "SIM", "RET", "PIE", "PTH", "DTZ", "S", "PGH", "PL"]
 ignore = [
     "S603", "S607",  # subprocess use is scut's job; shell=True (S602) stays banned
+    "PLR2004",       # magic numbers: too noisy for CLI defaults; revisit
+    "PLR0913",       # too many args: keyword-only args already document them
+    "PLC0415",       # lazy imports: keep `scut --help` fast and break config<->variables cycles
     "RET503",        # can't see that die() is NoReturn across modules; mypy checks returns
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S"]                # asserts, subprocess, pickle are what tests are made of
+"tests/**" = ["S", "PLR"]         # asserts, subprocess, literals are what tests are made of
 
 [tool.ruff.per-file-target-version]
 "src/scut/wrap.py" = "py39"       # runs under the compute node's python3; see CONTRIBUTING.md

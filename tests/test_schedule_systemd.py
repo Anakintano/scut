@@ -33,7 +33,9 @@ pytestmark = [
         reason="creates real systemd user units; set SCUT_SYSTEMD_TESTS=1",
     ),
     pytest.mark.skipif(
-        subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode
+        subprocess.run(
+            ["systemctl", "--user", "show-environment"], capture_output=True, check=False
+        ).returncode
         != 0,
         reason="no reachable systemd user manager",
     ),
@@ -41,7 +43,9 @@ pytestmark = [
 
 
 def scut(*args: str, check_code: int | None = 0) -> dict:
-    r = subprocess.run([sys.executable, "-m", "scut.cli", *args], capture_output=True, text=True)
+    r = subprocess.run(
+        [sys.executable, "-m", "scut.cli", *args], capture_output=True, text=True, check=False
+    )
     if check_code is not None:
         assert r.returncode == check_code, f"scut {args} -> {r.returncode}\n{r.stderr}"
     return json.loads(r.stdout) if r.stdout.strip() else {}
@@ -120,7 +124,7 @@ def test_missed_run_is_skipped(tmp_path, exp):
     dry = schedule_at(tasks, "--at", "+1h", "--dry-run")
     argv = list(dry["exec_start"])
     argv[argv.index("--not-after") + 1] = clock.iso(clock.now() - timedelta(minutes=1))
-    assert subprocess.run(argv, capture_output=True).returncode == 0
+    assert subprocess.run(argv, capture_output=True, check=False).returncode == 0
     out = json.loads(Path(dry["outcome_file"]).read_text())
     assert out["outcome"] == "missed"
     assert not (tmp_path / "markers").exists()

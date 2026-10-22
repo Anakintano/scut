@@ -18,6 +18,7 @@ no-collision guarantee (invariant 2) instead of re-deriving names by stem.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -115,7 +116,7 @@ def _place(src: Path, target: Path, link: str) -> None:
         else:
             shutil.copy2(src, tmp)
     except OSError as e:
-        if link == "hard" and e.errno == 18:  # EXDEV: across file systems
+        if link == "hard" and e.errno == errno.EXDEV:  # across file systems
             raise CollectRefused(
                 f"cannot hard-link {src} into {target.parent}: different file systems",
                 "pass --link copy (or --link sym)",

@@ -501,7 +501,7 @@ mem_per_cpu = 100
 
 
 def survivors(pattern: str) -> list[str]:
-    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, check=False)
     return r.stdout.split()
 
 
@@ -527,4 +527,4 @@ def test_a_stop_leaves_no_process_of_the_task(tmp_path, monkeypatch, kind):
         if kind != "ignores-sigterm":  # SIGKILLed wrappers record nothing
             assert any(e.get("type") == "meta" and e.get("signal") == 15 for e in events_of(t))
     finally:
-        subprocess.run(["pkill", "-KILL", "-f", f"sleep {secs}"])
+        subprocess.run(["pkill", "-KILL", "-f", f"sleep {secs}"], check=False)

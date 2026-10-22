@@ -45,6 +45,7 @@ def get_submit_quota() -> int | None:
             ["sacctmgr", "show", "qos", "format=MaxSubmitPU", "--parsable2", "--noheader"],
             capture_output=True,
             text=True,
+            check=False,
         )
         for token in r.stdout.split():
             try:
@@ -64,7 +65,7 @@ def _array_task_count(job_id: str) -> int:
     """
     if "[" not in job_id:
         return 1
-    spec = job_id[job_id.index("[") + 1 : job_id.rindex("]")].split("%")[0]
+    spec = job_id[job_id.index("[") + 1 : job_id.rindex("]")].split("%", maxsplit=1)[0]
     count = 0
     for part in spec.split(","):
         lo, _, rest = part.partition("-")

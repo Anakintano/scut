@@ -444,5 +444,6 @@ def test_a_short_run_terminates(tmp_path):
             capture_output=True,
             timeout=10,
             env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+            check=False,
         )
         assert proc.returncode == 0

@@ -226,7 +226,7 @@ def test_store_ignores_itself_in_git(project, monkeypatch):
     build(cfg, f"-Droot={tmp}")
     store = variables.store_path(cfg)
     assert store.exists()
-    r = subprocess.run(["git", "-C", str(tmp), "check-ignore", "-q", str(store)])
+    r = subprocess.run(["git", "-C", str(tmp), "check-ignore", "-q", str(store)], check=False)
     assert r.returncode == 0, ".scut/variables.toml must be gitignored"
 
 

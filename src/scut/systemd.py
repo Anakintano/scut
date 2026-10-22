@@ -185,7 +185,7 @@ def render_units(
 def _run(argv: list[str]) -> subprocess.CompletedProcess:
     logger.debug("$ " + " ".join(argv))
     try:
-        return subprocess.run(argv, capture_output=True, text=True)
+        return subprocess.run(argv, capture_output=True, text=True, check=False)
     except FileNotFoundError:
         return subprocess.CompletedProcess(argv, 127, "", f"{argv[0]}: not found")
 

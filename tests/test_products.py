@@ -519,7 +519,7 @@ def test_plan_task_leaves_a_product_changed_since_its_outcome(tmp_path):
 @pytest.mark.parametrize(
     "same",
     [
-        lambda src, target: os.link(src, target),  # the same inode
+        os.link,  # the same inode
         lambda src, target: target.write_text(src.read_text()),  # the same content
     ],
     ids=["hardlink", "copy"],

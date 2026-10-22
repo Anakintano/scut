@@ -153,7 +153,7 @@ def _report(summary: dict, out_file: Path | None, json_out: bool) -> None:
         print(json.dumps(summary, indent=2))
 
 
-def _run_locally(
+def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it scatters its state
     data, tasks_path, remaining, wrapper, *, jobs: int = 1, until=None, child_stdout=None
 ) -> dict:
     """Run `remaining` in list order, at most `jobs` at once.

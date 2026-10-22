@@ -45,7 +45,7 @@ def query_sacct(job_ids) -> str:
     ]
     logger.debug(f"running: {' '.join(cmd)}")
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except FileNotFoundError:
         die("sacct not found — run this on a login node, or pass --sacct-file")
         raise
