@@ -72,7 +72,8 @@ def log_path(tasks_path: Path, schedule_id: str) -> Path:
 
 def make_id(experiment_name: str, tasks_path: Path, at: datetime) -> str:
     name = re.sub(r"[^A-Za-z0-9_-]+", "_", experiment_name).strip("_") or "run"
-    digest = hashlib.sha1(str(tasks_path.resolve()).encode()).hexdigest()[:6]
+    path = str(tasks_path.resolve()).encode()
+    digest = hashlib.sha1(path, usedforsecurity=False).hexdigest()[:6]  # a name, not a secret
     return f"scut-{name}-v{tasks_path.parent.name}-{digest}-{at:%Y%m%dT%H%M%S}"
 
 
