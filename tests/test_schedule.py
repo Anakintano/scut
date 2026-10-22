@@ -388,6 +388,28 @@ def test_install_skill_is_thin_idempotent_and_polite(tmp_path, monkeypatch):
         agent_help.install_skill()
 
 
+def test_skill_staleness_follows_the_manual_not_the_version(tmp_path, monkeypatch):
+    """A new version alone (every commit, under hatch-vcs) is not staleness."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    warnings: list[str] = []
+    monkeypatch.setattr(agent_help.logger, "warning", warnings.append)
+    p = agent_help.install_skill()
+    fresh = p.read_text()
+
+    p.write_text(fresh.replace(agent_help.__version__, "0.0.1.dev9+gdeadbeef"))
+    agent_help.warn_if_skill_stale()
+    assert warnings == []
+
+    p.write_text(fresh.replace(agent_help._text_hash(), "000000000000"))
+    agent_help.warn_if_skill_stale()
+    assert len(warnings) == 1
+
+    # A skill from before the hash existed: version only.
+    p.write_text(fresh.replace(f" {agent_help._text_hash()};", ";"))
+    agent_help.warn_if_skill_stale()
+    assert len(warnings) == 2
+
+
 def build_one(root: Path, command: list[str]) -> Path:
     """A one-task sweep that runs `command` as its program."""
     (root / "input.txt").touch()
