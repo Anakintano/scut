@@ -1,0 +1,5 @@
+# Mechanical commits that `git blame` should look through.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# ruff format over the whole tree
+b194fb91dc63f7a5c7b1c2154acb827d6527c61c
