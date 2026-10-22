@@ -113,7 +113,8 @@ def test_produced_is_decided_after_exit(tmp_path, capsys):
     assert by_prog["w"]["products"] == ["out.txt"]
 
     _, status = json_out(capsys, ["status", str(tasks), "--json"])
-    assert status["counts"] == {"done": 2, "pending": 1} and status["produced"] == 1
+    assert status["counts"] == {"done": 2, "pending": 1}
+    assert status["produced"] == 1
 
 
 def test_wrapper_clears_a_stale_outcome_and_product(tmp_path):
@@ -124,7 +125,8 @@ def test_wrapper_clears_a_stale_outcome_and_product(tmp_path):
     code = wrap.main(["run", "--run-dir", str(run_dir), "--product", "out.txt", "--", "true"])
     assert code == 0
     out = products.read_outcome(run_dir)
-    assert out["produced"] is False and out["products"] == {"out.txt": None}
+    assert out["produced"] is False
+    assert out["products"] == {"out.txt": None}
     assert not (run_dir / "out.txt").exists()
 
 
@@ -181,17 +183,21 @@ def test_extend_appends_only_the_new_input(tmp_path, capsys):
     code, out = json_out(
         capsys, ["build", str(cfg), f"-Droot={tmp_path}", "--extend", str(tasks), "--json"]
     )
-    assert code == 0 and out["added"] == 1 and out["total"] == 3
+    assert code == 0
+    assert out["added"] == 1
+    assert out["total"] == 3
     after = tasks_of(tasks)
     assert after[:2] == before, "existing tasks must be untouched"
-    assert after[2]["status"] == "pending" and after[2]["file"].endswith("c.txt")
+    assert after[2]["status"] == "pending"
+    assert after[2]["file"].endswith("c.txt")
     assert tasks_json(tmp_path) == tasks, "the campaign keeps its number"
 
     local.run_local(tasks)
     assert [m.split("+")[0] for m in markers(tmp_path)] == ["a", "b", "c"]
     assert [t["started_at"] for t in tasks_of(tasks)[:2]] == [t["started_at"] for t in before]
     [entry] = json.loads(tasks.read_text())["extensions"]
-    assert entry["added"] == 1 and entry["config_sha256"]
+    assert entry["added"] == 1
+    assert entry["config_sha256"]
 
 
 # The refusals themselves, on `plan_extension` directly: a config dict and a
@@ -243,7 +249,8 @@ def test_plan_extension_adds_the_inputs_a_widened_glob_finds(tmp_path):
     cfg, data, vdir = campaign(tmp_path)
     ext = extend.plan_extension(data, widened(cfg), vdir)
     assert [t["id"] for t in ext.added] == ["w/arm=x/cases/c"]
-    assert ext.new_arms == 0 and ext.variants_per_instance == 1
+    assert ext.new_arms == 0
+    assert ext.variants_per_instance == 1
 
 
 def test_plan_extension_with_nothing_new_adds_nothing(tmp_path):
@@ -252,7 +259,7 @@ def test_plan_extension_with_nothing_new_adds_nothing(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "change, field",
+    ("change", "field"),
     [
         (
             lambda c: {
@@ -331,7 +338,8 @@ def test_plan_extension_refuses_new_arms_unless_allowed(tmp_path, more):
 
     ext = extend.plan_extension(data, grown, vdir, allow_new_arms=True)
     # Two old inputs gain one arm each; the new input c brings both of its own.
-    assert ext.new_arms == 2 and len(ext.added) == 4
+    assert ext.new_arms == 2
+    assert len(ext.added) == 4
     assert ext.variants_per_instance == 2
     assert [t["file"].rsplit("/", 1)[1] for t in ext.added] == [
         "a.txt",
@@ -365,15 +373,19 @@ def test_extend_refuses_new_arms_unless_allowed(tmp_path, capsys):
     argv = ["build", str(cfg), f"-Droot={tmp_path}", "--extend", str(tasks), "--json"]
 
     code, out = json_out(capsys, argv)
-    assert code == 1 and set(out) == {"error", "remedy"}
-    assert "new arms" in out["error"] and "--allow-new-arms" in out["remedy"]
+    assert code == 1
+    assert set(out) == {"error", "remedy"}
+    assert "new arms" in out["error"]
+    assert "--allow-new-arms" in out["remedy"]
     assert "extensions" not in json.loads(tasks.read_text())
 
     code, out = json_out(capsys, argv + ["--allow-new-arms"])
-    assert code == 0 and out["added"] == 2
+    assert code == 0
+    assert out["added"] == 2
     data = json.loads(tasks.read_text())
     [entry] = data["extensions"]
-    assert entry["allow_new_arms"] and entry["new_arms"] == 2
+    assert entry["allow_new_arms"]
+    assert entry["new_arms"] == 2
     assert data["variants_per_instance"] == 2
 
 
@@ -414,7 +426,8 @@ def test_collect_is_safe_while_running_and_idempotent(tmp_path, capsys):
             time.sleep(0.05)
 
         code, out = json_out(capsys, collect)
-        assert code == 0 and (out["collected"], out["skipped"]) == (1, 0)
+        assert code == 0
+        assert (out["collected"], out["skipped"]) == (1, 0)
         assert [n["id"] for n in out["not_produced"]] == ["w/cases/b"]
         assert not (corpus / "cases" / "b.out").exists()
     finally:
@@ -437,9 +450,11 @@ def test_collect_is_safe_while_running_and_idempotent(tmp_path, capsys):
     )
 
     code, out = json_out(capsys, collect)
-    assert code == 1 and "--replace" in out["remedy"]
+    assert code == 1
+    assert "--replace" in out["remedy"]
     code, out = json_out(capsys, collect + ["--replace"])
-    assert code == 0 and out["collected"] == 1
+    assert code == 0
+    assert out["collected"] == 1
     assert (corpus / "cases" / "a.out").read_text() == "v2\n"
 
 
@@ -463,7 +478,8 @@ def test_collect_names_same_stem_inputs_apart(tmp_path, capsys):
             "--json",
         ],
     )
-    assert code == 0 and out["collected"] == 2
+    assert code == 0
+    assert out["collected"] == 2
     got = sorted(str(p.relative_to(corpus)) for p in corpus.rglob("*.fzn"))
     assert got == ["cases/a/PSP7.fzn", "cases/b/PSP7.fzn"]
 
@@ -490,7 +506,8 @@ def produced_task(tmp_path: Path, content: str = "v1") -> dict:
 def test_plan_task_places_a_produced_product(tmp_path):
     t = produced_task(tmp_path)
     step = products.plan_task(t, "out.txt", tmp_path / "corpus" / "a")
-    assert step.action == "place" and step.src == tmp_path / "run" / "out.txt"
+    assert step.action == "place"
+    assert step.src == tmp_path / "run" / "out.txt"
     assert not (tmp_path / "corpus").exists(), "planning must touch nothing"
 
 
@@ -507,7 +524,8 @@ def test_plan_task_skips_what_was_not_produced(tmp_path, spoil):
     t = produced_task(tmp_path)
     spoil(t)
     step = products.plan_task(t, "out.txt", tmp_path / "a")
-    assert step.action == "not_produced" and step.target is None
+    assert step.action == "not_produced"
+    assert step.target is None
 
 
 def test_plan_task_leaves_a_product_changed_since_its_outcome(tmp_path):
@@ -566,7 +584,8 @@ def test_prepare_collection_picks_or_refuses_the_product(tmp_path):
 
     campaign_with("out.txt")
     c = products.prepare_collection(tasks)
-    assert c.product == "out.txt" and len(c.tasks) == 1
+    assert c.product == "out.txt"
+    assert len(c.tasks) == 1
 
     campaign_with("out.txt", "model.fzn")
     with pytest.raises(products.CollectRefused, match="declares 2 products"):

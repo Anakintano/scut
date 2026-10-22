@@ -62,7 +62,7 @@ def events_of(task: dict) -> list[dict]:
 
 
 @pytest.mark.parametrize(
-    "text, expected",
+    ("text", "expected"),
     [
         ("+30s", BASE + timedelta(seconds=30)),
         ("+1h30m", BASE + timedelta(hours=1, minutes=30)),
@@ -164,7 +164,7 @@ def test_make_id_differs_per_tasks_json():
 
 
 @pytest.mark.parametrize(
-    "recorded, service, timer, state",
+    ("recorded", "service", "timer", "state"),
     [
         (None, {}, {"NextElapseUSecRealtime": "Fri 2026-10-02 22:00:00 CEST"}, "scheduled"),
         (None, {"ActiveState": "active"}, {}, "running"),
@@ -222,8 +222,10 @@ def test_install_list_cancel_roundtrip(tmp_path, fake_systemd):
     assert ["systemctl", "--user", "enable", "--now", f"{info['id']}.timer"] in fake_systemd.calls
 
     [s] = systemd.list_schedules()
-    assert s["id"] == info["id"] and s["state"] == "scheduled"
-    assert s["tasks_path"] == str(tasks) and s["counts"] == {"pending": 4}
+    assert s["id"] == info["id"]
+    assert s["state"] == "scheduled"
+    assert s["tasks_path"] == str(tasks)
+    assert s["counts"] == {"pending": 4}
 
     assert systemd.cancel([info["id"]])[0]["removed"]
     assert not list(systemd.unit_dir().glob("scut-*"))
@@ -314,7 +316,8 @@ def test_json_refusal_is_one_object_on_stdout(tmp_path, capsys):
     code = cli.main(["submit", "--local", str(tasks), "--json", "--at", "2000-01-01T00:00"])
     assert code == 1
     out = json.loads(capsys.readouterr().out)
-    assert set(out) == {"error", "remedy"} and "future" in out["error"]
+    assert set(out) == {"error", "remedy"}
+    assert "future" in out["error"]
 
 
 def test_dry_run_json_changes_nothing(tmp_path, capsys, fake_systemd):
@@ -339,7 +342,8 @@ def test_dry_run_json_changes_nothing(tmp_path, capsys, fake_systemd):
         == 0
     )
     out = json.loads(capsys.readouterr().out)
-    assert out["dry_run"] and "OnCalendar=" in out["units"]["timer"]
+    assert out["dry_run"]
+    assert "OnCalendar=" in out["units"]["timer"]
     at = datetime.fromisoformat(out["scheduled_for"])
     # --until counts from --at, not from now.
     assert datetime.fromisoformat(out["until"]) - at == timedelta(hours=2)
@@ -370,7 +374,8 @@ def test_local_run_records_done_failed_and_timestamps(tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["submit", "--local", str(tasks), "--json"]) == 1  # one cell fails
     out = json.loads(capsys.readouterr().out)  # child stdout kept off stdout
-    assert out["outcome"] == "failed" and (out["done"], out["failed"]) == (3, 1)
+    assert out["outcome"] == "failed"
+    assert (out["done"], out["failed"]) == (3, 1)
     by_id = {t["id"]: t for t in tasks_of(tasks)}
     assert by_id["sleep/arm=y/cases/b"]["status"] == "failed"
     assert all(t["started_at"] and t["finished_at"] for t in by_id.values())
@@ -444,7 +449,8 @@ def test_install_skill_is_thin_idempotent_and_polite(tmp_path, monkeypatch):
     p = agent_help.install_skill()
     assert p == tmp_path / "skills" / "scut" / "SKILL.md"
     first = p.read_text()
-    assert "scut agent-help" in first and first.startswith("---\nname: scut\n")
+    assert "scut agent-help" in first
+    assert first.startswith("---\nname: scut\n")
     assert agent_help.install_skill().read_text() == first
     p.write_text("someone else's skill")
     with pytest.raises(Refusal):
@@ -523,7 +529,8 @@ def test_a_stop_leaves_no_process_of_the_task(tmp_path, monkeypatch, kind):
         assert not survivors(f"sleep {secs}"), "the program's child outlived the stop"
         assert time.monotonic() - t0 < 20
         [t] = tasks_of(tasks)
-        assert t["status"] == "pending" and t["interrupted"]
+        assert t["status"] == "pending"
+        assert t["interrupted"]
         if kind != "ignores-sigterm":  # SIGKILLed wrappers record nothing
             assert any(e.get("type") == "meta" and e.get("signal") == 15 for e in events_of(t))
     finally:

@@ -231,7 +231,8 @@ def collect(
     # Every refusal has happened above, before anything was touched.
     for step in steps:
         if step.action == "place":
-            assert step.src is not None and step.target is not None  # noqa: S101 -- narrowing
+            assert step.src is not None  # noqa: S101 -- narrowing
+            assert step.target is not None  # noqa: S101 -- narrowing
             _place(step.src, step.target, link)
 
     def having(action: str) -> list[dict]:

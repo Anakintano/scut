@@ -115,7 +115,8 @@ def test_stored_values_are_reused_and_announced(project, monkeypatch, capsys):
     assert data["variable_sources"]["data"] == "stored"
     assert data["tasks"][0]["command"][:2] == ["echo", "hello"]
     err = capsys.readouterr().err
-    assert "using stored data=" in err and "using stored greeting=hello" in err
+    assert "using stored data=" in err
+    assert "using stored greeting=hello" in err
 
 
 def test_define_beats_stored_and_is_not_written(project, monkeypatch):
@@ -137,11 +138,13 @@ def test_reprompt_and_forget_ask_again_and_overwrite(project, monkeypatch):
 
     ans = Answers(monkeypatch, "hi")
     build(cfg, f"-Droot={tmp}", "--forget", "greeting")
-    assert len(ans.prompts) == 1 and stored(cfg)["greeting"] == "hi"
+    assert len(ans.prompts) == 1
+    assert stored(cfg)["greeting"] == "hi"
 
     ans = Answers(monkeypatch, str(tmp / "data"), "hey")
     build(cfg, f"-Droot={tmp}", "--reprompt")
-    assert len(ans.prompts) == 2 and stored(cfg)["greeting"] == "hey"
+    assert len(ans.prompts) == 2
+    assert stored(cfg)["greeting"] == "hey"
 
 
 def test_stale_absolute_path_warns(project, monkeypatch, capsys):
@@ -149,17 +152,18 @@ def test_stale_absolute_path_warns(project, monkeypatch, capsys):
     variables.save_stored(cfg, {"greeting": "/no/such/place", "data": str(tmp / "data")})
     build(cfg, f"-Droot={tmp}")
     err = capsys.readouterr().err
-    assert "WARNING" in err and "greeting=/no/such/place" in err
-    assert "data=" in err and err.count("does not exist") == 1, (
-        "only the non-resolving absolute path warns"
-    )
+    assert "WARNING" in err
+    assert "greeting=/no/such/place" in err
+    assert "data=" in err
+    assert err.count("does not exist") == 1, "only the non-resolving absolute path warns"
 
 
 def test_empty_answer_is_asked_again(project, monkeypatch):
     tmp, cfg = project
     ans = Answers(monkeypatch, str(tmp / "data"), "", "  ", "hello")
     build(cfg, f"-Droot={tmp}")
-    assert len(ans.prompts) == 4 and stored(cfg)["greeting"] == "hello"
+    assert len(ans.prompts) == 4
+    assert stored(cfg)["greeting"] == "hello"
 
 
 def test_a_failed_build_stores_nothing(project, monkeypatch):
@@ -188,7 +192,9 @@ def test_without_a_terminal_the_error_names_every_missing_variable(project, caps
     with pytest.raises(SystemExit):
         cli.main(["build", str(cfg), f"-Droot={tmp}"])
     err = capsys.readouterr().err
-    assert "${data}" in err and "${greeting}" in err and "-Dgreeting=..." in err
+    assert "${data}" in err
+    assert "${greeting}" in err
+    assert "-Dgreeting=..." in err
 
 
 def test_no_input_never_prompts(project, monkeypatch):
@@ -216,7 +222,8 @@ def test_two_configs_in_one_directory_do_not_share_values(project, monkeypatch):
     ans = Answers(monkeypatch, str(tmp / "data"), "salut")
     assert cli.main(["build", str(other), f"-Droot={tmp}"]) == 0
     assert len(ans.prompts) == 2
-    assert stored(cfg)["greeting"] == "hello" and stored(other)["greeting"] == "salut"
+    assert stored(cfg)["greeting"] == "hello"
+    assert stored(other)["greeting"] == "salut"
 
 
 def test_store_ignores_itself_in_git(project, monkeypatch):

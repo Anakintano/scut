@@ -151,7 +151,8 @@ def run_live(ctx, parser, cmd, redir: bool) -> int:
 
         # Both are PIPEs, so neither is None; the assert is for the type
         # checker's benefit and costs nothing at runtime.
-        assert proc.stdout is not None and proc.stderr is not None  # noqa: S101 -- see above
+        assert proc.stdout is not None  # noqa: S101 -- see above
+        assert proc.stderr is not None  # noqa: S101 -- see above
         out_stream, err_stream = proc.stdout, proc.stderr
 
         sel = selectors.DefaultSelector()

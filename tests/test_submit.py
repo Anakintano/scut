@@ -11,7 +11,7 @@ from scut.submit.slurm import _array_task_count, current_submitted_count
 
 
 @pytest.mark.parametrize(
-    "job_id, expected",
+    ("job_id", "expected"),
     [
         ("662099", 1),
         ("662100_351", 1),

@@ -94,11 +94,13 @@ def test_happy_path(tmp_path, exp):
     assert timedelta(seconds=4) <= lead <= timedelta(seconds=6)
 
     s, seen = wait_for(info["id"], outcome.TERMINAL)
-    assert seen[0] == "scheduled" and "running" in seen, seen
+    assert seen[0] == "scheduled", seen
+    assert "running" in seen, seen
     assert s["state"] == "failed"  # the fixture's one failing cell
     assert s["counts"] == {"done": 3, "failed": 1}
     assert all(t["started_at"] and t["finished_at"] for t in tasks_of(tasks))
-    assert Path(info["log"]).exists() and Path(info["outcome_file"]).exists()
+    assert Path(info["log"]).exists()
+    assert Path(info["outcome_file"]).exists()
 
 
 def test_deadline_interrupts_and_a_rerun_finishes(tmp_path, exp):

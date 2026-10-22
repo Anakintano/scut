@@ -112,7 +112,8 @@ master = ["ihs", "bnc"]
     combos = [(t["factors"]["seed"], t["factors"]["master"]) for t in data["tasks"]]
     assert combos == [(1, "ihs"), (1, "bnc"), (2, "ihs"), (2, "bnc")]
     # the paired comparison is a comparison of neighbours
-    assert combos[0][0] == combos[1][0] and combos[0][1] != combos[1][1]
+    assert combos[0][0] == combos[1][0]
+    assert combos[0][1] != combos[1][1]
 
 
 def test_chunking_never_splits_an_instance_block():
@@ -298,7 +299,8 @@ def test_config_describes_the_command_not_the_wrapper(tmp_path):
     argv = tasks_mod.task_argv(t, data)
     assert argv[0] == data["wrapper_python"]
     assert argv[1].endswith("wrap.py")
-    assert "--" in argv and argv[argv.index("--") + 1] == "echo"
+    assert "--" in argv
+    assert argv[argv.index("--") + 1] == "echo"
 
 
 def test_wrapper_is_stdlib_only():
