@@ -407,7 +407,7 @@ def test_plan_task_places_a_produced_product(tmp_path):
     lambda t: t.update(produced=False),                       # tasks.json says no
     lambda t: (Path(t["run_dir"]) / wrap.OUTCOME_FILE).unlink(),   # rerun in flight
     lambda t: wrap.write_outcome(Path(t["run_dir"]), 0, 15, ["out.txt"]),  # signalled
-])
+], ids=["unproduced", "in-flight", "signalled"])
 def test_plan_task_skips_what_was_not_produced(tmp_path, spoil):
     t = produced_task(tmp_path)
     spoil(t)
@@ -424,7 +424,7 @@ def test_plan_task_leaves_a_product_changed_since_its_outcome(tmp_path):
 @pytest.mark.parametrize("same", [
     lambda src, target: os.link(src, target),                 # the same inode
     lambda src, target: target.write_text(src.read_text()),   # the same content
-])
+], ids=["hardlink", "copy"])
 def test_plan_task_skips_a_target_that_already_holds_it(tmp_path, same):
     t = produced_task(tmp_path)
     target = tmp_path / "a"

@@ -42,7 +42,33 @@ packages = ["src/scut"]
 # when pyproject.toml does -- otherwise the cached wheel keeps the old version.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
-[tool.pytest.ini_options]
+[tool.ruff]
+line-length = 100
+target-version = "py311"          # matches requires-python
+
+[tool.ruff.lint]
+# Lenient to start; tightened one rule family at a time (docs/specs/pedantic-toolchain.md).
+select = ["E", "F", "I"]
+
+[tool.ruff.per-file-target-version]
+"src/scut/wrap.py" = "py39"       # runs under the compute node's python3; see CONTRIBUTING.md
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/scut", "tests"]
+
+[tool.pytest]
+strict = true                     # strict_config, strict_markers, strict_xfail, ...
 testpaths = ["tests"]
 pythonpath = ["tests"]
 markers = ["systemd: creates real systemd user units (opt-in: SCUT_SYSTEMD_TESTS=1)"]
+addopts = ["-ra"]
+
+[tool.coverage.run]
+branch = true
+source = ["scut"]
+
+[tool.coverage.report]
+fail_under = 0                    # raised to the measured baseline; only ever goes up
+show_missing = true
+skip_covered = true

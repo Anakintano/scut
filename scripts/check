@@ -1,0 +1,9 @@
+#!/bin/sh
+# Everything CI checks, in one command. Run it before pushing.
+set -eu
+uv lock --check
+uv run --locked ruff format --check
+uv run --locked ruff check
+uv run --locked mypy
+uv run --locked coverage run -m pytest
+uv run --locked coverage report
