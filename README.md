@@ -297,7 +297,8 @@ pinned by a test in `tests/test_invariants.py`:
 - **One way of running per machine.** Where Slurm is (`sbatch` on PATH), local runs
   (`submit --local`, `scut run`) are refused: a shared login node is no place for them.
   Where it is not, `submit` and `nodes` are refused, naming `--local` and `--sacct-file`.
-  To smoke-test a config, build it over a tiny glob and `scut submit` that.
+  To smoke-test a config, build it over a tiny glob and `scut submit` that. `scut --help`
+  says which kind of machine scut takes this one for, and marks what it refuses here.
 - **Slurm-only, on purpose.** The `sacctmgr` / `sacct` / `submitit` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.
 - **Legacy configs still parse.** The old `binary` + `arguments` form (where you spelled the

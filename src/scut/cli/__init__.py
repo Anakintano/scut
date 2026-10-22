@@ -26,6 +26,7 @@ import argparse
 import json
 import subprocess
 import sys
+import textwrap
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias
@@ -432,6 +433,17 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return wrap.main(argv)
 
 
+def _here() -> str:
+    """For ``--help`` of a command that only some machines may run."""
+    return f"Here: {host.describe()}."
+
+
+def _marked(help_text: str, *, needs_slurm: bool) -> str:
+    """`help_text`, with a note if this machine is the wrong kind for it."""
+    note = host.refused_here(needs_slurm=needs_slurm)
+    return f"{help_text} [{note}]" if note else help_text
+
+
 def _add_build_parser(sub: Subcommands) -> None:
     b = sub.add_parser("build", help="config -> a new numbered tasks.json")
     b.add_argument("config", type=Path)
@@ -482,12 +494,22 @@ def _add_plan_parser(sub: Subcommands) -> None:
 def _add_submit_parser(sub: Subcommands) -> None:
     s = sub.add_parser(
         "submit",
-        help="submit pending tasks within quota, or run them here (--local), now or later (--at)",
+        help="submit pending tasks within quota, or run them here (--local), now or later (--at)"
+        + (
+            f" [here: Slurm only; for --local, {host.ON_OWN_MACHINE}]"
+            if host.has_slurm()
+            else f" [here: --local only; to submit to Slurm, {host.ON_LOGIN_NODE}]"
+        ),
+        description=_here(),
     )
     s.add_argument("tasks_path", nargs="?")
-    s.add_argument("--local", action="store_true", help="run here instead of submitting to Slurm")
+    s.add_argument(
+        "--local",
+        action="store_true",
+        help=_marked("run here instead of submitting to Slurm", needs_slurm=False),
+    )
     s.add_argument("--limit", type=int, help="take at most this many tasks")
-    loc = s.add_argument_group("local runs")
+    loc = s.add_argument_group("local runs", host.refused_here(needs_slurm=False))
     loc.add_argument("--jobs", type=int, metavar="N", help="tasks at once (default 1)")
     loc.add_argument(
         "--until",
@@ -497,7 +519,9 @@ def _add_submit_parser(sub: Subcommands) -> None:
     loc.add_argument(
         "--json", action="store_true", help="print one JSON object on stdout; logs stay on stderr"
     )
-    at = s.add_argument_group("scheduling a local run (systemd user timer)")
+    at = s.add_argument_group(
+        "scheduling a local run (systemd user timer)", host.refused_here(needs_slurm=False)
+    )
     at.add_argument(
         "--at",
         metavar="WHEN",
@@ -589,7 +613,16 @@ def _add_collect_parser(sub: Subcommands) -> None:
 
 
 def _add_nodes_parser(sub: Subcommands) -> None:
-    n = sub.add_parser("nodes", help="join sacct: which node ran each task")
+    n = sub.add_parser(
+        "nodes",
+        help="join sacct: which node ran each task"
+        + (
+            ""
+            if host.has_slurm()
+            else f" [here: --sacct-file only; for sacct, {host.ON_LOGIN_NODE}]"
+        ),
+        description=_here(),
+    )
     n.add_argument("tasks_path", nargs="?")
     n.add_argument("-o", "--output", type=Path, default=None)
     n.add_argument(
@@ -602,7 +635,11 @@ def _add_nodes_parser(sub: Subcommands) -> None:
 
 
 def _add_run_parser(sub: Subcommands) -> None:
-    r = sub.add_parser("run", help="run one command under the wrapper (debugging)")
+    r = sub.add_parser(
+        "run",
+        help=_marked("run one command under the wrapper (debugging)", needs_slurm=False),
+        description=_here(),
+    )
     r.add_argument("--parser")
     r.add_argument("--redir", action="store_true")
     r.add_argument(
@@ -640,7 +677,10 @@ def build_argparser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="scut",
         description=("A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"),
-        epilog="AI agents operating scut: run `scut agent-help` first.",
+        epilog=textwrap.fill(_here(), width=78)
+        + "\n\nAI agents operating scut: run `scut agent-help` first.",
+        # Keeps the epilog's paragraphs; argument help is wrapped as usual.
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("-V", "--version", action="version", version=f"scut {__version__}")
@@ -668,6 +708,7 @@ def _check_host(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
     _setup_logging(args.verbose)
+    logger.debug(host.describe())
     try:
         _check_host(args)  # before anything else, so the refusal is the first word
         code: int = args.func(args)

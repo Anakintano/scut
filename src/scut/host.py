@@ -23,10 +23,37 @@ import shutil
 
 from .config import Refusal
 
+#: Where a refused command belongs; shared by the refusals and ``--help``.
+ON_LOGIN_NODE = "run it on the cluster's login node"
+ON_OWN_MACHINE = "run it on your own machine"
+
 
 def has_slurm() -> bool:
     """Whether this machine can submit to Slurm: ``sbatch`` is on PATH."""
     return shutil.which("sbatch") is not None
+
+
+def describe() -> str:
+    """What scut takes this machine for, and so which way tasks run here."""
+    if has_slurm():
+        return (
+            f"this machine has Slurm (`sbatch` at {shutil.which('sbatch') or 'sbatch'}): "
+            f"tasks run through `scut submit`; local runs are refused here"
+        )
+    return (
+        "this machine has no Slurm (no `sbatch` on PATH): tasks run here, through "
+        "`scut submit --local`; Slurm commands are refused here"
+    )
+
+
+def refused_here(*, needs_slurm: bool) -> str | None:
+    """A note for ``--help`` on a command that needs the other kind of machine,
+    or None if it is allowed here."""
+    if has_slurm() == needs_slurm:
+        return None
+    if needs_slurm:
+        return f"refused here, no Slurm: {ON_LOGIN_NODE}"
+    return f"refused here, a Slurm login node: {ON_OWN_MACHINE}"
 
 
 def require_slurm(what: str, *, local_alternative: str | None = None) -> None:
@@ -35,9 +62,7 @@ def require_slurm(what: str, *, local_alternative: str | None = None) -> None:
         return
     raise Refusal(
         f"{what} needs Slurm, and this machine has none (no `sbatch` on PATH)",
-        f"run it on the cluster's login node, or {local_alternative} here"
-        if local_alternative
-        else "run it on the cluster's login node",
+        f"{ON_LOGIN_NODE}, or {local_alternative} here" if local_alternative else ON_LOGIN_NODE,
     )
 
 
@@ -49,5 +74,5 @@ def require_no_slurm(what: str) -> None:
         f"{what} runs tasks on this machine, which has Slurm (`sbatch` is on PATH): "
         f"a shared login node is no place for local runs",
         "to smoke-test, build the campaign over a tiny glob and `scut submit` it; "
-        "to run locally, build and run it on your own machine",
+        f"to run locally, build and {ON_OWN_MACHINE}",
     )

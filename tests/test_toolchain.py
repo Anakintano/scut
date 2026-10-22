@@ -209,3 +209,42 @@ def test_reading_commands_and_sacct_files_work_anywhere(tmp_path, monkeypatch):
         tasks = str(tmp_path / "experiments" / "latest" / "tasks.json")
         assert cli.main(["plan", tasks]) == 0
         assert cli.main(["status", tasks]) == 0
+
+
+def _help(monkeypatch, capsys, slurm_host: bool, *argv: str) -> str:
+    monkeypatch.setattr(host, "has_slurm", lambda: slurm_host)
+    with pytest.raises(SystemExit):
+        cli.main([*argv, "--help"])
+    return _flat(capsys.readouterr().out)
+
+
+def _flat(text: str) -> str:
+    """Without whitespace: argparse wraps lines, and breaks them at hyphens too."""
+    return "".join(text.split())
+
+
+def test_help_says_which_machine_this_is_and_marks_what_is_refused(monkeypatch, capsys):
+    """Same commands everywhere; the help says which ones this machine refuses,
+    and where to run them instead."""
+    own = _help(monkeypatch, capsys, False)
+    assert _flat("Here: this machine has no Slurm") in own
+    assert (
+        _flat("[here: --local only; to submit to Slurm, run it on the cluster's login node]") in own
+    )
+    assert _flat("[here: --sacct-file only") in own
+    assert _flat("refused here") not in own.split(_flat("run one command"))[1].split("replay")[0]
+
+    login = _help(monkeypatch, capsys, True)
+    assert _flat("Here: this machine has Slurm") in login
+    assert _flat("[here: Slurm only; for --local, run it on your own machine]") in login
+    assert (
+        _flat("(debugging) [refused here, a Slurm login node: run it on your own machine]") in login
+    )
+
+    submit = _help(monkeypatch, capsys, True, "submit")
+    assert _flat("Here: this machine has Slurm") in submit
+    assert _flat("local runs: refused here") in submit
+    assert _flat("scheduling a local run (systemd user timer): refused here") in submit
+    assert _flat("refused here, a Slurm login node") not in _help(
+        monkeypatch, capsys, False, "submit"
+    )
