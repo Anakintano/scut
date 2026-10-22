@@ -96,7 +96,7 @@ def collect(tasks_path: Path, output: Path | None = None, sacct_file: Path | Non
         instance = t["id"].split("/")[-1]
         rows.append((t["id"], program, variant, instance, jid, node, state, elapsed))
 
-    with open(out_path, "w") as f:
+    with out_path.open("w") as f:
         f.write("task_id\tprogram\tvariant\tinstance\tslurm_job_id\tnode\tstate\telapsed\n")
         for r in rows:
             f.write("\t".join(r) + "\n")

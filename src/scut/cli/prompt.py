@@ -12,6 +12,7 @@ import glob
 import os
 import string
 import sys
+from pathlib import Path
 
 from ..config import CannotAsk, die
 from ..variables import normalise
@@ -94,11 +95,13 @@ def complete_path(text: str) -> list[str]:
     `text` is returned with its own spelling of the prefix (``~`` included),
     so readline's replacement of the word stays consistent with what was typed.
     """
-    expanded = os.path.expanduser(text)
+    # Strings, not Path: Path("") is "." and Path("a/") drops the "/", and
+    # completion must keep the user's spelling of both.
+    expanded = os.path.expanduser(text)  # noqa: PTH111 -- see above
     out = []
-    for match in sorted(glob.glob(glob.escape(expanded) + "*")):
+    for match in sorted(glob.glob(glob.escape(expanded) + "*")):  # noqa: PTH207 -- see above
         shown = text + match[len(expanded) :] if expanded != text else match
-        out.append(shown + "/" if os.path.isdir(match) else shown)
+        out.append(shown + "/" if Path(match).is_dir() else shown)
     return out
 
 

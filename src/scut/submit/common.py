@@ -21,7 +21,7 @@ def task_lock(tasks_path: Path):
     scheduled run and a manual ``scut submit`` can never both claim a task.
     """
     lock = tasks_path.with_name(tasks_path.name + ".lock")
-    with open(lock, "a") as fh:
+    with lock.open("a") as fh:
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -50,7 +50,8 @@ def start_one(argv, run_dir, stdout=None, *, own_group: bool = False) -> subproc
     env = os.environ.copy()
     env["EXPERIMENT_RUN_DIR"] = run_dir
     return subprocess.Popen(
-        [os.path.expanduser(argv[0])] + list(argv[1:]),
+        # Not Path(): it would turn ./prog into prog, a $PATH lookup.
+        [os.path.expanduser(argv[0])] + list(argv[1:]),  # noqa: PTH111 -- see above
         env=env,
         stdout=stdout,
         start_new_session=own_group,

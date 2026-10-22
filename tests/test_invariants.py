@@ -213,7 +213,7 @@ def test_reruns_are_numbered_and_latest_follows(tmp_path):
     root = tmp_path / "experiments"
     assert (root / "1" / "tasks.json").exists()
     assert (root / "2" / "tasks.json").exists()
-    assert os.readlink(root / "latest") == "2", "latest must be a *relative* symlink"
+    assert str((root / "latest").readlink()) == "2", "latest must be a *relative* symlink"
 
 
 def test_version_dir_refuses_to_reuse(tmp_path):

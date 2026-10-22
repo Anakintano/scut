@@ -424,9 +424,7 @@ def test_collect_is_safe_while_running_and_idempotent(tmp_path, capsys):
     code, out = json_out(capsys, collect)
     assert (out["collected"], out["skipped"], out["not_produced"]) == (1, 1, [])
     assert (corpus / "cases" / "a.out").read_text() == "v1\n"
-    assert os.path.samefile(
-        corpus / "cases" / "a.out", Path(tasks_of(tasks)[0]["run_dir"]) / "out.txt"
-    )
+    assert (corpus / "cases" / "a.out").samefile(Path(tasks_of(tasks)[0]["run_dir"]) / "out.txt")
 
     # A forced rerun that changes a product someone may have consumed.
     content.write_text("v2\n")

@@ -262,7 +262,7 @@ def plan(
         argv=argv,
         until=until,
         wake=wake,
-        cwd=os.getcwd(),
+        cwd=str(Path.cwd()),
         path_env=os.environ.get("PATH", ""),
     )
     return {

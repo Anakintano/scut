@@ -76,7 +76,7 @@ def reconcile(data: dict) -> bool:
 
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with path.open("rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
@@ -121,7 +121,7 @@ def _place(src: Path, target: Path, link: str) -> None:
                 "pass --link copy (or --link sym)",
             ) from e
         raise
-    os.replace(tmp, target)
+    tmp.replace(target)
 
 
 @dataclass(frozen=True)

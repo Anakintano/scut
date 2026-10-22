@@ -26,7 +26,6 @@ The prompt itself is part of the command line, in `scut.cli.prompt`.
 from __future__ import annotations
 
 import json
-import os
 import tomllib
 from pathlib import Path
 
@@ -91,8 +90,8 @@ def save_stored(config_path: Path, new_values: dict[str, str]) -> None:
 
 def check_recollected(name: str, value: str, source: Path) -> None:
     logger.info(f"using stored {name}={value}  (from {source})")
-    expanded = os.path.expanduser(value)
-    if os.path.isabs(expanded) and not os.path.exists(expanded):
+    expanded = Path(value).expanduser()
+    if expanded.is_absolute() and not expanded.exists():
         logger.warning(
             f"stored {name}={value} is an absolute path that does not exist — "
             f"stale? override with -D{name}=... or `--reprompt`"
@@ -102,7 +101,7 @@ def check_recollected(name: str, value: str, source: Path) -> None:
 def normalise(value: str) -> str:
     """``~`` expanded; an existing relative path made absolute, so the stored
     value survives a build from a different working directory."""
-    expanded = os.path.expanduser(value)
-    if os.path.exists(expanded):
-        return str(Path(expanded).resolve())
+    expanded = Path(value).expanduser()
+    if value and expanded.exists():  # Path("") is ".", which always exists
+        return str(expanded.resolve())
     return value

@@ -73,7 +73,8 @@ def expand_input_args(raw_args: list[str]):
     pattern = next((a[len("path|") :] for a in raw_args[1:] if a.startswith("path|")), None)
     if pattern is None:
         die(f"Arguments {raw_args} do not have any path segments")
-    matches = sorted(glob.glob(pattern, recursive=True))
+    # glob.glob, not Path.glob: the pattern is the user's, and may be absolute.
+    matches = sorted(glob.glob(pattern, recursive=True))  # noqa: PTH207 -- see above
     logger.debug(f"pattern {pattern!r} matched {len(matches)} file(s)")
     if not matches:
         logger.warning(f"pattern {pattern!r} matched 0 files — check the path substitution")

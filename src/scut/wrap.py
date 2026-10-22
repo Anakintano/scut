@@ -69,7 +69,7 @@ class Context:
         events_dir = self.run_dir / "events"
         events_dir.mkdir(parents=True, exist_ok=True)
         path = events_dir / f"events-{int(self.start_time)}.jsonl"
-        return open(path, "a", buffering=1)  # line-buffered: see module docstring
+        return path.open("a", buffering=1)  # line-buffered: see module docstring
 
     def emit(self, event: dict) -> None:
         event = dict(event)
@@ -210,7 +210,7 @@ def run_replay(ctx, parser) -> None:
         path = ctx.run_dir / name
         if not path.exists():
             continue
-        with open(path, errors="replace") as fh:
+        with path.open(errors="replace") as fh:
             for line in fh:
                 _call(parser, hook, ctx, line.rstrip("\n"))
     _call(parser, "on_exit", ctx, None)
@@ -247,7 +247,7 @@ def replay_many(root_dir, parser) -> None:
 def dump_metadata(ctx, output_envs=False) -> None:
     (ctx.run_dir / "argv.json").write_text(json.dumps(ctx.argv, indent=2))
     if output_envs:
-        with open(ctx.run_dir / "env.txt", "w") as f:
+        with (ctx.run_dir / "env.txt").open("w") as f:
             for k, v in sorted(os.environ.items()):
                 f.write(f"{k}={v}\n")
 
@@ -265,7 +265,7 @@ def clear_outcome(run_dir: Path, products) -> None:
 
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
+    with path.open("rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
@@ -290,7 +290,7 @@ def write_outcome(run_dir: Path, code, killed_by, products) -> dict:
     }
     tmp = run_dir / (OUTCOME_FILE + ".tmp")
     tmp.write_text(json.dumps(outcome, indent=2))
-    os.replace(tmp, run_dir / OUTCOME_FILE)
+    tmp.replace(run_dir / OUTCOME_FILE)
     return outcome
 
 
