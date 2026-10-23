@@ -92,6 +92,43 @@ class ExtensionRecord(TypedDict):
     allow_new_arms: bool
 
 
+class GitFingerprint(TypedDict):
+    """A ``git`` dependency at build time: which source was checked out."""
+
+    path: str
+    head: str
+    describe: str
+    #: Uncommitted changes to tracked files; untracked files do not count.
+    dirty: bool
+    #: sha256 of ``git diff HEAD --binary``, only when dirty: a tree that was
+    #: already dirty at build and was edited since must still count as changed.
+    diff_sha256: NotRequired[str]
+    #: The pin as written in the config, if there was one.
+    expect: NotRequired[str]
+
+
+class FileFingerprint(TypedDict):
+    """A ``file`` dependency at build time: what actually runs."""
+
+    path: str
+    sha256: str
+
+
+class CommandFingerprint(TypedDict):
+    """A ``command`` dependency at build time: the sha256 of its stdout."""
+
+    argv: list[str]
+    sha256: str
+
+
+class DependencyRecord(TypedDict, total=False):
+    """One ``[dependency.<name>]``, fingerprinted; it has at least one of the three."""
+
+    git: GitFingerprint
+    file: FileFingerprint
+    command: CommandFingerprint
+
+
 class TasksFile(TypedDict):
     """``tasks.json``: one campaign, and the record of how it was built."""
 
@@ -110,6 +147,9 @@ class TasksFile(TypedDict):
     factors: NotRequired[dict[str, list[Any]]]
     variants_per_instance: NotRequired[int]
     extensions: NotRequired[list[ExtensionRecord]]
+    # Only present when the config declares dependencies; a file without it is
+    # not checked at submit (see `scut.dependencies`).
+    dependencies: NotRequired[dict[str, DependencyRecord]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +167,20 @@ class ProgramSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class DependencySpec:
+    """One ``[dependency.<name>]`` as written; at least one of `git`, `file`, `command`."""
+
+    #: A work tree: its ``HEAD``, ``git describe``, and whether it is dirty.
+    git: str | None
+    #: A file whose sha256 is recorded.
+    file: str | None
+    #: An argv whose stdout's sha256 is recorded.
+    command: list[str] | None
+    #: A commit-hash prefix or tag that `git`'s ``HEAD`` must be; only with `git`.
+    expect: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Config:
     """A validated experiment config."""
 
@@ -138,6 +192,8 @@ class Config:
     slurm: SlurmTable
     resource_limits: ResourceLimitsTable
     factors: dict[str, list[Any]]
+    #: ``[dependency.<name>]``, in file order; empty when none are declared.
+    dependencies: dict[str, DependencySpec]
 
 
 @dataclass(frozen=True, slots=True)

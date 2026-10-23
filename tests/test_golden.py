@@ -118,3 +118,9 @@ def test_legacy_commands_are_passed_through_unwrapped(legacy_tasks):
     assert argv[0].endswith("runwrap.py"), argv[0]
     assert argv[1] == "run"
     assert argv[-2:] == [t["kind"], t["file"]], "the old contract appends the input's kind and path"
+
+
+def test_a_config_without_dependencies_records_none(legacy_tasks):
+    """`dependencies` is additive: a config that declares none builds a file without
+    the key, as before it existed, and such a file is not checked at submit."""
+    assert "dependencies" not in legacy_tasks

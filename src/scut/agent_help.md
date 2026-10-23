@@ -80,6 +80,24 @@ re-runs a `done` one.
 - **The systemd user manager is not reachable.** You are probably not in a login
   session on that machine. Tell the user.
 
+## Dependencies
+
+- When you know of a program the campaign relies on that its `command` does not name (a
+  solver that `minizinc` finds through its registry, a binary built from another repo),
+  **declare it** in `[dependency.<name>]` with `git` (the source work tree), `file` (the
+  binary that runs) and/or `command` (an argv whose output identifies it, such as
+  `["minizinc", "--solvers-json"]`). Only declared ones are checked. If the user names a
+  version, add `expect` with that commit or tag.
+- Check the `dependencies` lines of `scut plan` against what the user intends.
+- A refusal at `build` means the work tree is not at the pinned commit, or is dirty. A
+  refusal at `submit`, `submit --local`, `--at` or `build --extend` means a dependency
+  changed since the campaign was built. **Tell the user** which one and both values; do not
+  check out, rebuild or reinstall anything yourself to make the refusal go away, and do not
+  edit `tasks.json`. The remedy is the user's choice: restore the recorded version, or
+  `scut build` a new campaign.
+- A scheduled run that refused when it fired is `failed`, with the reason in its outcome's
+  `error`.
+
 ## Products, extending, collecting
 
 - A program with `products = [...]` in its config is **`produced`** when it exited 0, was

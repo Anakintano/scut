@@ -30,6 +30,7 @@ src/scut/
   tasks.py           config -> ordered task list (the invariants live here); wrapper argv
   version.py         numbered campaign dirs and the `latest` symlink
   extend.py          `build --extend`: append new inputs to an existing campaign
+  dependencies.py    [dependency.*]: fingerprinted at build, checked before anything runs
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
   submit/common.py   the tasks.json lock, atomic persist, starting one wrapper

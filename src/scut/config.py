@@ -29,7 +29,7 @@ from typing import Any
 
 from loguru import logger
 
-from .model import Config, ProgramSpec
+from .model import Config, DependencySpec, ProgramSpec
 
 
 class ScutError(Exception):
@@ -286,6 +286,43 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
         slurm=cfg["slurm"],
         resource_limits=cfg["resource_limits"],
         factors=cfg.get("factors", {}),
+        dependencies={
+            name: dependency_spec(name, dcfg) for name, dcfg in cfg.get("dependency", {}).items()
+        },
+    )
+
+
+DEPENDENCY_KEYS = ("git", "file", "command", "expect")
+
+
+def dependency_spec(name: str, dcfg: Any) -> DependencySpec:
+    """One ``[dependency.<name>]``, checked; see `scut.dependencies` for what each key records."""
+    where = f"[dependency.{name}]"
+    if not isinstance(dcfg, dict):
+        raise ScutError(f"{where} must be a table with `git`, `file` and/or `command`")
+    unknown = sorted(set(dcfg) - set(DEPENDENCY_KEYS))
+    if unknown:
+        raise ScutError(f"{where} has unknown key(s) {unknown}; known: {list(DEPENDENCY_KEYS)}")
+    if not any(k in dcfg for k in ("git", "file", "command")):
+        raise ScutError(f"{where} needs at least one of `git`, `file` or `command`")
+    if "expect" in dcfg and "git" not in dcfg:
+        raise ScutError(f"{where}.expect pins a commit, so it needs `git` (the work tree)")
+    for key in ("git", "file", "expect"):
+        if key in dcfg and not (isinstance(dcfg[key], str) and dcfg[key]):
+            raise ScutError(f"{where}.{key} must be a non-empty string")
+    command = dcfg.get("command")
+    if command is not None and not (
+        isinstance(command, list) and command and all(isinstance(t, str) for t in command)
+    ):
+        raise ScutError(
+            f"{where}.command must be a non-empty list of tokens, not a string — "
+            f"scut never runs anything through a shell"
+        )
+    return DependencySpec(
+        git=dcfg.get("git"),
+        file=dcfg.get("file"),
+        command=list(command) if command is not None else None,
+        expect=dcfg.get("expect"),
     )
 
 

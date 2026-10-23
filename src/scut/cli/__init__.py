@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from loguru import logger
 
-from scut import __version__, clock, config, host, nodes, version
+from scut import __version__, clock, config, dependencies, host, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
 from scut.config import Refusal, ScutError
@@ -123,6 +123,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     if args.allow_new_arms:
         raise Refusal("--allow-new-arms only applies with --extend")
 
+    # Before the numbered dir exists: a refused pin leaves nothing behind.
+    deps = dependencies.record(cfg.dependencies)
     experiment_root = Path(cfg.experiment_root)
     experiment_root.mkdir(parents=True, exist_ok=True)
     version_dir = version.next_version_dir(experiment_root)
@@ -141,6 +143,8 @@ def cmd_build(args: argparse.Namespace) -> int:
                 # "define" | "stored" | "prompt": a stored value is the one that can go
                 # stale without anybody noticing, so the record says which ones were.
                 "variable_sources": sources,
+                # Only when declared, so a config without any builds the same file as before.
+                **({"dependencies": deps} if deps else {}),
                 "slurm": cfg.slurm,
                 "resource_limits": cfg.resource_limits,
                 "factors": cfg.factors,
@@ -202,6 +206,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
         )
         print("                  rightmost varies fastest, so its levels are adjacent")
     print(f"  wrapper         {data['wrapper_python']} {data['wrapper_path']}")
+    for i, (name, rec) in enumerate(data.get("dependencies", {}).items()):
+        label = "dependencies" if i == 0 else ""
+        print(f"  {label:<15s} {name}: {dependencies.summary(rec)}")
 
     idx = args.index if args.index is not None else 0
     if not 0 <= idx < len(task_list):

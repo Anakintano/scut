@@ -83,6 +83,46 @@ Each `${name}` is resolved **`-D` → remembered → prompt → error**:
 - A value is remembered only once the build succeeds, so a typo that globbed 0 files is
   not kept.
 
+### Dependencies the command doesn't name
+
+A campaign once ran against a solver build other than the one intended. Its command ran
+`main.py`, `main.py` called `minizinc`, and `minizinc` found the solver through its own
+registry, so nothing in the config said which build that was, and nothing could notice. You
+**declare** such a dependency, and `scut` fingerprints it at `build` and checks it before
+anything runs:
+
+```toml
+[dependency.pumpkin]
+git    = "${pumpkin_repo}"                                # which source: HEAD, describe, dirty
+file   = "${pumpkin_repo}/target/release/pumpkin-solver"  # what runs: the binary's sha256
+expect = "${pumpkin_commit}"                              # optional pin, checked against git
+
+[dependency.minizinc-solvers]
+command = ["minizinc", "--solvers-json"]                  # the sha256 of its stdout
+```
+
+- **`git`** records the work tree's `HEAD`, `git describe --tags --dirty --always`, and
+  whether tracked files have uncommitted changes. **`file`** records a file's sha256: a
+  commit does not prove that the binary was rebuilt from it, so use the two together.
+  **`command`** records the sha256 of an argv's stdout, for indirection such as MiniZinc's
+  solver registry. It runs where `build` and `submit` run, never on a compute node, and in
+  the current directory, so give it absolute paths.
+- **`expect`** (only with `git`) is a commit-hash prefix or a tag. `build` refuses when it is
+  not `HEAD`, and when the pinned tree is dirty, since that cannot be the pinned commit. An
+  unpinned dirty tree is recorded with a warning.
+- The fingerprints go into `tasks.json` under `dependencies`, and `scut plan` shows them.
+- **`scut submit`**, `scut submit --local`, a scheduled run (when you schedule it, and again
+  when it fires) and `scut build --extend` fingerprint everything again and **refuse** if
+  anything differs, naming the dependency and both values. A scheduled run that refuses
+  records `failed`, with the reason. There is no override: restore the recorded version, or
+  `scut build` a new campaign. A rebuild is cheap and never overwrites, and one campaign
+  should mean one set of dependencies.
+- Only **declared** dependencies are checked. `scut` does not guess them from `PATH`, which
+  would be unreliable and hard to review. A `tasks.json` from before this feature has no
+  `dependencies` and is not checked.
+- Values go through `${}` like the rest of the config, so `-Dpumpkin_commit=...` works and
+  is remembered like any other variable.
+
 ## Writing a parser
 
 A run's stdout and stderr are streamed live to a parser module of yours, which turns them
