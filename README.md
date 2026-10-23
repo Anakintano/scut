@@ -191,12 +191,21 @@ campaign.
   `--allow-new-arms`: they would run at another time on other nodes than the old arms, which
   is the confound invariant 1 exists to prevent.
 
-## Why it exists
+## Why it exists, and why not something else
 
 It grew out of a pile of scripts written after
 [`ConSol-Lab/gourd`](https://github.com/ConSol-Lab/gourd) — which did this job well —
-stopped being maintained. `scut` is the same shape, quite a bit smaller, and this time the
-parts that matter have tests.
+stopped being maintained (its last commit is from June 2025). `scut` is the same shape,
+quite a bit smaller, and this time the parts that matter have tests.
+
+Two maintained tools come close enough that the question comes up, and each is the better
+choice somewhere:
+
+| Tool | Better than `scut` at | Why not here |
+| --- | --- | --- |
+| [Row](https://row.readthedocs.io/) | the workflow model: products, idempotent completion, extending sweeps | no job arrays, so few submissions *or* high concurrency, never both |
+| [copperbench](https://github.com/tlyphed/copperbench) | measurement: runtimes that do not depend on what else the node is doing | that needs the cluster set up for it; without it, its run order confounds arm with time |
+| gourd | — | unmaintained |
 
 ### Why not Row?
 
@@ -254,6 +263,72 @@ voiding an entire ablation) were both joins between two representations that dis
 tens of concurrent jobs; an array-emitting backend in Row (a fork or a substantial upstream
 PR, not a config change); or a cluster quota model where array elements stop being the
 efficient unit.
+
+### Why not copperbench?
+
+[copperbench](https://github.com/tlyphed/copperbench) comes from Fichte, Geibinger, Hecher
+and Schlögel, *Parallel Empirical Evaluations: Resilience despite Concurrency* (AAAI 2024).
+It is the closest tool in purpose: it turns a list of configurations and a list of
+instances into one Slurm job array, and wraps every run so that its runtime can be
+trusted. Its answer to noisy neighbours is the right one wherever it is available:
+**remove the noise.**
+
+- The shared L3 cache is partitioned with Intel RDT (`resctrl`) from a Slurm prolog.
+  Core requests are rounded up to whole memory lines. Each run gets the same slice of the
+  memory hierarchy however busy the node is.
+- The CPU frequency is fixed with `--cpu-freq`. Each run goes through a patched
+  `runsolver` (time and memory limits on the whole process tree) and `perf stat`, with its
+  inputs copied to `/dev/shm` first. Each run also records its node, CPU, kernel and cache
+  mask.
+
+The paper measures what this buys. Without partitioning, CDCL solvers ran up to ~20 %
+slower at 24 per node, and their run-to-run spread grew 5–7×. With it, runtimes stopped
+depending on the neighbours, at a fixed cost of 5–7 % and 8 runs per node on their
+hardware. A runtime becomes a property of the solver, the instance and the partition, not
+of what else the node was doing.
+
+**That has to be set up by whoever runs the cluster.** Several pieces belong to the
+cluster, not the user:
+
+- the prolog;
+- the `resctrl` groups;
+- `/opt/runsolver` (patched) and `/opt/clearcache`;
+- a Slurm that honours `--cpu-freq`.
+
+The defaults (partition, cores and memory lines per node) are the authors' own cluster's.
+A user of someone else's cluster gets none of this, and then a second property starts to
+matter: copperbench emits its runs **configuration-major**, into a single array (`for
+config: for instance: for run` in `bench.py`). Slurm tends to start array elements in index
+order. With the `max_parallel_jobs` throttle in particular, each configuration then runs in
+its own stretch of time, and whatever the cluster did during that stretch is credited to
+that configuration. That is the confound invariant 1 below exists to prevent. On
+copperbench's own setup it is harmless, because isolation makes the order irrelevant.
+Without isolation, the order is all the protection there is.
+
+So the two tools answer different questions:
+
+- **copperbench removes the noise**, if you can get the cluster set up for it, at a fixed
+  cost in speed.
+- **`scut` makes the noise non-differential.** It cannot stop neighbours from slowing a run
+  down. By keeping an instance's arms together (same array, same submission, mostly the
+  same node), it makes the slowdown land on every arm alike, and `scut nodes` measures how
+  well that worked. It needs nothing from the admins and costs no throughput.
+
+They do not exclude each other. On an isolated cluster, `scut`'s ordering still guards what
+isolation cannot: differences between nodes, and drift over the days a campaign spends in
+the queue.
+
+**What copperbench does better, and we could steal without admin rights:**
+
+- recording per run what the node actually was;
+- limits enforced on the whole process tree, not just the Slurm walltime;
+- inputs staged to node-local memory before the clock starts.
+
+Staging *outputs* there too, as it does, would cost invariant 4: a run killed before its
+cleanup loses everything it wrote.
+
+**What would make it the better choice:** being more than a user of your cluster, such as a
+group-owned cluster, or admins willing to install the prolog and the resource layout.
 
 ## The four things it refuses to get wrong
 
