@@ -83,18 +83,24 @@ re-runs a `done` one.
 ## Dependencies
 
 - When you know of a program the campaign relies on that its `command` does not name (a
-  solver that `minizinc` finds through its registry, a binary built from another repo),
-  **declare it** in `[dependency.<name>]` with `git` (the source work tree), `file` (the
-  binary that runs) and/or `command` (an argv whose output identifies it, such as
-  `["minizinc", "--solvers-json"]`). Only declared ones are checked. If the user names a
-  version, add `expect` with that commit or tag.
-- Check the `dependencies` lines of `scut plan` against what the user intends.
-- A refusal at `build` means the work tree is not at the pinned commit, or is dirty. A
-  refusal at `submit`, `submit --local`, `--at` or `build --extend` means a dependency
-  changed since the campaign was built. **Tell the user** which one and both values; do not
-  check out, rebuild or reinstall anything yourself to make the refusal go away, and do not
-  edit `tasks.json`. The remedy is the user's choice: restore the recorded version, or
-  `scut build` a new campaign.
+  solver that `minizinc` finds through its registry, a binary built from another repo, the
+  experiment's own Python project), **declare it** in `[dependency.<name>]`: `git` for a
+  source work tree, `file` for a compiled binary (with `git` on its repo), `command` for what
+  is chosen at run time (`["minizinc", "--solvers-json"]`, paired with `file` on the
+  executable it names). Only declared ones are checked.
+- Do not ask the user for commit hashes: `build` pins each work tree to the commit checked
+  out and logs it. Add `expect` only when the user names a version, as they named it (a tag
+  or a hash).
+- Check the `dependencies` lines of `scut plan` against what the user intends, and report
+  them: they say which versions the results come from.
+- A refusal at `build` means a work tree is dirty (changes, or untracked files that are not
+  ignored) or not at `expect`. Never pass `--allow-dirty` unless the user explicitly accepts
+  a campaign that no commit reproduces.
+- A refusal at `submit`, `submit --local`, `--at` or `build --extend` means a dependency
+  changed since the campaign was built; it lists every one. **Tell the user** which and
+  both values; do not check out, rebuild or reinstall anything yourself to make the refusal
+  go away, and do not edit `tasks.json`. The remedy is the user's choice: restore the
+  recorded version, or `scut build` a new campaign.
 - A scheduled run that refused when it fired is `failed`, with the reason in its outcome's
   `error`.
 

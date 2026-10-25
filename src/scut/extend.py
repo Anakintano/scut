@@ -138,25 +138,25 @@ def plan_extension(
 
 def _check_dependencies(data: TasksFile, cfg: Config) -> None:
     """The new tasks must run against what the old ones ran against: the same
-    declarations, and the same fingerprints now as at build."""
+    declarations, and the same fingerprints now as at build.  Every difference
+    is reported at once, so that one round of fixes is enough."""
     recorded = data.get("dependencies", {})
     ours = {name: dependencies.as_declared(spec) for name, spec in cfg.dependencies.items()}
     theirs = {name: dependencies.declared(rec) for name, rec in recorded.items()}
-    differ = [n for n in sorted(set(ours) | set(theirs)) if ours.get(n) != theirs.get(n)]
-    if differ:
-        name = differ[0]
-        raise ExtendRefused(
-            f"[dependency.{name}] differs from the campaign's: "
-            f"{ours.get(name, 'not declared')} vs {theirs.get(name, 'not declared')}",
-            "extending is for more inputs; a different experiment "
-            "is a new `scut build` without --extend",
-        )
-    found = dependencies.changes(recorded)
+    found = [
+        f"[dependency.{n}] differs from the campaign's: "
+        f"{ours.get(n, 'not declared')} vs {theirs.get(n, 'not declared')}"
+        for n in sorted(set(ours) | set(theirs))
+        if ours.get(n) != theirs.get(n)
+    ]
+    # A changed declaration is reported as such; the rest are fingerprinted again.
+    found += dependencies.changes({n: r for n, r in recorded.items() if ours.get(n) == theirs[n]})
     if found:
         raise ExtendRefused(
-            "a dependency changed since the campaign was built, so the new tasks would "
-            "run against something else than the old ones:\n  " + "\n  ".join(found),
-            "restore the recorded version, or `scut build` a new campaign",
+            "the new tasks would not run against what the old ones ran against:\n  "
+            + "\n  ".join(found),
+            "restore the recorded dependencies; a different experiment "
+            "is a new `scut build` without --extend",
         )
 
 

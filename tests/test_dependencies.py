@@ -47,12 +47,14 @@ def git(repo: Path, *argv: str) -> str:
 
 
 def make_repo(root: Path) -> Path:
-    """A work tree with one tracked source file, tagged v1, and an untracked "binary"."""
+    """A work tree with one tracked source file, tagged v1, and an ignored "binary",
+    as build output is."""
     repo = root / "repo"
     repo.mkdir(parents=True)
     git(repo, "init", "-q")
     (repo / "src.txt").write_text("one\n")
-    git(repo, "add", "src.txt")
+    (repo / ".gitignore").write_text("solver.bin\n")
+    git(repo, "add", "src.txt", ".gitignore")
     git(repo, "commit", "-q", "-m", "one")
     git(repo, "tag", "v1")
     (repo / "solver.bin").write_bytes(b"built from one")
@@ -139,29 +141,52 @@ def spec(**kw) -> DependencySpec:
     return DependencySpec(**{"git": None, "file": None, "command": None, "expect": None, **kw})
 
 
-def test_git_fingerprint_names_the_source_and_its_dirt(tmp_path):
+def test_git_fingerprint_pins_the_full_commit(tmp_path):
     repo = make_repo(tmp_path)
     rec = dependencies.fingerprint("s", spec(git=str(repo)))["git"]
     assert rec == {
         "path": str(repo),
-        "head": git(repo, "rev-parse", "HEAD"),
+        "commit": git(repo, "rev-parse", "HEAD"),
         "describe": "v1",
         "dirty": False,
     }
 
+
+def test_dirt_is_the_difference_from_the_commit(tmp_path):
+    repo = make_repo(tmp_path)
     (repo / "src.txt").write_text("edited\n")
     dirty = dependencies.fingerprint("s", spec(git=str(repo)))["git"]
     assert dirty["dirty"] is True
-    assert dirty["describe"] == "v1-dirty"
+    assert dirty["describe"] == "v1", "describe names the commit; dirt is its own field"
     # An already-dirty tree, edited again, is a different tree.
     (repo / "src.txt").write_text("edited again\n")
     again = dependencies.fingerprint("s", spec(git=str(repo)))["git"]
     assert again["diff_sha256"] != dirty["diff_sha256"]
 
 
-def test_an_untracked_file_does_not_make_a_tree_dirty(tmp_path):
-    repo = make_repo(tmp_path)  # solver.bin is untracked
+def test_an_untracked_file_is_dirt_and_an_ignored_one_is_not(tmp_path):
+    """A script imports an untracked module as readily as a tracked one; build
+    output is ignored (here solver.bin) and does not count."""
+    repo = make_repo(tmp_path)
     assert dependencies.fingerprint("s", spec(git=str(repo)))["git"]["dirty"] is False
+    (repo / "helper.py").write_text("x = 1\n")
+    first = dependencies.fingerprint("s", spec(git=str(repo)))["git"]
+    assert first["dirty"] is True
+    (repo / "helper.py").write_text("x = 2\n")
+    assert (
+        dependencies.fingerprint("s", spec(git=str(repo)))["git"]["diff_sha256"]
+        != (first["diff_sha256"])
+    )
+
+
+def test_a_subdirectory_stands_for_its_whole_repository(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "sub").mkdir()
+    (repo / "sub" / "a.txt").write_text("a\n")
+    git(repo, "add", "sub")
+    git(repo, "commit", "-q", "-m", "sub")
+    (repo / "src.txt").write_text("edited outside sub\n")
+    assert dependencies.fingerprint("s", spec(git=str(repo / "sub")))["git"]["dirty"] is True
 
 
 def test_file_and_command_fingerprints_are_sha256(tmp_path):
@@ -218,19 +243,19 @@ def test_nothing_to_record_is_an_error(tmp_path, kind, message):
 def test_build_records_dependencies_and_plan_shows_them(tmp_path, capsys):
     cfg = setup(tmp_path)
     assert build(tmp_path, cfg) == 0
+    err = capsys.readouterr().err
     data = json.loads(tasks_json(tmp_path).read_text())
     rec = data["dependencies"]["solver"]
-    assert rec["git"]["describe"] == "v1"
+    assert rec["git"]["commit"] == git(tmp_path / "repo", "rev-parse", "HEAD")
     assert rec["file"]["path"] == str(tmp_path / "repo" / "solver.bin")
+    # The pin is visible without opening tasks.json: in the build log, and in plan.
+    summary = f"commit {rec['git']['commit'][:12]} (v1), file sha256 {rec['file']['sha256'][:12]}"
+    assert f"dependency solver: {summary}" in err
 
-    capsys.readouterr()
     assert cli.main(["plan", str(tasks_json(tmp_path))]) == 0
-    out = capsys.readouterr().out
-    line = next(ln for ln in out.splitlines() if "solver:" in ln)
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "solver:" in ln)
     assert line.split()[0] == "dependencies"
-    assert f"git v1 ({rec['git']['head'][:12]})" in line
-    assert f"file {rec['file']['sha256'][:12]}" in line
-    assert "dirty" not in line
+    assert line.endswith(summary)
 
 
 def test_a_config_without_dependencies_records_none(tmp_path):
@@ -239,23 +264,31 @@ def test_a_config_without_dependencies_records_none(tmp_path):
     assert "dependencies" not in json.loads(tasks_json(tmp_path).read_text())
 
 
-PINNED = DEPENDENCY + 'expect = "${pin}"\n'
+def pinned(pin: str) -> str:
+    return DEPENDENCY + f'expect = "{pin}"\n'
 
 
-@pytest.mark.parametrize("pin", ["v1", "HEAD~0"])
+def build_json(capsys, tmp_path: Path, cfg: Path, *flags: str) -> tuple[int, dict]:
+    return json_out(capsys, ["build", str(cfg), f"-Droot={tmp_path}", "--json", *flags])
+
+
+@pytest.mark.parametrize("pin", ["v1", "HEAD~0", "full-hash"])
 def test_build_accepts_a_matching_pin(tmp_path, pin):
-    cfg = setup(tmp_path, PINNED)
-    assert build(tmp_path, cfg, f"-Dpin={pin}") == 0
-    assert (
-        json.loads(tasks_json(tmp_path).read_text())["dependencies"]["solver"]["git"]["expect"]
-        == pin
-    )
+    """A tag, or any revision git resolves; nobody needs to copy a hash."""
+    cfg = setup(tmp_path)
+    if pin == "full-hash":
+        pin = git(tmp_path / "repo", "rev-parse", "HEAD")
+    cfg.write_text(MINIMAL_CONFIG + pinned(pin))
+    assert build(tmp_path, cfg) == 0
+    rec = json.loads(tasks_json(tmp_path).read_text())["dependencies"]["solver"]["git"]
+    assert rec["expect"] == pin
+    assert rec["commit"] == git(tmp_path / "repo", "rev-parse", "HEAD")
 
 
 def test_build_refuses_a_pin_that_does_not_match(tmp_path, capsys):
-    cfg = setup(tmp_path, PINNED)
+    cfg = setup(tmp_path, pinned("v1"))
     commit_two(tmp_path / "repo")
-    code, out = json_out(capsys, ["build", str(cfg), f"-Droot={tmp_path}", "-Dpin=v1", "--json"])
+    code, out = build_json(capsys, tmp_path, cfg)
     assert code == 1
     assert "[dependency.solver]" in out["error"]
     assert "'v1'" in out["error"]
@@ -264,31 +297,61 @@ def test_build_refuses_a_pin_that_does_not_match(tmp_path, capsys):
 
 
 def test_build_refuses_a_pin_that_names_no_commit(tmp_path, capsys):
-    cfg = setup(tmp_path, PINNED)
-    code, out = json_out(
-        capsys, ["build", str(cfg), f"-Droot={tmp_path}", "-Dpin=deadbeef", "--json"]
-    )
+    cfg = setup(tmp_path, pinned("deadbeef"))
+    code, out = build_json(capsys, tmp_path, cfg)
     assert code == 1
     assert "names no commit" in out["error"]
 
 
-def test_build_refuses_a_dirty_pinned_tree(tmp_path, capsys):
-    cfg = setup(tmp_path, PINNED)
+@pytest.mark.parametrize("flags", [[], ["--allow-dirty"]], ids=["plain", "allow-dirty"])
+def test_build_refuses_a_dirty_pinned_tree_even_when_dirt_is_allowed(tmp_path, capsys, flags):
+    cfg = setup(tmp_path, pinned("v1"))
     (tmp_path / "repo" / "src.txt").write_text("edited\n")
-    code, out = json_out(capsys, ["build", str(cfg), f"-Droot={tmp_path}", "-Dpin=v1", "--json"])
+    code, out = build_json(capsys, tmp_path, cfg, *flags)
     assert code == 1
-    assert "uncommitted changes" in out["error"]
+    assert "is not that commit" in out["error"]
     assert "stash" in out["remedy"]
 
 
-def test_an_unpinned_dirty_tree_is_recorded_with_a_warning(tmp_path, capsys):
+def test_build_refuses_a_dirty_tree_unless_allowed(tmp_path, capsys):
     cfg = setup(tmp_path)
     (tmp_path / "repo" / "src.txt").write_text("edited\n")
-    assert build(tmp_path, cfg) == 0
-    assert "uncommitted changes" in capsys.readouterr().err
+    code, out = build_json(capsys, tmp_path, cfg)
+    assert code == 1
+    assert "(in src.txt), so no commit reproduces this campaign" in out["error"]
+    assert "--allow-dirty" in out["remedy"]
+    assert not (tmp_path / "experiments" / "latest").exists()
+
+    code, out = build_json(capsys, tmp_path, cfg, "--allow-dirty")
+    assert code == 0
     git_rec = json.loads(tasks_json(tmp_path).read_text())["dependencies"]["solver"]["git"]
     assert git_rec["dirty"] is True
     assert "diff_sha256" in git_rec
+    assert cli.main(["build", str(cfg), f"-Droot={tmp_path}", "--allow-dirty"]) == 0
+    assert "DIRTY work tree" in capsys.readouterr().err
+
+
+def test_build_reports_every_dependency_at_fault_at_once(tmp_path, capsys):
+    cfg = setup(tmp_path)
+    other = make_repo(tmp_path / "other")
+    cfg.write_text(
+        MINIMAL_CONFIG
+        + pinned("v1")
+        + f'\n[dependency.other]\ngit = "{other}"\n'
+        + f'\n[dependency.third]\nfile = "{tmp_path / "repo" / "solver.bin"}"\n'
+    )
+    commit_two(tmp_path / "repo")
+    (other / "src.txt").write_text("edited\n")
+    code = cli.main(["build", str(cfg), f"-Droot={tmp_path}", "--json"])
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert code == 1
+    assert "dependency third:" not in captured.err, "a refused build logged a record"
+    assert "[dependency.solver]" in out["error"]
+    assert "[dependency.other]" in out["error"]
+    assert "third" not in out["error"]
+    assert "check out v1" in out["remedy"]
+    assert "--allow-dirty" in out["remedy"]
 
 
 def test_build_fails_when_a_declared_file_is_missing(tmp_path):
@@ -296,6 +359,16 @@ def test_build_fails_when_a_declared_file_is_missing(tmp_path):
     (tmp_path / "repo" / "solver.bin").unlink()
     assert build(tmp_path, cfg) == 1
     assert not (tmp_path / "experiments" / "latest").exists()
+
+
+def test_allow_dirty_does_not_apply_to_an_extension(tmp_path, capsys):
+    cfg = setup(tmp_path)
+    assert build(tmp_path, cfg) == 0
+    code, out = build_json(
+        capsys, tmp_path, cfg, "--extend", str(tasks_json(tmp_path)), "--allow-dirty"
+    )
+    assert code == 1
+    assert "new campaign" in out["error"]
 
 
 # --------------------------------------------------------------------------
@@ -321,15 +394,44 @@ def test_submit_local_refuses_after_the_binary_changed(tmp_path, capsys):
     assert statuses(tasks) == {"done"}
 
 
-def test_submit_refuses_after_head_moved(tmp_path):
+def test_submit_refuses_after_another_commit_was_checked_out(tmp_path):
     cfg = setup(tmp_path)
     assert build(tmp_path, cfg) == 0
     tasks = tasks_json(tmp_path)
     head = commit_two(tmp_path / "repo")
     with pytest.raises(Refusal) as e:
         local.run_local(tasks)
-    assert "was at v1" in e.value.message
-    assert head[:12] in e.value.message
+    assert "differs from what it was at build, v1" in e.value.message
+    assert f"HEAD is now v1-1-g{head[:7]} ({head[:12]})" in e.value.message
+
+
+def test_what_is_checked_is_content_not_head(tmp_path):
+    """The campaign is pinned to the commit's content: a new commit that changes
+    nothing runs the same thing, and an untracked file added since does not."""
+    cfg = setup(tmp_path)
+    assert build(tmp_path, cfg) == 0
+    tasks = tasks_json(tmp_path)
+    repo = tmp_path / "repo"
+    git(repo, "commit", "-q", "--allow-empty", "-m", "nothing")
+    assert dependencies.changes(json.loads(tasks.read_text())["dependencies"]) == []
+
+    (repo / "helper.py").write_text("x = 1\n")
+    with pytest.raises(Refusal, match=r"differs from what it was at build, .* \(in helper\.py\);"):
+        local.run_local(tasks)
+
+
+def test_a_campaign_built_dirty_runs_only_against_the_same_dirt(tmp_path):
+    cfg = setup(tmp_path)
+    (tmp_path / "repo" / "src.txt").write_text("edited\n")
+    assert build(tmp_path, cfg, "--allow-dirty") == 0
+    tasks = tasks_json(tmp_path)
+    assert dependencies.changes(json.loads(tasks.read_text())["dependencies"]) == []
+
+    (tmp_path / "repo" / "src.txt").write_text("edited again\n")
+    with pytest.raises(Refusal, match=r"v1 \(\w{12}\) with uncommitted changes \(in src\.txt\)$"):
+        local.run_local(tasks)
+    (tmp_path / "repo" / "src.txt").write_text("edited\n")
+    assert local.run_local(tasks) == 0
 
 
 def test_submit_refuses_when_a_file_is_gone(tmp_path):
@@ -411,8 +513,8 @@ def test_extend_refuses_a_changed_dependency(tmp_path, capsys):
     commit_two(tmp_path / "repo")
     code, out = json_out(capsys, [*extend_argv(tmp_path, cfg), "--json"])
     assert code == 1
-    assert "a dependency changed" in out["error"]
-    assert "was at v1" in out["error"]
+    assert "would not run against what the old ones ran against" in out["error"]
+    assert "differs from what it was at build, v1" in out["error"]
     assert tasks_json(tmp_path).read_text() == before
 
 
@@ -428,3 +530,14 @@ def test_extend_refuses_a_different_declaration(tmp_path, built_with, extended_w
     loaded, variables, _, _ = config.load(cfg, [f"root={tmp_path}"])
     with pytest.raises(extend.ExtendRefused, match=r"\[dependency\.solver\] differs"):
         extend.extend(tasks_json(tmp_path), loaded, variables, cfg)
+
+
+def test_extend_reports_every_difference_at_once(tmp_path, capsys):
+    cfg = setup(tmp_path, DEPENDENCY + '\n[dependency.registry]\ncommand = ["true"]\n')
+    assert build(tmp_path, cfg) == 0
+    cfg.write_text(MINIMAL_CONFIG + DEPENDENCY + '\n[dependency.registry]\ncommand = ["false"]\n')
+    (tmp_path / "repo" / "solver.bin").write_bytes(b"built from two")
+    code, out = json_out(capsys, [*extend_argv(tmp_path, cfg), "--json"])
+    assert code == 1
+    assert "[dependency.registry] differs" in out["error"]
+    assert "solver.bin had sha256" in out["error"]

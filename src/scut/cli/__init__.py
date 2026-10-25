@@ -105,6 +105,12 @@ def cmd_build(args: argparse.Namespace) -> int:
     if args.extend:
         from scut import extend
 
+        if args.allow_dirty:
+            raise Refusal(
+                "--allow-dirty only applies to a new campaign",
+                "an extension runs against the campaign's recorded dependencies, as they are",
+            )
+
         result = extend.extend(
             args.extend,
             cfg,
@@ -124,7 +130,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         raise Refusal("--allow-new-arms only applies with --extend")
 
     # Before the numbered dir exists: a refused pin leaves nothing behind.
-    deps = dependencies.record(cfg.dependencies)
+    deps = dependencies.record(cfg.dependencies, allow_dirty=args.allow_dirty)
     experiment_root = Path(cfg.experiment_root)
     experiment_root.mkdir(parents=True, exist_ok=True)
     version_dir = version.next_version_dir(experiment_root)
@@ -486,6 +492,12 @@ def _add_build_parser(sub: Subcommands) -> None:
         action="store_true",
         help="with --extend: also accept new factor levels or programs "
         "for inputs the campaign already has",
+    )
+    b.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="build against [dependency.*] work trees that differ from their commit; "
+        "no commit then reproduces the campaign",
     )
     b.add_argument("--json", action="store_true")
     b.set_defaults(func=cmd_build)

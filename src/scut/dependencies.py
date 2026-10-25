@@ -8,27 +8,39 @@ build that was.  So a dependency is **declared**, in ``[dependency.<name>]``,
 and scut never guesses one from ``PATH``: a guess would be unreliable, and
 hard to review.
 
-Three kinds of fingerprint, any of which a declaration may combine:
+Each kind of fingerprint answers one question, and a declaration combines the
+ones it needs:
 
-* ``git``: the work tree's ``HEAD``, ``git describe``, and whether tracked
-  files have uncommitted changes.  It says which *source* you had.
-* ``file``: the sha256 of a file.  It says what actually *runs*: a commit does
-  not prove the binary was rebuilt from it, hence the advice to use both.
-* ``command``: the sha256 of an argv's stdout, for indirection such as
-  MiniZinc's solver registry.  It runs where ``build`` and ``submit`` run,
-  never on a compute node.
+* ``git`` -- *is the source the same?*  ``build`` records the full hash of the
+  commit checked out, and from then on the campaign is pinned to that hash:
+  what is checked is the **content of the work tree**, as its difference from
+  that commit (tracked changes, plus untracked files that are not ignored).  A
+  clean tree has none; a checkout of another commit, or an edit, makes one.
+  Content rather than ``HEAD``, because content is what runs: a script-based
+  dependency (a Python project run with ``uv run``) is its work tree.
+* ``file`` -- *are these bytes the same?*  The sha256 of one file, typically a
+  compiled binary: a commit does not prove that the binary was rebuilt from it.
+* ``command`` -- *does this probe still say the same?*  The sha256 of an argv's
+  stdout.  It identifies exactly what the output identifies and no more, so it
+  is for what is *chosen* at run time rather than stored in one place:
+  ``minizinc --solvers-json`` says which solver configurations are registered
+  and where their executables are, not what those executables contain; pair
+  it with ``file`` on the executable.  It runs where ``build`` and ``submit``
+  run, never on a compute node.
 
-`record` runs at ``build``: it refuses a pin (``expect``) that ``HEAD`` does not
-match, or a dirty pinned tree, since that cannot be the pinned commit.
-`changes` runs at ``submit`` (both runners, and an ``--at`` timer when it
-fires) and at ``build --extend``, which refuse if anything differs from the
-record.  There is no override: a rebuild is cheap and never overwrites, and one
-campaign should mean one set of dependencies.
+``build`` (`record`) refuses a dirty work tree unless given ``--allow-dirty``,
+since no commit reproduces it, and refuses a tree that is not the commit named
+by ``expect``.  ``submit`` (both runners, and an ``--at`` timer when it is set
+and when it fires) and ``build --extend`` (`changes`) fingerprint again and
+refuse on any difference.  There is no override: a rebuild is cheap and never
+overwrites, and one campaign should mean one set of dependencies.  Every check
+reports every dependency at fault, not only the first.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -36,6 +48,9 @@ from loguru import logger
 
 from .config import Refusal, ScutError
 from .model import DependencyRecord, DependencySpec, GitFingerprint, TasksFile
+
+#: Every path in the repository, from wherever in it `git -C` points.
+WHOLE_REPO = ":/"
 
 
 def _sha256(data: bytes) -> str:
@@ -49,8 +64,8 @@ def _last_line(stderr: bytes) -> str:
 
 
 def _git(name: str, path: str, *argv: str, what: str | None = None) -> bytes:
-    """stdout of ``git -C path argv...``.  An error names the dependency, `what`
-    went wrong (by default, which git command failed) and git's reason."""
+    """stdout of ``git -C path argv...``.  An error says `what` went wrong (by
+    default, which git command failed), followed by git's own reason."""
     try:
         done = subprocess.run(["git", "-C", path, *argv], capture_output=True, check=False)
     except FileNotFoundError:
@@ -61,22 +76,67 @@ def _git(name: str, path: str, *argv: str, what: str | None = None) -> bytes:
     return done.stdout
 
 
-def _fingerprint_git(name: str, path: str) -> GitFingerprint:
+def _difference_from(name: str, path: str, commit: str) -> bytes:
+    """The work tree's difference from `commit`, as bytes; empty when it has none.
+
+    The tracked part is ``git diff <commit>``, which compares the files on
+    disk with that commit, whatever ``HEAD`` is now.  Untracked files that are
+    not ignored are added by name and content, since a script imports them as
+    readily as a tracked one; ignored ones (build output) are not.
+    """
+    tracked = _git(name, path, "diff", "--binary", commit, "--", WHOLE_REPO)
+    listed = _git(name, path, "ls-files", "-z", "--others", "--exclude-standard", "--", WHOLE_REPO)
+    untracked = b"".join(
+        rel + b"\0" + _sha256(_content(Path(path) / os.fsdecode(rel))).encode() + b"\n"
+        for rel in sorted(listed.split(b"\0"))
+        if rel
+    )
+    return tracked + untracked
+
+
+def _differing_paths(name: str, path: str, commit: str, shown: int = 3) -> str:
+    """The files in which the work tree differs from `commit`, for a message:
+    `` (in a, b, c and 4 more)``.  The hash says *that* it differs; this, where."""
+    tracked = _git(name, path, "diff", "--name-only", "-z", commit, "--", WHOLE_REPO)
+    untracked = _git(
+        name, path, "ls-files", "-z", "--others", "--exclude-standard", "--", WHOLE_REPO
+    )
+    paths = sorted({os.fsdecode(r) for r in (tracked + untracked).split(b"\0") if r})
+    if not paths:
+        return ""
+    more = f" and {len(paths) - shown} more" if len(paths) > shown else ""
+    return f" (in {', '.join(paths[:shown])}{more})"
+
+
+def _content(p: Path) -> bytes:
+    """What git would store for an untracked file: a symlink is its target, not
+    the file it points to (which may not exist)."""
+    return os.fsencode(p.readlink()) if p.is_symlink() else p.read_bytes()
+
+
+def _fingerprint_git(name: str, path: str, pinned: str | None = None) -> GitFingerprint:
+    """The work tree at `path`: the commit checked out, and its difference from
+    `pinned` (by default, from that same commit)."""
     if not Path(path).is_dir():
         raise ScutError(f"[dependency.{name}].git: {path} is not a directory")
-    # git's reason matters here: on a cluster it is often "dubious ownership"
-    # (a repo owned by someone else), which a `safe.directory` entry fixes.
+    # Say "not a git work tree", but keep git's reason: it is not always that
+    # there is no repository.  A repository owned by another user (a shared
+    # checkout on a cluster) makes git refuse with "detected dubious ownership"
+    # until it is listed with `git config --global --add safe.directory`.
     not_a_tree = f"{path} is not a git work tree"
     if _git(name, path, "rev-parse", "--is-inside-work-tree", what=not_a_tree).strip() != b"true":
         raise ScutError(f"[dependency.{name}].git: {not_a_tree}")
-    head = _git(name, path, "rev-parse", "--verify", "HEAD").decode().strip()
-    describe = _git(name, path, "describe", "--tags", "--dirty", "--always").decode().strip()
-    # Tracked files only, as `describe --dirty` counts them: an untracked build
-    # artifact does not make the source something other than HEAD.
-    dirty = bool(_git(name, path, "status", "--porcelain", "--untracked-files=no").strip())
-    fp: GitFingerprint = {"path": path, "head": head, "describe": describe, "dirty": dirty}
-    if dirty:
-        fp["diff_sha256"] = _sha256(_git(name, path, "diff", "HEAD", "--binary"))
+    commit = _git(name, path, "rev-parse", "--verify", "HEAD").decode().strip()
+    describe = _git(name, path, "describe", "--tags", "--always").decode().strip()
+    difference = _difference_from(name, path, pinned or commit)
+    fp: GitFingerprint = {
+        "path": path,
+        "commit": commit,
+        "describe": describe,
+        "dirty": bool(difference),
+    }
+    if difference:
+        fp["diff_sha256"] = _sha256(difference)
     return fp
 
 
@@ -107,11 +167,13 @@ def _absolute(path: str) -> str:
     return str(Path(path).absolute())
 
 
-def fingerprint(name: str, spec: DependencySpec) -> DependencyRecord:
-    """Fingerprint one dependency now.  Raises `ScutError` if there is nothing to record."""
+def fingerprint(name: str, spec: DependencySpec, *, pinned: str | None = None) -> DependencyRecord:
+    """Fingerprint one dependency now; with `pinned`, its work tree is compared
+    with that commit instead of the one checked out.  Raises `ScutError` if
+    there is nothing to record."""
     rec: DependencyRecord = {}
     if spec.git is not None:
-        rec["git"] = _fingerprint_git(name, _absolute(spec.git))
+        rec["git"] = _fingerprint_git(name, _absolute(spec.git), pinned)
         if spec.expect is not None:
             rec["git"]["expect"] = spec.expect
     if spec.file is not None:
@@ -122,46 +184,83 @@ def fingerprint(name: str, spec: DependencySpec) -> DependencyRecord:
     return rec
 
 
-def _check_pin(name: str, expect: str, git: GitFingerprint) -> None:
-    """Refuse unless the work tree is exactly the pinned commit."""
-    path = git["path"]
-    try:
-        pinned = _git(name, path, "rev-parse", "--verify", f"{expect}^{{commit}}").decode().strip()
-    except ScutError:
-        raise Refusal(
-            f"[dependency.{name}].expect = {expect!r} names no commit in {path}",
-            f"fetch it into {path}, or correct the pin",
-        ) from None
-    remedy = f"check out {expect} in {path} (and rebuild what is built from it), or change the pin"
-    if pinned != git["head"]:
-        raise Refusal(
-            f"[dependency.{name}]: {path} is at {git['describe']} ({git['head'][:12]}), "
-            f"but expect = {expect!r} is {pinned[:12]}",
-            remedy,
-        )
-    if git["dirty"]:
-        raise Refusal(
-            f"[dependency.{name}]: {path} is at the pinned commit {expect!r} but has "
-            f"uncommitted changes, so what runs is not that commit",
-            f"commit or stash the changes in {path}, or {remedy}",
-        )
-
-
-def record(specs: dict[str, DependencySpec]) -> dict[str, DependencyRecord]:
-    """At ``build``: fingerprint every dependency and enforce the pins."""
-    records = {}
-    for name, spec in specs.items():
-        rec = fingerprint(name, spec)
-        git = rec.get("git")
-        if git is not None and spec.expect is not None:
-            _check_pin(name, spec.expect, git)
-        elif git is not None and git["dirty"]:
-            logger.warning(
-                f"[dependency.{name}]: {git['path']} has uncommitted changes; recorded as "
-                f"{git['describe']}, but that name alone will not reproduce it"
+def _refusal(
+    name: str, spec: DependencySpec, git: GitFingerprint, *, allow_dirty: bool
+) -> tuple[str, str] | None:
+    """Why `build` must not pin this work tree, and what to do instead; or None."""
+    path, where = git["path"], f"[dependency.{name}]"
+    clean_up = f"commit or stash the changes in {path}, and remove or ignore its untracked files"
+    if spec.expect is not None:
+        try:
+            expected = _git(name, path, "rev-parse", "--verify", f"{spec.expect}^{{commit}}")
+        except ScutError:
+            return (
+                f"{where}.expect = {spec.expect!r} names no commit in {path}",
+                f"fetch it into {path}, or correct the pin",
             )
-        logger.debug(f"[dependency.{name}] {summary(rec)}")
+        if expected.decode().strip() != git["commit"]:
+            return (
+                f"{where}: {path} is at {git['describe']} ({git['commit'][:12]}), "
+                f"but expect = {spec.expect!r} is {expected.decode()[:12]}",
+                f"check out {spec.expect} in {path} (and rebuild what is built from it), "
+                f"or change the pin",
+            )
+        if git["dirty"]:
+            # Even with --allow-dirty: a dirty tree is not the pinned commit.
+            return (
+                f"{where}: {path} is at the pinned commit {spec.expect!r} but differs from it"
+                f"{_differing_paths(name, path, git['commit'])}, so what runs is not that commit",
+                clean_up,
+            )
+    elif git["dirty"] and not allow_dirty:
+        return (
+            f"{where}: {path} differs from its commit {git['describe']} "
+            f"({git['commit'][:12]}){_differing_paths(name, path, git['commit'])}, "
+            f"so no commit reproduces this campaign",
+            f"{clean_up}; or, if it need not be reproducible, pass --allow-dirty",
+        )
+    return None
+
+
+def record(
+    specs: dict[str, DependencySpec], *, allow_dirty: bool = False
+) -> dict[str, DependencyRecord]:
+    """At ``build``: fingerprint every dependency, pinning each work tree to the
+    commit checked out.  Every dependency at fault is reported, in one error."""
+    records: dict[str, DependencyRecord] = {}
+    errors: list[str] = []
+    refusals: list[tuple[str, str]] = []
+    for name, spec in specs.items():
+        try:
+            rec = fingerprint(name, spec)
+        except ScutError as e:
+            errors.append(str(e))
+            continue
+        git = rec.get("git")
+        refused = None if git is None else _refusal(name, spec, git, allow_dirty=allow_dirty)
+        if refused is not None:
+            refusals.append(refused)
+            continue
         records[name] = rec
+    if errors:
+        # Nothing to record for some: an error, but it lists the refusals too,
+        # so that one round of fixes is enough.
+        raise ScutError("\n  ".join(["cannot fingerprint the dependencies:", *errors]))
+    if refusals:
+        raise Refusal(
+            "\n  ".join(["not building against these dependencies:", *(m for m, _ in refusals)]),
+            "; ".join(dict.fromkeys(r for _, r in refusals)),
+        )
+    # Only now, so that a refused build does not log what looks like a record.
+    for name, rec in records.items():
+        git = rec.get("git")
+        if git is not None and git["dirty"]:
+            logger.warning(
+                f"[dependency.{name}]: building against a DIRTY work tree, {git['path']} "
+                f"(--allow-dirty). No commit reproduces this campaign: scut keeps a hash "
+                f"of the changes, which can tell that they changed, not what they were"
+            )
+        logger.info(f"dependency {name}: {summary(rec)}")
     return records
 
 
@@ -189,17 +288,19 @@ def as_declared(spec: DependencySpec) -> DependencySpec:
 def _differences(name: str, old: DependencyRecord, new: DependencyRecord) -> list[str]:
     found = []
     og, ng = old.get("git"), new.get("git")
-    if og and ng:
-        if og["head"] != ng["head"]:
-            found.append(
-                f"{name}: {og['path']} was at {og['describe']} ({og['head'][:12]}), "
-                f"now {ng['describe']} ({ng['head'][:12]})"
+    # Both differences are from the recorded commit, so equal means the same content.
+    if og and ng and og.get("diff_sha256") != ng.get("diff_sha256"):
+        found.append(
+            f"{name}: {og['path']} differs from what it was at build, "
+            f"{og['describe']} ({og['commit'][:12]})"
+            + (" with uncommitted changes" if og["dirty"] else "")
+            + _differing_paths(name, og["path"], og["commit"])
+            + (
+                f"; HEAD is now {ng['describe']} ({ng['commit'][:12]})"
+                if ng["commit"] != og["commit"]
+                else ""
             )
-        elif og["dirty"] != ng["dirty"]:
-            was, now = ("clean", "dirty") if ng["dirty"] else ("dirty", "clean")
-            found.append(f"{name}: {og['path']} was {was}, now {now}")
-        elif og.get("diff_sha256") != ng.get("diff_sha256"):
-            found.append(f"{name}: the uncommitted changes in {og['path']} are not the same")
+        )
     of, nf = old.get("file"), new.get("file")
     if of and nf and of["sha256"] != nf["sha256"]:
         found.append(
@@ -223,8 +324,9 @@ def changes(recorded: dict[str, DependencyRecord]) -> list[str]:
     """
     found = []
     for name, old in recorded.items():
+        git = old.get("git")
         try:
-            new = fingerprint(name, declared(old))
+            new = fingerprint(name, declared(old), pinned=git["commit"] if git else None)
         except ScutError as e:
             found.append(f"{name}: {e}")
             continue
@@ -247,17 +349,17 @@ def check(data: TasksFile, tasks_path: Path) -> None:
 
 
 def summary(rec: DependencyRecord) -> str:
-    """One line for ``scut plan``: describe, short hashes, and dirty if so."""
+    """One line for ``scut plan`` and the build log: what each kind recorded."""
     parts = []
     git = rec.get("git")
     if git:
         parts.append(
-            f"git {git['describe']} ({git['head'][:12]})"
-            + (" dirty" if git["dirty"] else "")
-            + (f", pinned {git['expect']}" if "expect" in git else "")
+            f"commit {git['commit'][:12]} ({git['describe']})"
+            + (" DIRTY, allowed by --allow-dirty" if git["dirty"] else "")
+            + (f", expected {git['expect']}" if "expect" in git else "")
         )
     if "file" in rec:
-        parts.append(f"file {rec['file']['sha256'][:12]}")
+        parts.append(f"file sha256 {rec['file']['sha256'][:12]}")
     if "command" in rec:
-        parts.append(f"command {rec['command']['sha256'][:12]}")
+        parts.append(f"command output sha256 {rec['command']['sha256'][:12]}")
     return ", ".join(parts)

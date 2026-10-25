@@ -93,29 +93,40 @@ class ExtensionRecord(TypedDict):
 
 
 class GitFingerprint(TypedDict):
-    """A ``git`` dependency at build time: which source was checked out."""
+    """A ``git`` dependency: is the source the same?  See `scut.dependencies`."""
 
     path: str
-    head: str
+    #: The full hash of the commit checked out at build.  The campaign is
+    #: pinned to it: later checks compare the work tree with this commit,
+    #: whatever ``HEAD`` is by then.
+    commit: str
+    #: ``git describe --tags --always`` of `commit`: a name for people, never compared.
     describe: str
-    #: Uncommitted changes to tracked files; untracked files do not count.
+    #: Whether the work tree differed from `commit` at build: tracked changes,
+    #: or untracked files that are not ignored.  Only with ``--allow-dirty``.
     dirty: bool
-    #: sha256 of ``git diff HEAD --binary``, only when dirty: a tree that was
-    #: already dirty at build and was edited since must still count as changed.
+    #: sha256 of that difference, only when dirty.  Checks compute the same
+    #: difference from `commit` again, so an edit since build shows up even
+    #: if the tree was already dirty.
     diff_sha256: NotRequired[str]
-    #: The pin as written in the config, if there was one.
+    #: The pin as written in the config (a tag, or a hash prefix), if any.
     expect: NotRequired[str]
 
 
 class FileFingerprint(TypedDict):
-    """A ``file`` dependency at build time: what actually runs."""
+    """A ``file`` dependency: are these bytes the same?  Typically a compiled
+    binary, which a commit does not prove was rebuilt from that commit."""
 
     path: str
     sha256: str
 
 
 class CommandFingerprint(TypedDict):
-    """A ``command`` dependency at build time: the sha256 of its stdout."""
+    """A ``command`` dependency: does this probe still print the same?
+
+    It identifies what its output identifies and no more: for something chosen
+    at run time (a solver registry, a ``PATH`` lookup), not for file contents.
+    """
 
     argv: list[str]
     sha256: str
@@ -170,13 +181,13 @@ class ProgramSpec:
 class DependencySpec:
     """One ``[dependency.<name>]`` as written; at least one of `git`, `file`, `command`."""
 
-    #: A work tree: its ``HEAD``, ``git describe``, and whether it is dirty.
+    #: A work tree, pinned to the commit checked out at build.
     git: str | None
     #: A file whose sha256 is recorded.
     file: str | None
     #: An argv whose stdout's sha256 is recorded.
     command: list[str] | None
-    #: A commit-hash prefix or tag that `git`'s ``HEAD`` must be; only with `git`.
+    #: A revision (a tag, or a hash prefix) that `git` must be checked out at; only with `git`.
     expect: str | None
 
 
