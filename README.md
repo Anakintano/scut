@@ -77,11 +77,14 @@ Each `${name}` is resolved **`-D` → remembered → prompt → error**:
   absolute path that no longer exists is a **warning**: this is how a moved dataset shows up
   before it reaches 6 000 tasks. `tasks.json` records each variable's source under
   `variable_sources` (`define` / `stored` / `prompt`).
-- `--forget NAME` or `--reprompt` asks again and overwrites. `--no-input` never prompts.
-  No terminal at all (a batch job, CI) also means no prompt. The error then lists every
-  missing name.
-- A value is remembered only once the build succeeds, so a typo that globbed 0 files is
-  not kept.
+- `--reprompt` asks for every remembered value again, offering it as the default: press
+  Enter to keep it, or edit it in place. `--forget NAME` asks for one value from scratch.
+  `--no-input` never prompts. No terminal at all (a batch job, CI) also means no prompt.
+  The error then lists every missing name.
+- What you typed is remembered when the build succeeds or is **refused** (a dirty or
+  mismatched dependency, an extension that would change a task), but not when it fails with
+  an error, so a typo that globbed 0 files is not kept. After a refusal, fix its cause and
+  run `scut build --reprompt`: confirm the paths, correct the value that was wrong.
 
 ### Dependencies the command doesn't name
 

@@ -37,7 +37,7 @@ from scut import __version__, clock, config, dependencies, host, nodes, version
 from scut import tasks as tasks_mod
 from scut import variables as variables_mod
 from scut.config import Refusal, ScutError
-from scut.model import TasksFile, WrapperInvocation
+from scut.model import Config, TasksFile, WrapperInvocation
 from scut.submit import local, slurm
 from scut.systemd import DEFAULT_GRACE
 
@@ -100,8 +100,29 @@ def cmd_build(args: argparse.Namespace) -> int:
         args.config,
         args.defines,
         ask=None if args.no_input else prompt.ask,
-        forget=True if args.reprompt else tuple(args.forget),
+        forget=tuple(args.forget),
+        reprompt=args.reprompt,
     )
+    # What was typed is stored unless the build failed with an error.  A typo
+    # that globbed 0 files is a ScutError and is not kept; a refusal (a dirty
+    # dependency, an extension that would change a task) declines values that
+    # were good enough to get that far, and retyping all of them to fix the
+    # one that was wrong is what `--reprompt` with defaults is for.
+    try:
+        _build(args, cfg, variables, sources)
+    except Refusal:
+        variables_mod.save_stored(args.config, prompted, refused=True)
+        raise
+    variables_mod.save_stored(args.config, prompted)
+    return 0
+
+
+def _build(
+    args: argparse.Namespace,
+    cfg: Config,
+    variables: dict[str, str],
+    sources: dict[str, str],
+) -> None:
     if args.extend:
         from scut import extend
 
@@ -119,13 +140,12 @@ def cmd_build(args: argparse.Namespace) -> int:
             variable_sources=sources,
             allow_new_arms=args.allow_new_arms,
         )
-        variables_mod.save_stored(args.config, prompted)
         if args.json:
             print(json.dumps(result, indent=2))
         logger.success(
             f"added {result['added']} task(s) to {result['tasks_path']} ({result['total']} in all)"
         )
-        return 0
+        return
     if args.allow_new_arms:
         raise Refusal("--allow-new-arms only applies with --extend")
 
@@ -167,8 +187,6 @@ def cmd_build(args: argparse.Namespace) -> int:
     )
 
     version.update_latest_symlink(experiment_root, version_dir)
-    # Only now: a value typed at the prompt that broke the build is not kept.
-    variables_mod.save_stored(args.config, prompted)
     if args.json:
         print(
             json.dumps(
@@ -180,7 +198,6 @@ def cmd_build(args: argparse.Namespace) -> int:
         f"wrote {len(task_list)} tasks to {tasks_path}  "
         f"(experiment_root/latest -> {version_dir.name})"
     )
-    return 0
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
@@ -479,7 +496,9 @@ def _add_build_parser(sub: Subcommands) -> None:
         help="ignore the stored value of KEY and prompt for it again",
     )
     b.add_argument(
-        "--reprompt", action="store_true", help="ignore all stored values and prompt for them again"
+        "--reprompt",
+        action="store_true",
+        help="ask again for every stored value, offering it as the default",
     )
     b.add_argument(
         "--extend",

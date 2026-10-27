@@ -8,11 +8,12 @@ normalised first, is `scut.variables`.
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import string
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Literal, Self
@@ -59,11 +60,19 @@ def emphasise(line: str, name: str, on: str, off: str) -> str:
 def ask(
     names: list[str],
     context: dict[str, tuple[str, str]],
+    defaults: dict[str, str] | None = None,
     *,
     input_fn: Callable[[str], str] | None = None,
 ) -> dict[str, str]:
     """Ask for each name in turn.  `context` maps a name to (``file:line``,
-    the text of that line), to show where it is used."""
+    the text of that line), to show where it is used.
+
+    A name in `defaults` (``--reprompt``) is offered its stored value: with
+    GNU readline it is already on the input line, to edit in place, which is
+    what correcting one character of a hash wants; otherwise it is shown in
+    brackets.  Either way an empty answer keeps it.
+    """
+    defaults = defaults or {}
     if input_fn is None and not available():
         raise CannotAsk("not prompting: stdin/stdout is not a terminal")
     values: dict[str, str] = {}
@@ -81,12 +90,19 @@ def ask(
             if name in context:
                 where, line = context[name]
                 hint = f"  ({where}: {emphasise(line, name, on, off)})"
+            default = defaults.get(name)
+            shown = ""
+            if default is not None and not completion.can_prefill:
+                shown = f" [{default}]"
             while True:
                 try:
-                    raw = read(f"{on}${{{name}}}{off}{hint}: ").strip()
+                    with completion.prefilled(default):
+                        raw = read(f"{on}${{{name}}}{off}{hint}{shown}: ").strip()
                 except (EOFError, KeyboardInterrupt):
                     print(file=sys.stderr)
                     raise ScutError("aborted at the prompt; nothing was stored") from None
+                if not raw and default is not None:
+                    raw = default
                 if raw:
                     break
                 print(f"  ${{{name}}} cannot be empty", file=sys.stderr)
@@ -118,6 +134,10 @@ class _PathCompletion:
 
     def __init__(self, enabled: bool) -> None:
         self.rl: ModuleType | None = None
+        #: Whether `prefilled` can put text on the line.  libedit, which the
+        #: Pythons uv installs link, ignores both of readline's hooks for it
+        #: (tried on CPython 3.13): the value is then offered in brackets.
+        self.can_prefill = False
         if not enabled:
             return
         try:
@@ -125,6 +145,7 @@ class _PathCompletion:
         except ImportError:  # Windows, some minimal builds: prompts still work
             return
         self.rl = readline
+        self.can_prefill = "libedit" not in (readline.__doc__ or "")
 
     def __enter__(self) -> Self:
         rl = self.rl
@@ -147,6 +168,20 @@ class _PathCompletion:
         else:
             rl.parse_and_bind("tab: complete")
         return self
+
+    @contextlib.contextmanager
+    def prefilled(self, text: str | None) -> Iterator[None]:
+        """Put `text` on the input line of the next read, ready to edit."""
+        rl = self.rl
+        if rl is None or not self.can_prefill or text is None:
+            yield
+            return
+        rl.set_startup_hook(lambda: rl.insert_text(text))
+        try:
+            yield
+        finally:
+            # Unhooked after each read: the next prompt may have no default.
+            rl.set_startup_hook()
 
     def __exit__(self, *exc: object) -> Literal[False]:
         if self.rl is not None:

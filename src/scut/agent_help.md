@@ -122,7 +122,9 @@ re-runs a `done` one.
   Never add `--allow-new-arms` without asking: it puts new factor levels on a different
   schedule from the old ones.
 - `build` fills a `${KEY}` you did not pass with `-D` from values the user typed in earlier
-  builds of that config, and logs `using stored KEY=...`. Pass `--no-input` so a missing
+  builds of that config, and logs `using stored KEY=...`. A build that was refused also
+  keeps what the user typed, so a stored value can be the one that caused a refusal: check
+  each against what the user intends. Pass `--no-input` so a missing
   one fails instead of waiting at a prompt. Pass every `-D` explicitly when
   you extend, and do not rely on stored values: a stale one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using

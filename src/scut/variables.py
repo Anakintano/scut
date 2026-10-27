@@ -7,6 +7,15 @@ Resolution order for every variable a config references, per build::
 Only *typed* values are stored.  A ``-D`` is an explicit, per-invocation
 override; writing it back would turn a one-off into a default nobody chose.
 
+They are stored when the build succeeds, and also when it is *refused*
+(`Refusal`: a dirty dependency, an extension that would change a task), but
+not when it fails with an error (`ScutError`).  An error is what a bad value
+produces, such as a glob that matches nothing, so that value is not kept.  A
+refusal comes after the values were good enough to get that far; losing all of
+them for the one that was wrong would mean retyping every path.  ``--reprompt``
+then asks for each stored value again, offering it as the default, so the
+operator confirms the good ones and corrects the bad one.
+
 The store is ``<config dir>/.scut/variables.toml``, one table per config file,
 so two configs in one directory that both say ``${data}`` cannot pick up each
 other's meaning of it.  ``.scut/`` gitignores itself (a ``.gitignore`` holding
@@ -38,7 +47,7 @@ STORE_DIR = ".scut"
 STORE_FILE = "variables.toml"
 HEADER = (
     "# Written by scut: values you typed at a `scut build` prompt.\n"
-    "# -D overrides these; `scut build --reprompt` asks again.\n"
+    "# -D overrides these; `scut build --reprompt` asks again, offering these.\n"
 )
 
 
@@ -63,8 +72,11 @@ def load_stored(config_path: Path) -> dict[str, str]:
     return dict(_read_all(store_path(config_path)).get(_store_key(config_path), {}))
 
 
-def save_stored(config_path: Path, new_values: dict[str, str]) -> None:
-    """Merge `new_values` into this config's table.  Atomic, self-gitignoring."""
+def save_stored(config_path: Path, new_values: dict[str, str], *, refused: bool = False) -> None:
+    """Merge `new_values` into this config's table.  Atomic, self-gitignoring.
+
+    `refused` says the build was refused, which only changes what is logged.
+    """
     if not new_values:
         return
     path = store_path(config_path)
@@ -88,7 +100,14 @@ def save_stored(config_path: Path, new_values: dict[str, str]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text("".join(lines), encoding="utf-8")
     tmp.replace(path)
-    logger.info(f"remembered {', '.join(sorted(new_values))} in {path}")
+    names = ", ".join(sorted(new_values))
+    if refused:
+        logger.info(
+            f"remembered {names} in {path} (the build was refused; "
+            f"`scut build --reprompt` to correct them)"
+        )
+    else:
+        logger.info(f"remembered {names} in {path}")
 
 
 def check_recollected(name: str, value: str, source: Path) -> None:

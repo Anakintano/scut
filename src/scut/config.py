@@ -134,8 +134,9 @@ class CannotAsk(Exception):  # noqa: N818 -- names the outcome, read as `except 
     """Raised by an `ask` callback that cannot reach anyone; says why."""
 
 
-#: `ask(names, context)` in `load`: context maps a name to (``file:line``, line).
-AskFn = Callable[[list[str], dict[str, tuple[str, str]]], dict[str, str]]
+#: `ask(names, context, defaults)` in `load`: context maps a name to
+#: (``file:line``, line); defaults maps a name to the value to offer, if any.
+AskFn = Callable[[list[str], dict[str, tuple[str, str]], dict[str, str]], dict[str, str]]
 
 
 def load(
@@ -143,17 +144,19 @@ def load(
     defines: list[str],
     *,
     ask: AskFn | None = None,
-    forget: tuple[str, ...] | bool = (),
+    forget: tuple[str, ...] = (),
+    reprompt: bool = False,
 ) -> tuple[Config, dict[str, str], dict[str, str], dict[str, str]]:
     """-> (the validated config, the variables that produced it, where each came from,
-    the values `ask` supplied this time -- for the caller to store once the
-    build has succeeded).
+    the values `ask` supplied this time -- for the caller to store unless the
+    build fails with an error; see `scut.variables`).
 
     Each variable is resolved ``-D`` -> stored -> `ask` -> error; see
-    `scut.variables`.  `ask(names, context)` gets the missing names in file
-    order and, per name, (``file:line``, that line) where it is first used; it
-    returns a value for every name, or raises `CannotAsk`.  `forget` is a set of
-    stored names to ignore, or True for all of them.
+    `scut.variables`.  `ask(names, context, defaults)` gets the missing names in
+    file order and, per name, (``file:line``, that line) where it is first used;
+    it returns a value for every name, or raises `CannotAsk`.  `forget` names
+    stored values to ignore.  With `reprompt`, every stored value is asked again,
+    offered as the default.
     """
     from . import variables as vars_mod
 
@@ -172,13 +175,12 @@ def load(
     sources = dict.fromkeys(defined, "define")
 
     stored = vars_mod.load_stored(config_path)
-    if forget is True:
-        stored = {}
-    elif forget:
-        stored = {k: v for k, v in stored.items() if k not in forget}
+    stored = {k: v for k, v in stored.items() if k not in forget}
     store_file = vars_mod.store_path(config_path)
+    # Offered, not used: the operator confirms each one or corrects it.
+    defaults = stored if reprompt else {}
     for name in missing_names(raw, variables):
-        if name in stored:
+        if name in stored and not reprompt:
             variables[name], sources[name] = stored[name], "stored"
             vars_mod.check_recollected(name, stored[name], store_file)
     stale = sorted(set(stored) - set(referenced))
@@ -198,7 +200,7 @@ def load(
             for n in missing
         }
         try:
-            prompted = ask(missing, context)
+            prompted = ask(missing, context, {n: defaults[n] for n in missing if n in defaults})
         except CannotAsk as e:
             why_not = str(e)
         else:

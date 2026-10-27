@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
+import types
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -262,3 +265,115 @@ def test_completion_preserves_a_typed_tilde(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "proj").mkdir()
     assert prompt.complete_path("~/pr") == ["~/proj/"]
+
+
+def no_readline(monkeypatch):
+    """Prompts as without readline: a stored value is offered in brackets."""
+    monkeypatch.setitem(sys.modules, "readline", None)  # `import readline` raises
+
+
+def test_reprompt_offers_stored_values_and_enter_keeps_them(project, monkeypatch):
+    tmp, cfg = project
+    Answers(monkeypatch, str(tmp / "data"), "hello")
+    build(cfg, f"-Droot={tmp}")
+
+    no_readline(monkeypatch)
+    ans = Answers(monkeypatch, "", "hey")
+    data = build(cfg, f"-Droot={tmp}", "--reprompt")
+    assert ans.prompts[0].endswith(f"[{tmp / 'data'}]: ")
+    assert ans.prompts[1].endswith("[hello]: ")
+    assert stored(cfg) == {"data": str(tmp / "data"), "greeting": "hey"}
+    assert data["variable_sources"]["data"] == "prompt", "confirmed at the prompt"
+
+
+@pytest.mark.parametrize("backend", ["GNU readline", "libedit readline"])
+def test_reprompt_prefills_the_line_only_where_readline_can(monkeypatch, backend):
+    calls: list[object] = []
+    hook: list[Callable[[], None] | None] = [None]
+    rl = types.SimpleNamespace(
+        __doc__=f"command line editing using {backend}",
+        get_completer=lambda: None,
+        get_completer_delims=lambda: " ",
+        set_completer=lambda f: None,
+        set_completer_delims=lambda d: None,
+        parse_and_bind=lambda s: None,
+        set_startup_hook=lambda f=None: hook.__setitem__(0, f),
+        insert_text=calls.append,
+    )
+    monkeypatch.setitem(sys.modules, "readline", rl)
+    monkeypatch.setattr(prompt, "available", lambda: True)
+    monkeypatch.setattr(prompt, "style_enabled", lambda: False)
+
+    gnu = backend.startswith("GNU")
+    shown: list[str] = []
+
+    def operator_presses_enter(text=""):
+        shown.append(text)
+        if hook[0] is not None:
+            hook[0]()  # what GNU readline does before reading
+        return calls[-1] if calls else ""
+
+    monkeypatch.setattr("builtins.input", operator_presses_enter)
+    got = prompt.ask(["rev"], {}, {"rev": "abc123"})
+    assert got == {"rev": "abc123"}
+    # libedit ignores the hook (seen on a pty), so the value goes in brackets.
+    assert calls == (["abc123"] if gnu else [])
+    assert ("[abc123]" in shown[0]) is not gnu
+    assert hook[0] is None, "unhooked, so the next prompt starts empty"
+
+
+DEPENDENCY_CONFIG = (
+    CONFIG
+    + """
+[dependency.solver]
+git = "${repo}"
+expect = "${rev}"
+"""
+)
+
+
+def test_a_refused_build_keeps_what_was_typed(project, monkeypatch, capsys):
+    tmp, cfg = project
+    for name, value in [
+        ("GIT_CONFIG_GLOBAL", str(tmp / "no-gitconfig")),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]:
+        monkeypatch.setenv(name, value)
+    for who in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@example.org")
+    repo = tmp / "repo"
+    repo.mkdir()
+    for argv in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "one"], ["tag", "v1"]):
+        subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True)
+    cfg.write_text(DEPENDENCY_CONFIG)
+
+    # A mangled hash: the dependency check refuses, but the paths were fine.
+    Answers(monkeypatch, str(tmp / "data"), "hello", str(repo), "deadbeef")
+    assert cli.main(["build", str(cfg), f"-Droot={tmp}"]) == 1
+    assert stored(cfg) == {
+        "data": str(tmp / "data"),
+        "greeting": "hello",
+        "repo": str(repo),
+        "rev": "deadbeef",
+    }
+    assert "the build was refused; `scut build --reprompt`" in capsys.readouterr().err
+
+    no_readline(monkeypatch)
+    Answers(monkeypatch, "", "", "", "v1")  # confirm three, correct one
+    data = build(cfg, f"-Droot={tmp}", "--reprompt")
+    assert stored(cfg)["rev"] == "v1"
+    assert data["dependencies"]["solver"]["git"]["expect"] == "v1"
+
+
+def test_a_refused_extension_keeps_what_was_typed(project, monkeypatch):
+    tmp, cfg = project
+    Answers(monkeypatch, str(tmp / "data"), "hello")
+    build(cfg, f"-Droot={tmp}")
+    tasks = cfg.parent / "experiments" / "latest" / "tasks.json"
+
+    # A new greeting would change the command of a task that already exists.
+    Answers(monkeypatch, "bonjour")
+    argv = ["build", str(cfg), f"-Droot={tmp}", "--forget", "greeting", "--extend", str(tasks)]
+    assert cli.main(argv) == 1
+    assert stored(cfg)["greeting"] == "bonjour"
