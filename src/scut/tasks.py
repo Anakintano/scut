@@ -14,7 +14,9 @@ already cost somebody a result.  They are enforced, not documented-and-hoped:
 2. **The rightmost factor varies fastest** (``itertools.product`` semantics),
    so the factor whose levels you want *adjacent in the array* goes last.
    Adjacency is what makes a paired comparison a comparison of neighbours
-   rather than of two separately-scheduled populations.
+   rather than of two separately-scheduled populations.  A table factor
+   (named levels, each a list of tokens) combines like a list factor: its
+   level names are its levels, and only the command splices in their tokens.
 
 3. **Run names are unique by construction**, derived from the input path
    relative to the fixed prefix of its glob.  Naming by stem collapsed
@@ -103,9 +105,19 @@ def variant_slug(combo: dict[str, Any]) -> str:
     return "+".join(f"{k}={v}" for k, v in combo.items())
 
 
-def _resolve(tokens: list[str], values: dict[str, Any]) -> list[str]:
-    out = []
+def _resolve(
+    tokens: list[str], values: dict[str, Any], levels: dict[str, dict[str, list[str]]]
+) -> list[str]:
+    """`tokens` for one task: a token that is exactly ``${f}`` for a table
+    factor `f` becomes that level's tokens (maybe none); every other token is
+    substituted in place.  `config.validate` has refused a table factor inside
+    a larger token, and a level's tokens are final, so they are not substituted."""
+    out: list[str] = []
     for tok in tokens:
+        spliced = next((f for f in levels if tok in (f"${{{f}}}", f"${f}")), None)
+        if spliced is not None:
+            out.extend(levels[spliced][values[spliced]])
+            continue
         try:
             out.append(string.Template(tok).substitute(**values))
         except KeyError as e:
@@ -151,7 +163,7 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
                     claimed_by[task_id] = fpath
 
                     values = {**combo, "input": fpath, "kind": kind, "name": str(name)}
-                    command = _resolve(spec.command, values)
+                    command = _resolve(spec.command, values, cfg.factor_levels)
                     # An explicit ${input} wins; otherwise the input's kind and
                     # path are appended, which is the contract every existing
                     # experiment program was written against.

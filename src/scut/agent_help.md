@@ -80,6 +80,14 @@ re-runs a `done` one.
 - **The systemd user manager is not reachable.** You are probably not in a login
   session on that machine. Tell the user.
 
+## Writing a config
+
+- When arms differ in more than one token, or in a flag being present, write **one**
+  `[program]` and a table factor, not one program per cell:
+  `[factors.lifting]` with `base = []`, `lift = ["-n", "5"]`, and `"${lifting}"` as a token
+  of its own in `command`. The level names become run dir names: letters, digits, `_`, `.`,
+  `-`. Check `scut plan --index N` on one task of each level.
+
 ## Dependencies
 
 - When you know of a program the campaign relies on that its `command` does not name (a

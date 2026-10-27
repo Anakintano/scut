@@ -14,7 +14,7 @@ Two kinds, deliberately different:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, NotRequired, TypedDict
 
 TaskStatus = Literal["pending", "submitted", "done", "failed"]
@@ -156,6 +156,8 @@ class TasksFile(TypedDict):
     variables: NotRequired[dict[str, str]]
     variable_sources: NotRequired[dict[str, str]]
     factors: NotRequired[dict[str, list[Any]]]
+    # Only present when the config has a table factor: what each level name meant.
+    factor_levels: NotRequired[dict[str, dict[str, list[str]]]]
     variants_per_instance: NotRequired[int]
     extensions: NotRequired[list[ExtensionRecord]]
     # Only present when the config declares dependencies; a file without it is
@@ -202,9 +204,12 @@ class Config:
     programs: dict[str, ProgramSpec]
     slurm: SlurmTable
     resource_limits: ResourceLimitsTable
+    #: Factor name -> its levels, in file order; for a table factor, the level names.
     factors: dict[str, list[Any]]
     #: ``[dependency.<name>]``, in file order; empty when none are declared.
     dependencies: dict[str, DependencySpec]
+    #: Table factor -> level name -> the tokens it splices into a command.
+    factor_levels: dict[str, dict[str, list[str]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

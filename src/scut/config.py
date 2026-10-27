@@ -17,10 +17,20 @@ spell ``runwrap.py run --parser ... --redir`` themselves and bury the real
 command inside it.  Still read, so a config written against the old harness
 keeps working (and so the golden test in ``tests/`` can prove the extraction
 changed nothing), but it is not what the README documents.
+
+``[factors]`` come in two forms.  A **list** factor's level is a value
+substituted inside a token (``"--seed=${seed}"``).  A **table** factor
+(``[factors.<name>]``) names each level and maps it to a list of tokens, which
+replace a token that is exactly ``${name}``: that is how an arm differing in
+more than one token, or in a flag being absent, is written once rather than as
+one program per cell.  `Config.factors` holds level *names* for both forms, so
+everything that combines, names or counts arms reads one shape;
+`Config.factor_levels` holds the tokens.
 """
 
 from __future__ import annotations
 
+import re
 import string
 import tomllib
 from collections.abc import Callable
@@ -110,13 +120,19 @@ def missing_names(raw_toml: str, variables: dict[str, str]) -> list[str]:
     return [n for n in referenced_names(raw_toml) if n not in deferred and n not in variables]
 
 
+#: ``[factors.<name>]``, the header of a table factor (see `factor_levels`).
+_TABLE_FACTOR_HEADER = re.compile(r"\[\s*factors\s*\.\s*([A-Za-z0-9_-]+)\s*\]\s*(#.*)?")
+
+
 def _declared_factor_names(raw_toml: str) -> list[str]:
-    """The keys of ``[factors]``, read before substitution.
+    """The keys of ``[factors]`` and the names of ``[factors.<name>]`` tables,
+    read before substitution.
 
     Chicken-and-egg: substitution must leave factor placeholders alone, but the
-    factor names live in the document being substituted.  A line-level scan of
-    the ``[factors]`` table is enough -- the keys are plain identifiers, and
-    getting this wrong fails loudly at substitution rather than silently.
+    factor names live in the document being substituted.  A line-level scan is
+    enough -- the names are plain identifiers, and getting this wrong fails
+    loudly at substitution rather than silently.  The keys *inside* a
+    ``[factors.<name>]`` table are level names, not factors, so they are skipped.
     """
     names: list[str] = []
     in_factors = False
@@ -124,6 +140,9 @@ def _declared_factor_names(raw_toml: str) -> list[str]:
         s = line.strip()
         if s.startswith("["):
             in_factors = s in ("[factors]", "[ factors ]")
+            header = _TABLE_FACTOR_HEADER.fullmatch(s)
+            if header:
+                names.append(header.group(1))
             continue
         if in_factors and "=" in s and not s.startswith("#"):
             names.append(s.split("=", 1)[0].strip())
@@ -227,7 +246,8 @@ def load(
         raise ScutError(
             f"{shadowed} are [factors] in {config_path} but were also given a value "
             f"({', '.join(sources[n] for n in shadowed)}) — that would replace every "
-            f"level; declare factors as plain `name = [...]` lines under [factors]"
+            f"level; declare factors as plain `name = [...]` lines under [factors], "
+            f"or as [factors.<name>] tables"
         )
     return cfg, variables, sources, prompted
 
@@ -277,9 +297,7 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
                 f'`parser = "..."`; scut runs the wrapper itself.'
             )
 
-    for fname, levels in cfg.get("factors", {}).items():
-        if not isinstance(levels, list) or not levels:
-            raise ScutError(f"[factors].{fname} must be a non-empty list of levels")
+    factors, levels_of = factor_tables(cfg.get("factors", {}), cfg["program"])
 
     return Config(
         experiment_root=cfg["experiment_root"],
@@ -287,11 +305,111 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
         programs={name: program_spec(pcfg) for name, pcfg in cfg["program"].items()},
         slurm=cfg["slurm"],
         resource_limits=cfg["resource_limits"],
-        factors=cfg.get("factors", {}),
+        factors=factors,
+        factor_levels=levels_of,
         dependencies={
             name: dependency_spec(name, dcfg) for name, dcfg in cfg.get("dependency", {}).items()
         },
     )
+
+
+def factor_tables(
+    raw: dict[str, Any], programs: dict[str, Any]
+) -> tuple[dict[str, list[Any]], dict[str, dict[str, list[str]]]]:
+    """``[factors]`` -> (name -> levels, table factor -> level name -> tokens).
+
+    A table factor's levels in the first are its level names, so that every
+    reader of `Config.factors` sees one shape whatever the form.
+    """
+    factors: dict[str, list[Any]] = {}
+    levels_of: dict[str, dict[str, list[str]]] = {}
+    for fname, levels in raw.items():
+        if isinstance(levels, dict):
+            levels_of[fname] = factor_levels(fname, levels)
+            factors[fname] = list(levels_of[fname])
+        elif isinstance(levels, list) and levels:
+            factors[fname] = levels
+        else:
+            raise ScutError(
+                f"[factors].{fname} must be a non-empty list of levels, "
+                f"or a [factors.{fname}] table of named levels"
+            )
+    _check_table_references(levels_of, list(factors), programs)
+    return factors, levels_of
+
+
+#: A level name becomes a path component of every run dir of its arm.
+LEVEL_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def factor_levels(fname: str, table: dict[str, Any]) -> dict[str, list[str]]:
+    """One ``[factors.<name>]``, checked: level name -> the tokens it contributes.
+
+    The name, not the tokens, is the level's identity (in the variant slug, the
+    run dir and ``task["factors"]``), so it must be safe as a path component;
+    a name starting with ``-`` or ``.`` would read as a flag or hide the dir.
+    """
+    where = f"[factors.{fname}]"
+    if not table:
+        raise ScutError(f"{where} must name at least one level")
+    for level, tokens in table.items():
+        if not LEVEL_NAME.fullmatch(level):
+            raise ScutError(
+                f"{where} level {level!r} is not usable as a run dir name: use letters, "
+                f"digits, `_`, `.` and `-`, not starting with `-` or `.`"
+            )
+        if not (isinstance(tokens, list) and all(isinstance(t, str) for t in tokens)):
+            raise ScutError(
+                f"{where}.{level} must be a list of command tokens (strings), possibly empty"
+            )
+    return {level: list(tokens) for level, tokens in table.items()}
+
+
+def _check_table_references(
+    levels_of: dict[str, dict[str, list[str]]], factor_names: list[str], programs: dict[str, Any]
+) -> None:
+    """A table factor's level is spliced in as whole tokens, so it may only
+    stand alone in a token; and its own tokens are final.
+
+    Inside a larger token (``"--x=${lifting}"``) there is no single right way
+    to join several tokens into one, and `string.Template` would otherwise
+    substitute the level's *name* there without a word.  A level that refers to
+    a factor or a per-task placeholder is refused to keep one level of
+    indirection: allowing it later is additive, forbidding it later would not be.
+    """
+    per_task = set(factor_names) | set(TASK_PLACEHOLDERS)
+    for fname, levels in levels_of.items():
+        for level, tokens in levels.items():
+            for tok in tokens:
+                used = sorted(set(_placeholders(tok)) & per_task)
+                if used:
+                    raise ScutError(
+                        f"[factors.{fname}].{level} token {tok!r} refers to ${{{used[0]}}}; "
+                        f"a level's tokens are fixed when the config is read, and may "
+                        f"only use -D variables"
+                    )
+    for pname, pcfg in programs.items():
+        tokens = pcfg.get("command") or [pcfg.get("binary"), *pcfg.get("arguments", [])]
+        for tok in tokens:
+            if not isinstance(tok, str):
+                continue
+            for fname in _placeholders(tok):
+                alone = f"${{{fname}}}"
+                if fname in levels_of and tok not in (alone, f"${fname}"):
+                    raise ScutError(
+                        f"[program.{pname}] token {tok!r} uses the table factor "
+                        f"{alone} inside a larger token; its levels are lists of "
+                        f"tokens, so it must be a token of its own: {alone!r}"
+                    )
+
+
+def _placeholders(token: str) -> list[str]:
+    """The ``${name}``/``$name`` in `token` (not ``$$``-escaped ones)."""
+    return [
+        m.group("named") or m.group("braced")
+        for m in string.Template.pattern.finditer(token)
+        if m.group("named") or m.group("braced")
+    ]
 
 
 DEPENDENCY_KEYS = ("git", "file", "command", "expect")
