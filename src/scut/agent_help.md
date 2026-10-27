@@ -261,6 +261,11 @@ during its run is also flagged `dependency_changed: true` in `tasks.json`.
   one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+- On Slurm, each job array is named `<experiment>-v<version>:<first>-<last>/<total>`: which
+  campaign, and which 1-based range of its tasks. `squeue` and `sacct` show that name, and
+  so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`
+  in `sacct`. Pass `--no-alerts` to `scut submit` only for a smoke test the user does not
+  want mail about.
 
 ## Alerts
 

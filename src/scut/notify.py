@@ -27,6 +27,8 @@ format = "text"
 argv = ["/home/me/bin/scut-alert-to-matrix"]
 min_severity = "error"
 
+[slurm]                           # Slurm's own job mail on the work arrays
+mail = "failures"                 # or "all"; without [slurm], none
 ```
 
 Delivery is at-least-once: the process that emits an alert pushes it at once,
@@ -81,6 +83,9 @@ WEBHOOK_FORMATS = ("ntfy", "json", "text")
 MAIL_FORMATS = ("text", "html")
 WEBHOOK_TIMEOUT = 5  # seconds
 COMMAND_TIMEOUT = 10  # seconds, also for `mail` and `notify-send`
+#: ``[slurm] mail`` -> sbatch's ``--mail-type``.  Slurm sends one summary mail per
+#: array either way, not one per task, also for END,FAIL on a mixed array (#10, E1).
+SLURM_MAIL_TYPES = {"failures": "FAIL", "all": "END,FAIL"}
 RETRY_EVERY = timedelta(minutes=5)
 GIVE_UP_AFTER = timedelta(hours=24)
 
@@ -221,6 +226,9 @@ class CommandChannel:
         _run(self.argv, f"command {self.argv[0]}", json.dumps(alert.to_json()))
 
 
+SlurmMailMode = Literal["failures", "all"]
+
+
 @dataclass(frozen=True, slots=True)
 class AlertsConfig:
     """``~/.config/scut/alerts.toml``, validated (see `notify.load`)."""
@@ -229,6 +237,8 @@ class AlertsConfig:
     mail: MailChannel | None
     webhooks: tuple[WebhookChannel, ...]
     commands: tuple[CommandChannel, ...]
+    #: ``[slurm] mail``: Slurm's own job mail on the work arrays, or None for none.
+    slurm_mail: SlurmMailMode | None = None
 
 
 Channel = DesktopChannel | MailChannel | WebhookChannel | CommandChannel
@@ -262,7 +272,7 @@ def load(path: Path | None = None) -> AlertsConfig | None:
 
 def validate(raw: dict[str, Any], path: Path) -> AlertsConfig:
     """``tomllib``'s dict -> `AlertsConfig`; the only place the raw dict is read."""
-    _known(raw, {"desktop", "mail", "webhook", "command"}, path, "")
+    _known(raw, {"desktop", "mail", "webhook", "command", "slurm"}, path, "")
     desktop = mail = None
     if "desktop" in raw:
         table = _table(raw["desktop"], path, "desktop")
@@ -304,7 +314,16 @@ def validate(raw: dict[str, Any], path: Path) -> AlertsConfig:
                 f"(it is run as is, never through a shell)"
             )
         commands.append(CommandChannel(argv, _severity(table, path, where)))
-    return AlertsConfig(desktop, mail, tuple(webhooks), tuple(commands))
+    slurm_mail = None
+    if "slurm" in raw:
+        table = _table(raw["slurm"], path, "slurm")
+        # No mail_user: DelftBlue's sbatch rejects --mail-user outright, and
+        # mails the user's own address anyway (#10, E3).
+        _known(table, {"mail"}, path, "slurm")
+        slurm_mail = table.get("mail")
+        if slurm_mail not in SLURM_MAIL_TYPES:
+            raise ScutError(f'{path}: [slurm] mail must be "failures" or "all", not {slurm_mail!r}')
+    return AlertsConfig(desktop, mail, tuple(webhooks), tuple(commands), slurm_mail)
 
 
 def _webhook_url(table: dict[str, Any], path: Path, i: int) -> tuple[str, Path]:
