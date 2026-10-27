@@ -290,7 +290,9 @@ def schedule_ended(summary: dict[str, Any], tasks_path: Path) -> Alert | None:
     try:
         campaign: CampaignRef | None = campaign_ref(tasks_path)
     except (OSError, json.JSONDecodeError, KeyError):
-        campaign = None  # the alert matters more than its subject line
+        # Its tasks.json is gone or unreadable: the alert matters more than its
+        # subject line, which then names the schedule instead.
+        campaign, what = None, f"{summary['id']}: {what}"
     return emit(
         kind,
         what,
@@ -298,3 +300,43 @@ def schedule_ended(summary: dict[str, Any], tasks_path: Path) -> Alert | None:
         detail={k: v for k, v in summary.items() if k != "tasks_path"},
         campaign=campaign,
     )
+
+
+# --------------------------------------------------------------------------
+# the banner: the pull side, shown by every command
+# --------------------------------------------------------------------------
+
+BANNER_SUBJECTS = 3
+
+
+def check_schedules() -> None:
+    """Emit the schedule alerts that nobody records: ``lost``, and a timer that
+    never fired.  Only on a machine without Slurm, the only kind that runs them."""
+    from . import host, systemd
+
+    if host.has_slurm():
+        return
+    for ended in systemd.ended_unrecorded():
+        schedule_ended(ended, Path(ended["tasks_path"]))
+
+
+def banner() -> list[str]:
+    """The lines to show on stderr after a command; acknowledges the ``info`` ones.
+
+    Warnings and errors stay until acknowledged with ``scut alerts ack``;
+    ``info`` (a campaign that finished cleanly) is news once, then done.
+    """
+    check_schedules()
+    pending = unacknowledged()
+    news = [a for a in pending if a["severity"] == "info"]
+    serious = [a for a in pending if a["severity"] != "info"]
+    lines = [f"scut: {a['subject']}" for a in news]
+    if serious:
+        lines.append(f"scut: {len(serious)} unacknowledged alert(s):")
+        lines += [f"  {a['severity']:<7s} {a['subject']}" for a in serious[-BANNER_SUBJECTS:]]
+        if len(serious) > BANNER_SUBJECTS:
+            lines.append(f"  ... and {len(serious) - BANNER_SUBJECTS} older")
+        lines.append("  `scut alerts` lists them; `scut alerts ack ID` or `--all` clears them")
+    if news:
+        ack([a["id"] for a in news])
+    return lines

@@ -505,6 +505,38 @@ versioned with the binary, so it reaches an agent working in the *experiment's* 
 which never sees this README. `scut agent-help --install-skill` adds a thin Claude Code
 skill that points every project on the machine at it.
 
+## Alerts
+
+Some things happen while nobody is watching: a campaign finishes, a timed run fails, a
+timer never fires because the machine was off. scut records each as an **alert**, in a
+per-user store (`~/.local/state/scut/alerts/`, one file per alert), and every scut command
+ends by showing the unacknowledged ones on stderr:
+
+```
+scut: 2 unacknowledged alert(s):
+  warning lift#3: finished, 5980 of 6000 done, 20 failed
+  error   lift#4: timed run lost, started and never recorded an end
+  `scut alerts` lists them; `scut alerts ack ID` or `--all` clears them
+```
+
+```bash
+scut alerts            # the unacknowledged ones (--all: every one; --json for scripts)
+scut alerts ack 3f2a   # an id, or a unique prefix of one; or --all
+```
+
+- **Warnings and errors stay until you acknowledge them.** A campaign that finished with
+  nothing failed is `info`: shown once, then acknowledged by itself.
+- **What is recorded:** `campaign.finished` (by `scut submit` on Slurm once the last task has
+  reported, by the local runner otherwise), and for a timed local run `schedule.done`,
+  `failed`, `interrupted` and `missed`. A run that died without recording an end
+  (`schedule.lost`), or a timer that never fired, is noticed by the next scut command on
+  that machine. `scut agent-help` lists the full catalogue.
+- **Each event is one alert**, however many processes notice it: an alert's file is named
+  after the event, and created only if it does not exist yet.
+- The banner goes to stderr only, so `--json` output stays one object. Read-only commands
+  (`plan`, `status`, ...) may write to the alert store, by recording or acknowledging an
+  alert; they still never write `tasks.json`.
+
 ## Status
 
 Extracted from a working four-script harness; private while the papers it supports are in

@@ -6,8 +6,8 @@ actions verifiable and resumable.
 
 ## Always
 
-- Pass `--json` to `build`, `submit --local`, `status`, `collect`, `schedule list` and
-  `schedule cancel`. Stdout is
+- Pass `--json` to `build`, `submit --local`, `status`, `collect`, `schedule list`,
+  `schedule cancel` and `alerts`. Stdout is
   then exactly one JSON object and logs go to stderr. On a refusal the object is
   `{"error": ..., "remedy": ...}` and the exit code is 1. Act on `remedy`; do not try
   to work around the refusal.
@@ -133,8 +133,16 @@ re-runs a `done` one.
 ## Alerts
 
 scut records what happened while nobody was watching as alerts, in a per-user store
-(`~/.local/state/scut/alerts/`). Each has a `kind`, a `severity` (`info`, `warning`,
-`error`) and a one-line `subject` (`<experiment>#<version>: <what happened>`).
+(`~/.local/state/scut/alerts/`). Each has an `id`, a `kind`, a `severity` (`info`,
+`warning`, `error`), a one-line `subject` (`<experiment>#<version>: <what happened>`), a
+`detail` object, and, when it concerns one, its `campaign` (`tasks_path`, ...).
+
+- **When you pick up a session, run `scut alerts --json`** (`{"alerts": [...]}`, the
+  unacknowledged ones) and report them before doing anything else. Every command also
+  prints them on stderr; read it.
+- Acknowledge (`scut alerts ack ID --json`) only alerts you have reported to the user, or
+  that they told you to clear. Never `--all` on your own: other campaigns' alerts are in
+  the same store.
 
 | kind                   | severity            | means                                                        |
 | ---------------------- | ------------------- | ------------------------------------------------------------ |

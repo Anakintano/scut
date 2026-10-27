@@ -30,6 +30,8 @@ Two behaviours are enforced here rather than left to systemd:
 
 The run itself reports through an outcome file (see ``submit/outcome.py``), which
 is what ``list_schedules`` combines with systemd's view to derive each state.
+Two states have nobody to record them, ``lost`` and a timer that never fired;
+``ended_unrecorded`` finds them for the alert banner (`scut.alerts`).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -354,17 +357,20 @@ def _read_x_keys(service_file: Path) -> dict[str, str]:
     return keys
 
 
+def _scut_units() -> Iterator[tuple[str, dict[str, str], Path]]:
+    """(schedule id, X-Scut keys, tasks.json) of every unit scut generated."""
+    for service_f in sorted(unit_dir().glob("scut-*.service")):
+        if MARKER not in service_f.read_text():
+            continue
+        keys = _read_x_keys(service_f)
+        yield service_f.stem, keys, Path(keys.get("X-ScutTasks", ""))
+
+
 def list_schedules(tasks_filter: Path | None = None) -> list[dict[str, Any]]:
-    d = unit_dir()
     if tasks_filter is not None:
         tasks_filter = tasks_filter.resolve()
     out = []
-    for service_f in sorted(d.glob("scut-*.service")):
-        if MARKER not in service_f.read_text():
-            continue
-        sid = service_f.stem
-        keys = _read_x_keys(service_f)
-        tasks_path = Path(keys.get("X-ScutTasks", ""))
+    for sid, keys, tasks_path in _scut_units():
         if tasks_filter is not None and tasks_path != tasks_filter:
             continue
         run_outcome = outcome.read(outcome.path(tasks_path, sid))
@@ -383,6 +389,38 @@ def list_schedules(tasks_filter: Path | None = None) -> list[dict[str, Any]]:
                 "next": _next_steps(sid, tasks_path),
             }
         )
+    return out
+
+
+#: How long past its time a schedule with no terminal outcome is worth asking
+#: systemd about.  Matches the default --grace: before that, a run that has not
+#: started is still allowed to.
+OVERDUE_AFTER = timedelta(minutes=15)
+
+
+def ended_unrecorded(current: datetime | None = None) -> list[dict[str, str]]:
+    """Schedules that ended as ``lost`` or ``missed`` with no outcome file saying so.
+
+    Nobody records those two: a lost run died before it could, and a timer
+    that never fired never started scut.  This runs at every command (for the
+    alert banner), so it asks systemd only about schedules that are past their
+    time and have no terminal outcome yet; the rest cost a file read.
+    -> ``{"id", "tasks_path", "outcome"}`` for each.
+    """
+    current = current or now()
+    out: list[dict[str, str]] = []
+    for sid, keys, tasks_path in _scut_units():
+        run_outcome = outcome.read(outcome.path(tasks_path, sid))
+        if run_outcome and run_outcome.get("outcome") in outcome.TERMINAL:
+            continue
+        at = keys.get("X-ScutScheduledFor")
+        if not at or datetime.fromisoformat(at) + OVERDUE_AFTER > current:
+            continue
+        service = _show(f"{sid}.service", "ActiveState")
+        timer = _show(f"{sid}.timer", "NextElapseUSecRealtime")
+        state = outcome.derive_state(run_outcome, service, timer)
+        if state in ("lost", "missed"):
+            out.append({"id": sid, "tasks_path": str(tasks_path), "outcome": state})
     return out
 
 

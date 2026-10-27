@@ -31,6 +31,7 @@ src/scut/
   version.py         numbered campaign dirs and the `latest` symlink
   extend.py          `build --extend`: append new inputs to an existing campaign
   dependencies.py    [dependency.*]: fingerprinted at build, checked before anything runs
+  alerts.py          the per-user alert store, the catalogue, the banner
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
   submit/common.py   the tasks.json lock, atomic persist, starting one wrapper
@@ -76,6 +77,8 @@ Also keep in mind, though nothing checks them:
 
 - **Read-only commands stay read-only**: `plan`, `status`, `collect`, `nodes` never write
   `tasks.json`. Only code that holds the lock (`submit/common.task_lock`) persists it.
+  They may write the user's alert store (the banner records schedule alerts and
+  acknowledges `info` ones), never a campaign's files.
 - **No new runtime dependencies without asking**, and no validation frameworks
   (pydantic, attrs, ...): dataclasses and `TypedDict` are the house style.
 - **Docs move with behaviour.** A change visible to users updates the README; a change

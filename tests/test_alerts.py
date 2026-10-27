@@ -8,12 +8,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from test_schedule import build_sleeper
+from test_schedule import FakeSystemd, build_sleeper
 
-from scut import agent_help, alerts, clock
+from scut import agent_help, alerts, cli, clock, systemd
 from scut.config import Refusal
 from scut.model import Alert, CampaignRef
-from scut.submit import local, slurm
+from scut.submit import local, outcome, slurm
 from scut.wrap import OUTCOME_FILE
 
 
@@ -204,3 +204,135 @@ def test_slurm_submit_emits_campaign_finished_once_reconcile_settles_the_last_ta
     assert slurm.submit(tasks) == 0
     assert slurm.submit(tasks) == 0
     assert _kinds() == [("campaign.finished", "info")]
+
+
+# --------------------------------------------------------------------------
+# the banner and `scut alerts`
+# --------------------------------------------------------------------------
+
+
+def test_the_banner_is_on_stderr_and_json_stays_clean(tmp_path, capsys):
+    tasks = build_sleeper(tmp_path)
+    alerts.emit("schedule.lost", "lost one", key="lost")
+    capsys.readouterr()
+    assert cli.main(["status", str(tasks), "--json"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["total"] == 4
+    assert "1 unacknowledged alert(s)" in err
+    assert "lost one" in err
+    assert "scut alerts" in err
+
+
+def test_no_banner_with_help(capsys):
+    alerts.emit("schedule.lost", "lost one", key="lost")
+    with pytest.raises(SystemExit):
+        cli.main(["status", "--help"])
+    assert "lost one" not in capsys.readouterr().err
+
+
+def test_warnings_stay_until_acked_and_info_is_shown_once(tmp_path, capsys):
+    tasks = build_sleeper(tmp_path)
+    alerts.emit("campaign.finished", "all done", key="info")
+    alerts.emit("schedule.missed", "missed one", key="warn")
+    capsys.readouterr()
+    cli.main(["status", str(tasks)])
+    err = capsys.readouterr().err
+    assert "all done" in err
+    assert "missed one" in err
+    cli.main(["status", str(tasks)])
+    err = capsys.readouterr().err
+    assert "all done" not in err
+    assert "missed one" in err
+    assert cli.main(["alerts", "ack", "--all"]) == 0
+    cli.main(["status", str(tasks)])
+    assert "missed one" not in capsys.readouterr().err
+
+
+def test_the_banner_shows_the_newest_few(tmp_path, capsys):
+    tasks = build_sleeper(tmp_path)
+    for i in range(5):
+        alerts.emit("schedule.missed", f"missed {i}", key=str(i))
+    capsys.readouterr()
+    cli.main(["status", str(tasks)])
+    err = capsys.readouterr().err
+    assert "5 unacknowledged" in err
+    assert "... and 2 older" in err
+
+
+def test_scut_alerts_lists_and_acks(capsys):
+    a = alerts.emit("schedule.missed", "missed one", key="warn")
+    assert a is not None
+    capsys.readouterr()
+    assert cli.main(["alerts", "--json"]) == 0
+    [listed] = json.loads(capsys.readouterr().out)["alerts"]
+    assert listed["id"] == a["id"]
+    assert cli.main(["alerts", "ack", a["id"][:10], "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"acked": [a["id"]]}
+    assert cli.main(["alerts", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"alerts": []}
+    assert cli.main(["alerts", "--all"]) == 0
+    assert "(acked)" in capsys.readouterr().out
+
+
+def test_scut_alerts_ack_wants_ids_or_all(capsys):
+    assert cli.main(["alerts", "ack", "--json"]) == 1
+    assert "either alert IDs or --all" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_a_broken_store_does_not_fail_the_command(tmp_path, monkeypatch, capsys):
+    tasks = build_sleeper(tmp_path)
+    monkeypatch.setattr(alerts, "banner", lambda: 1 / 0)
+    assert cli.main(["status", str(tasks)]) == 0
+    assert "could not check for alerts" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("recorded", "next_elapse", "kind"),
+    [
+        ({"outcome": "running"}, "", "schedule.lost"),  # started, then died
+        (None, "", "schedule.missed"),  # the timer never fired
+    ],
+)
+def test_the_banner_check_emits_what_nobody_recorded(
+    tmp_path, monkeypatch, capsys, recorded, next_elapse, kind
+):
+    fake = FakeSystemd(next_elapse="Fri 2026-10-02 22:00:00 CEST")
+    monkeypatch.setattr(systemd, "_run", fake)
+    tasks = build_sleeper(tmp_path)
+    info = systemd.install(
+        systemd.plan(
+            tasks,
+            at=clock.now() + timedelta(hours=1),
+            until=None,
+            jobs=1,
+            grace=timedelta(minutes=15),
+            wake=False,
+        )
+    )
+    if recorded:
+        outcome.write(outcome.path(tasks, info["id"]), recorded)
+    fake.next_elapse = next_elapse
+
+    capsys.readouterr()
+    cli.main(["status", str(tasks)])
+    assert _kinds() == [], "a schedule not yet past its time was judged"
+
+    monkeypatch.setattr(systemd, "OVERDUE_AFTER", timedelta(hours=-2))
+    cli.main(["status", str(tasks)])
+    [a] = alerts.load_all()
+    assert a["kind"] == kind
+    assert a["key"] == f"{kind}:{info['id']}"
+    assert a["subject"] in capsys.readouterr().err
+
+    outcome.write(outcome.path(tasks, info["id"]), {"outcome": "done"})
+    calls = len(fake.calls)
+    cli.main(["status", str(tasks)])
+    assert len(fake.calls) == calls, "asked systemd about a schedule that has an outcome"
+
+
+def test_a_schedule_whose_tasks_json_is_gone_is_named_by_its_id(tmp_path):
+    a = alerts.schedule_ended(
+        {"id": "scut-gone-v1-x", "outcome": "missed"}, tmp_path / "1" / "tasks.json"
+    )
+    assert a is not None
+    assert a["subject"].startswith("scut-gone-v1-x: timed run missed")

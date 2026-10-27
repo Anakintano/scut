@@ -13,6 +13,7 @@ Verbs, in the order a campaign uses them::
     scut submit --local --at 22:00 --until 07:30 --jobs 8   # here, later
     scut build sweep.toml --extend experiments/3/tasks.json # more inputs, same campaign
     scut schedule list                           # what is scheduled, and how it went
+    scut alerts                                  # what happened while nobody watched
     scut agent-help                              # the operating manual for agents
 
 ``plan``/``submit``/``status``/``nodes``/``collect`` default to
@@ -404,6 +405,34 @@ def cmd_agent_help(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_alerts(args: argparse.Namespace) -> int:
+    from scut import alerts
+
+    found = alerts.load_all() if args.show_all else alerts.unacknowledged()
+    if args.json:
+        print(json.dumps({"alerts": found}, indent=2))
+        return 0
+    if not found:
+        print("no alerts" if args.show_all else "no unacknowledged alerts")
+    for a in found:
+        acked = "  (acked)" if a.get("acked_at") else ""
+        print(f"{a['id'][:12]}  {a['severity']:<7s}  {a['at']}  {a['subject']}{acked}")
+    return 0
+
+
+def cmd_alerts_ack(args: argparse.Namespace) -> int:
+    from scut import alerts
+
+    if bool(args.ids) == args.ack_all:
+        raise Refusal("give either alert IDs or --all, not both or neither")
+    done = alerts.ack(args.ids, every=args.ack_all)
+    if args.json:
+        print(json.dumps({"acked": [a["id"] for a in done]}, indent=2))
+    else:
+        print(f"acknowledged {len(done)} alert(s)")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     return tasks_mod.status(_default_tasks_path(args.tasks_path), json_out=args.json)
 
@@ -623,6 +652,19 @@ def _add_agent_help_parser(sub: Subcommands) -> None:
     ah.set_defaults(func=cmd_agent_help)
 
 
+def _add_alerts_parser(sub: Subcommands) -> None:
+    al = sub.add_parser("alerts", help="what scut noticed while nobody was watching")
+    al.add_argument("--all", dest="show_all", action="store_true", help="acknowledged ones too")
+    al.add_argument("--json", action="store_true")
+    al.set_defaults(func=cmd_alerts)
+    als = al.add_subparsers(dest="alerts_cmd")
+    ack = als.add_parser("ack", help="acknowledge alerts, so the banner stops showing them")
+    ack.add_argument("ids", nargs="*", metavar="ID", help="an alert id, or a unique prefix")
+    ack.add_argument("--all", dest="ack_all", action="store_true", help="every unacknowledged one")
+    ack.add_argument("--json", action="store_true")
+    ack.set_defaults(func=cmd_alerts_ack)
+
+
 def _add_status_parser(sub: Subcommands) -> None:
     st = sub.add_parser("status", help="task counts by status")
     st.add_argument("tasks_path", nargs="?")
@@ -703,6 +745,7 @@ _SUBCOMMANDS = (
     _add_submit_parser,
     _add_schedule_parser,
     _add_agent_help_parser,
+    _add_alerts_parser,
     _add_status_parser,
     _add_collect_parser,
     _add_nodes_parser,
@@ -743,6 +786,26 @@ def _check_host(args: argparse.Namespace) -> None:
         host.require_slurm("`scut nodes`", local_alternative="pass `--sacct-file`")
 
 
+def _banner(args: argparse.Namespace) -> None:
+    """Unacknowledged alerts, on stderr so ``--json`` output stays one object.
+
+    Not for ``scut alerts`` (it is the full list), nor for a run systemd
+    started: nobody reads its log as it happens, and showing an ``info`` alert
+    there would acknowledge it unseen.  ``--help`` exits before it is reached.
+    """
+    if args.func in (cmd_alerts, cmd_alerts_ack) or getattr(args, "schedule_id", None):
+        return
+    from scut import alerts
+
+    try:
+        lines = alerts.banner()
+    except Exception as e:  # the banner must never fail the command it follows
+        logger.warning(f"could not check for alerts: {e!r}")
+        return
+    for line in lines:
+        print(line, file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
     _setup_logging(args.verbose)
@@ -760,3 +823,6 @@ def main(argv: list[str] | None = None) -> int:
     except ScutError as e:
         logger.error(str(e))
         return 1
+    finally:
+        # After the command, so the alerts it just emitted are shown.
+        _banner(args)
