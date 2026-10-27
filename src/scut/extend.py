@@ -8,7 +8,9 @@ exactly the new ones and the corpus stays one campaign rather than N batches.
 Extending is for "more inputs", not for "a different experiment", so it
 refuses when anything that defines an existing task has changed.  A changed
 ``-D`` therefore passes exactly when it changes no existing task -- one that
-only widens a glob does not.  A different experiment is a new ``build``, and
+only widens a glob does not.  The same goes for declared dependencies: the
+declarations must match the campaign's, and so must their fingerprints now
+(see `scut.dependencies`).  A different experiment is a new ``build``, and
 invariant 3 is untouched.
 
 New *arms* of an old input are refused unless asked for: they would run at
@@ -25,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import clock
+from . import clock, dependencies
 from .config import Refusal
 from .model import Config, ExtensionRecord, Task, TasksFile
 from .submit.common import persist, task_lock
@@ -90,6 +92,8 @@ def plan_extension(
                 "is a new `scut build` without --extend",
             )
 
+    _check_dependencies(data, cfg)
+
     rebuilt, per_instance = build_tasks(cfg, root / version_dir.name / "experiments")
     by_id = {t["id"]: t for t in rebuilt}
     for old in data["tasks"]:
@@ -130,6 +134,30 @@ def plan_extension(
         factors=cfg.factors,
         variants_per_instance=per_instance,
     )
+
+
+def _check_dependencies(data: TasksFile, cfg: Config) -> None:
+    """The new tasks must run against what the old ones ran against: the same
+    declarations, and the same fingerprints now as at build.  Every difference
+    is reported at once, so that one round of fixes is enough."""
+    recorded = data.get("dependencies", {})
+    ours = {name: dependencies.as_declared(spec) for name, spec in cfg.dependencies.items()}
+    theirs = {name: dependencies.declared(rec) for name, rec in recorded.items()}
+    found = [
+        f"[dependency.{n}] differs from the campaign's: "
+        f"{ours.get(n, 'not declared')} vs {theirs.get(n, 'not declared')}"
+        for n in sorted(set(ours) | set(theirs))
+        if ours.get(n) != theirs.get(n)
+    ]
+    # A changed declaration is reported as such; the rest are fingerprinted again.
+    found += dependencies.changes({n: r for n, r in recorded.items() if ours.get(n) == theirs[n]})
+    if found:
+        raise ExtendRefused(
+            "the new tasks would not run against what the old ones ran against:\n  "
+            + "\n  ".join(found),
+            "restore the recorded dependencies; a different experiment "
+            "is a new `scut build` without --extend",
+        )
 
 
 def extend(

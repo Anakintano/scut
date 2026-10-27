@@ -46,6 +46,7 @@ from typing import Any
 
 from loguru import logger
 
+from . import dependencies
 from .clock import iso, now
 from .config import Refusal
 from .submit import outcome
@@ -253,6 +254,8 @@ def plan(
             f"{tasks_path} has no pending tasks; nothing to schedule",
             f"`scut status {tasks_path}` shows what state they are in",
         )
+    # Checked again when it fires; this is so a doomed schedule is not set at all.
+    dependencies.check(data, tasks_path)
 
     schedule_id = make_id(data["slurm"].get("experiment_name", "run"), tasks_path, at)
     not_after = at + grace if grace is not None else None

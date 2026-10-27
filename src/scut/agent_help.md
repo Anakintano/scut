@@ -80,6 +80,30 @@ re-runs a `done` one.
 - **The systemd user manager is not reachable.** You are probably not in a login
   session on that machine. Tell the user.
 
+## Dependencies
+
+- When you know of a program the campaign relies on that its `command` does not name (a
+  solver that `minizinc` finds through its registry, a binary built from another repo, the
+  experiment's own Python project), **declare it** in `[dependency.<name>]`: `git` for a
+  source work tree, `file` for a compiled binary (with `git` on its repo), `command` for what
+  is chosen at run time (`["minizinc", "--solvers-json"]`, paired with `file` on the
+  executable it names). Only declared ones are checked.
+- Do not ask the user for commit hashes: `build` pins each work tree to the commit checked
+  out and logs it. Add `expect` only when the user names a version, as they named it (a tag
+  or a hash).
+- Check the `dependencies` lines of `scut plan` against what the user intends, and report
+  them: they say which versions the results come from.
+- A refusal at `build` means a work tree is dirty (changes, or untracked files that are not
+  ignored) or not at `expect`. Never pass `--allow-dirty` unless the user explicitly accepts
+  a campaign that no commit reproduces.
+- A refusal at `submit`, `submit --local`, `--at` or `build --extend` means a dependency
+  changed since the campaign was built; it lists every one. **Tell the user** which and
+  both values; do not check out, rebuild or reinstall anything yourself to make the refusal
+  go away, and do not edit `tasks.json`. The remedy is the user's choice: restore the
+  recorded version, or `scut build` a new campaign.
+- A scheduled run that refused when it fired is `failed`, with the reason in its outcome's
+  `error`.
+
 ## Products, extending, collecting
 
 - A program with `products = [...]` in its config is **`produced`** when it exited 0, was
@@ -98,7 +122,9 @@ re-runs a `done` one.
   Never add `--allow-new-arms` without asking: it puts new factor levels on a different
   schedule from the old ones.
 - `build` fills a `${KEY}` you did not pass with `-D` from values the user typed in earlier
-  builds of that config, and logs `using stored KEY=...`. Pass `--no-input` so a missing
+  builds of that config, and logs `using stored KEY=...`. A build that was refused also
+  keeps what the user typed, so a stored value can be the one that caused a refusal: check
+  each against what the user intends. Pass `--no-input` so a missing
   one fails instead of waiting at a prompt. Pass every `-D` explicitly when
   you extend, and do not rely on stored values: a stale one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using

@@ -92,6 +92,54 @@ class ExtensionRecord(TypedDict):
     allow_new_arms: bool
 
 
+class GitFingerprint(TypedDict):
+    """A ``git`` dependency: is the source the same?  See `scut.dependencies`."""
+
+    path: str
+    #: The full hash of the commit checked out at build.  The campaign is
+    #: pinned to it: later checks compare the work tree with this commit,
+    #: whatever ``HEAD`` is by then.
+    commit: str
+    #: ``git describe --tags --always`` of `commit`: a name for people, never compared.
+    describe: str
+    #: Whether the work tree differed from `commit` at build: tracked changes,
+    #: or untracked files that are not ignored.  Only with ``--allow-dirty``.
+    dirty: bool
+    #: sha256 of that difference, only when dirty.  Checks compute the same
+    #: difference from `commit` again, so an edit since build shows up even
+    #: if the tree was already dirty.
+    diff_sha256: NotRequired[str]
+    #: The pin as written in the config (a tag, or a hash prefix), if any.
+    expect: NotRequired[str]
+
+
+class FileFingerprint(TypedDict):
+    """A ``file`` dependency: are these bytes the same?  Typically a compiled
+    binary, which a commit does not prove was rebuilt from that commit."""
+
+    path: str
+    sha256: str
+
+
+class CommandFingerprint(TypedDict):
+    """A ``command`` dependency: does this probe still print the same?
+
+    It identifies what its output identifies and no more: for something chosen
+    at run time (a solver registry, a ``PATH`` lookup), not for file contents.
+    """
+
+    argv: list[str]
+    sha256: str
+
+
+class DependencyRecord(TypedDict, total=False):
+    """One ``[dependency.<name>]``, fingerprinted; it has at least one of the three."""
+
+    git: GitFingerprint
+    file: FileFingerprint
+    command: CommandFingerprint
+
+
 class TasksFile(TypedDict):
     """``tasks.json``: one campaign, and the record of how it was built."""
 
@@ -110,6 +158,9 @@ class TasksFile(TypedDict):
     factors: NotRequired[dict[str, list[Any]]]
     variants_per_instance: NotRequired[int]
     extensions: NotRequired[list[ExtensionRecord]]
+    # Only present when the config declares dependencies; a file without it is
+    # not checked at submit (see `scut.dependencies`).
+    dependencies: NotRequired[dict[str, DependencyRecord]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +178,20 @@ class ProgramSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class DependencySpec:
+    """One ``[dependency.<name>]`` as written; at least one of `git`, `file`, `command`."""
+
+    #: A work tree, pinned to the commit checked out at build.
+    git: str | None
+    #: A file whose sha256 is recorded.
+    file: str | None
+    #: An argv whose stdout's sha256 is recorded.
+    command: list[str] | None
+    #: A revision (a tag, or a hash prefix) that `git` must be checked out at; only with `git`.
+    expect: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Config:
     """A validated experiment config."""
 
@@ -138,6 +203,8 @@ class Config:
     slurm: SlurmTable
     resource_limits: ResourceLimitsTable
     factors: dict[str, list[Any]]
+    #: ``[dependency.<name>]``, in file order; empty when none are declared.
+    dependencies: dict[str, DependencySpec]
 
 
 @dataclass(frozen=True, slots=True)

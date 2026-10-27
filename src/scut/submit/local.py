@@ -10,7 +10,10 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
    another run: record ``locked`` and exit ``LOCKED``.  The lock is then held
    for the whole run, so two runs can never claim the same task.
 2. **Claim.**  Read ``tasks.json`` and take the ``pending`` tasks in list order
-   (at most ``--limit``).  If systemd started the run, write outcome ``running``.
+   (at most ``--limit``).  Refuse if the wrapper interpreter is gone or a declared
+   dependency changed since ``build`` (outcome ``failed``, with the reason, if
+   systemd started the run).  Otherwise, if systemd started it, write outcome
+   ``running``.
 3. **Feed loop.**  Every ``POLL_SECONDS``: check for a stop request, start tasks
    while fewer than ``jobs`` are running, and reap finished ones.  A finished
    task becomes ``done`` (exit 0) or ``failed`` and ``tasks.json`` is rewritten
@@ -47,7 +50,7 @@ from typing import Any
 
 from loguru import logger
 
-from scut import clock
+from scut import clock, dependencies
 from scut.config import Refusal
 from scut.model import Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
@@ -135,6 +138,8 @@ def run_local(
         remaining = pending_tasks(data, limit)
         try:
             check_wrapper_python(data, remaining)
+            if remaining:
+                dependencies.check(data, tasks_path)
         except Refusal as r:
             if out_file:  # so `schedule list` says why, rather than `missed`
                 outcome.write(out_file, {**summary, "outcome": "failed", "error": r.message})

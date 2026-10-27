@@ -12,6 +12,10 @@ quietly corrupting a comparison:
   queued, and a lost record means resubmitting them on top.
 * **One run per task set at a time:** the submission holds ``tasks.json.lock``
   around its batches; a second finds it locked and does nothing.
+* **Nothing is submitted against changed dependencies.**  Every declared one is
+  fingerprinted again, under the lock, and compared with the build's record
+  (see `scut.dependencies`): a campaign submitted in rounds over days must not
+  run its later rounds against another build.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
@@ -26,6 +30,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from scut import dependencies
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, TasksFile, WrapperInvocation
 from scut.products import reconcile
@@ -156,6 +161,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         logger.info("nothing submitted this run (no pending tasks)")
         return 0
     check_wrapper_python(data, remaining)
+    dependencies.check(data, tasks_path)
     slurm_cfg, limits = slurm_spec(data, tasks_path)
 
     quota = get_submit_quota()
