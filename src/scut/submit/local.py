@@ -29,6 +29,9 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
 5. **Wrap-up.**  Outcome is ``interrupted``, ``failed`` or ``done``.  It is
    written to ``<version_dir>/schedules/<id>.json`` (if systemd started the run)
    and printed with ``--json``.  Exit code 1 if any task failed, else 0.
+   Alerts (`scut.alerts`): a ``schedule.*`` one if systemd started the run
+   (also for ``missed`` and a refusal in phases 1-2), and ``campaign.finished``
+   once nothing is left pending.
 
 Nothing but ``tasks.json`` carries state between runs: rerunning picks up
 whatever is still ``pending`` -- interrupted and never-started tasks included.
@@ -50,7 +53,7 @@ from typing import Any
 
 from loguru import logger
 
-from scut import clock, dependencies
+from scut import alerts, clock, dependencies
 from scut.config import Refusal
 from scut.model import Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
@@ -118,6 +121,8 @@ def run_local(
             f"{clock.iso(not_after)}: skipping, recorded as missed"
         )
         _report({**summary, "outcome": "missed"}, out_file, json_out)
+        if schedule_id:
+            alerts.schedule_ended({**summary, "outcome": "missed"}, tasks_path)
         return 0
 
     # The lock is held from here to the end of the `with`: phases 2-4 are
@@ -142,7 +147,9 @@ def run_local(
                 dependencies.check(data, tasks_path)
         except Refusal as r:
             if out_file:  # so `schedule list` says why, rather than `missed`
-                outcome.write(out_file, {**summary, "outcome": "failed", "error": r.message})
+                refused = {**summary, "outcome": "failed", "error": r.message}
+                outcome.write(out_file, refused)
+                alerts.schedule_ended(refused, tasks_path)
             raise
         if out_file:
             outcome.write(out_file, {**summary, "outcome": "running"})
@@ -163,6 +170,9 @@ def run_local(
     # --- Phase 5: wrap-up, after the lock is released.
     summary.update(result, finished_at=clock.iso(clock.now()))
     _report(summary, out_file, json_out)
+    if schedule_id:
+        alerts.schedule_ended(summary, tasks_path)
+    alerts.campaign_finished(data, tasks_path)
     return 1 if result["failed"] else 0
 
 

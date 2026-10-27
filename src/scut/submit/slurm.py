@@ -16,6 +16,8 @@ quietly corrupting a comparison:
   fingerprinted again, under the lock, and compared with the build's record
   (see `scut.dependencies`): a campaign submitted in rounds over days must not
   run its later rounds against another build.
+* **A finished campaign is noticed here**: once ``reconcile`` has settled the
+  last ``submitted`` task, ``campaign.finished`` is emitted (`scut.alerts`).
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
@@ -30,7 +32,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from scut import dependencies
+from scut import alerts, dependencies
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, TasksFile, WrapperInvocation
 from scut.products import reconcile
@@ -155,6 +157,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)
     if reconcile(data):
         persist(data, tasks_path)
+    alerts.campaign_finished(data, tasks_path)
 
     remaining = pending_tasks(data, limit)
     if not remaining:

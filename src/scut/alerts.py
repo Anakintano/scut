@@ -212,3 +212,89 @@ def prune(current: datetime | None = None) -> int:
             (store_dir() / f"{a['id']}.json").unlink(missing_ok=True)
             removed += 1
     return removed
+
+
+# --------------------------------------------------------------------------
+# the alerts scut emits, built in one place so every emitter builds the same key
+# --------------------------------------------------------------------------
+
+
+def campaign_finished(data: TasksFile, tasks_path: Path) -> Alert | None:
+    """``campaign.finished``, if nothing in `data` is ``pending`` or ``submitted``.
+
+    The key is the tasks.json and its task count: a finished campaign can only
+    become unfinished again by ``build --extend``, which adds tasks, and then
+    finishing again is a new event.
+    """
+    from .products import is_produced
+    from .tasks import status_counts
+
+    counts = status_counts(data)
+    if counts.get("pending") or counts.get("submitted"):
+        return None
+    tasks = data["tasks"]
+    failed = counts.get("failed", 0)
+    declares = any(t.get("products") for t in tasks)
+    not_produced = (
+        sum(1 for t in tasks if t["status"] == "done" and not is_produced(t)) if declares else 0
+    )
+    what = f"finished, {counts.get('done', 0)} of {len(tasks)} done"
+    what += f", {failed} failed" if failed else ""
+    what += f", {not_produced} done but not produced" if not_produced else ""
+    return emit(
+        "campaign.finished",
+        what,
+        key=f"campaign.finished:{tasks_path.resolve()}:{len(tasks)}",
+        detail={"counts": counts, "not_produced": not_produced},
+        campaign=campaign_ref(tasks_path, data),
+        severity="warning" if failed or not_produced else "info",
+    )
+
+
+#: A local run's terminal outcome -> its alert kind.  `locked` has none: the
+#: run that held the lock reports for itself.
+SCHEDULE_KINDS = {
+    "done": "schedule.done",
+    "failed": "schedule.failed",
+    "interrupted": "schedule.interrupted",
+    "missed": "schedule.missed",
+    "lost": "schedule.lost",
+}
+
+
+def schedule_ended(summary: dict[str, Any], tasks_path: Path) -> Alert | None:
+    """The alert for a timed local run that ended as `summary` says.
+
+    Keyed by the schedule id: a schedule ends once, and the runner and a later
+    banner check (for `missed`) may both notice it.
+    """
+    state = summary.get("outcome")
+    kind = SCHEDULE_KINDS.get(str(state))
+    if kind is None:
+        return None
+    if summary.get("error"):
+        what = f"timed run refused to start: {summary['error']}"
+    elif state == "failed":
+        what = f"timed run failed, {summary.get('failed', '?')} of {summary.get('ran', '?')} failed"
+    elif state == "interrupted":
+        what = (
+            f"timed run interrupted ({summary.get('stop_reason')}), "
+            f"{summary.get('pending_left', '?')} pending"
+        )
+    elif state == "done":
+        what = f"timed run done, {summary.get('ran', 0)} ran"
+    elif state == "missed":
+        what = "timed run missed, never started in time"
+    else:
+        what = "timed run lost, started and never recorded an end"
+    try:
+        campaign: CampaignRef | None = campaign_ref(tasks_path)
+    except (OSError, json.JSONDecodeError, KeyError):
+        campaign = None  # the alert matters more than its subject line
+    return emit(
+        kind,
+        what,
+        key=f"{kind}:{summary['id']}",
+        detail={k: v for k, v in summary.items() if k != "tasks_path"},
+        campaign=campaign,
+    )

@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import multiprocessing
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
+from test_schedule import build_sleeper
 
 from scut import agent_help, alerts, clock
 from scut.config import Refusal
 from scut.model import Alert, CampaignRef
+from scut.submit import local, slurm
+from scut.wrap import OUTCOME_FILE
 
 
 def _emit(key: str = "k", kind: str = "campaign.finished", what: str = "finished"):
@@ -119,3 +123,84 @@ def test_agent_help_documents_every_alert_kind():
     text = agent_help.text()
     missing = [k for k in alerts.CATALOGUE if f"`{k}`" not in text]
     assert not missing, f"agent_help.md does not document alert kind(s) {missing}"
+
+
+# --------------------------------------------------------------------------
+# who emits what
+# --------------------------------------------------------------------------
+
+
+def _kinds() -> list[tuple[str, str]]:
+    return [(a["kind"], a["severity"]) for a in alerts.load_all()]
+
+
+def test_a_local_run_that_finishes_the_campaign_emits_campaign_finished(tmp_path):
+    tasks = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks, limit=2)
+    assert _kinds() == [], "a campaign with pending tasks is not finished"
+    local.run_local(tasks, jobs=2)
+    [a] = alerts.load_all()
+    assert (a["kind"], a["severity"]) == ("campaign.finished", "warning")  # b, arm y fails
+    assert a["subject"].endswith(": finished, 3 of 4 done, 1 failed")
+    assert a["campaign"]["tasks_path"] == str(tasks)
+    assert a["detail"]["counts"] == {"done": 3, "failed": 1}
+
+
+def test_a_timed_local_run_emits_its_schedule_alert(tmp_path):
+    tasks = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks, jobs=4, schedule_id="scut-t-1")
+    assert sorted(_kinds()) == [("campaign.finished", "warning"), ("schedule.failed", "error")]
+    [failed] = [a for a in alerts.load_all() if a["kind"] == "schedule.failed"]
+    assert failed["key"] == "schedule.failed:scut-t-1"
+    assert "1 of 4 failed" in failed["subject"]
+
+
+def test_a_missed_timed_run_emits_schedule_missed(tmp_path):
+    tasks = build_sleeper(tmp_path)
+    local.run_local(tasks, not_after=clock.now() - timedelta(seconds=1), schedule_id="scut-t-2")
+    assert _kinds() == [("schedule.missed", "warning")]
+
+
+def test_an_interrupted_timed_run_emits_schedule_interrupted(tmp_path):
+    tasks = build_sleeper(tmp_path, seconds=30)
+    local.run_local(tasks, until=clock.now() + timedelta(seconds=1), schedule_id="scut-t-3")
+    assert _kinds() == [("schedule.interrupted", "warning")]
+
+
+def test_a_refused_timed_run_emits_schedule_failed_with_the_reason(tmp_path):
+    tasks = build_sleeper(tmp_path)
+    data = json.loads(tasks.read_text())
+    data["wrapper_python"] = str(tmp_path / "gone" / "python3")
+    tasks.write_text(json.dumps(data))
+    with pytest.raises(Refusal):
+        local.run_local(tasks, schedule_id="scut-t-4")
+    [a] = alerts.load_all()
+    assert a["kind"] == "schedule.failed"
+    assert "refused to start" in a["subject"]
+    assert "no longer exists" in a["detail"]["error"]
+
+
+def test_an_untimed_local_run_emits_no_schedule_alert(tmp_path):
+    tasks = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks, limit=1)
+    assert _kinds() == []
+
+
+def test_slurm_submit_emits_campaign_finished_once_reconcile_settles_the_last_task(tmp_path):
+    """No Slurm is asked anything: with nothing pending, submit stops after reconcile."""
+    tasks = build_sleeper(tmp_path)
+    data = json.loads(tasks.read_text())
+    for i, t in enumerate(data["tasks"]):
+        t["status"], t["slurm_job_id"] = "submitted", f"7_{i}"
+    tasks.write_text(json.dumps(data))
+    [first, *rest] = data["tasks"]
+    for t in rest:
+        Path(t["run_dir"]).mkdir(parents=True)
+        (Path(t["run_dir"]) / OUTCOME_FILE).write_text(json.dumps({"exit_code": 0}))
+    assert slurm.submit(tasks) == 0
+    assert _kinds() == [], "one task is still submitted"
+    Path(first["run_dir"]).mkdir(parents=True)
+    (Path(first["run_dir"]) / OUTCOME_FILE).write_text(json.dumps({"exit_code": 0}))
+    assert slurm.submit(tasks) == 0
+    assert slurm.submit(tasks) == 0
+    assert _kinds() == [("campaign.finished", "info")]
