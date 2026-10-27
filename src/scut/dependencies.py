@@ -28,13 +28,15 @@ ones it needs:
   it with ``file`` on the executable.  It runs where ``build`` and ``submit``
   run, never on a compute node.
 
-``build`` (`record`) refuses a dirty work tree unless given ``--allow-dirty``,
-since no commit reproduces it, and refuses a tree that is not the commit named
-by ``expect``.  ``submit`` (both runners, and an ``--at`` timer when it is set
-and when it fires) and ``build --extend`` (`changes`) fingerprint again and
-refuse on any difference.  There is no override: a rebuild is cheap and never
-overwrites, and one campaign should mean one set of dependencies.  Every check
-reports every dependency at fault, not only the first.
+``build`` (`record`) refuses a tree that is not at the commit named by
+``expect``, and a dirty work tree unless given ``--allow-dirty``, since no
+commit reproduces it.  The two are independent: a tree at its ``expect`` with
+changes on top builds with ``--allow-dirty`` like any other.  ``submit``
+(both runners, and an ``--at`` timer when it is set and when it fires) and
+``build --extend`` (`changes`) fingerprint again and refuse on any
+difference.  There is no override: a rebuild is cheap and never overwrites,
+and one campaign should mean one set of dependencies.  Every check reports
+every dependency at fault, not only the first.
 """
 
 from __future__ import annotations
@@ -189,7 +191,9 @@ def _refusal(
 ) -> tuple[str, str] | None:
     """Why `build` must not pin this work tree, and what to do instead; or None."""
     path, where = git["path"], f"[dependency.{name}]"
-    clean_up = f"commit or stash the changes in {path}, and remove or ignore its untracked files"
+    # `expect` is about which commit; dirt is a separate question, with the same
+    # answer either way.  A throwaway "v1 plus my edits" is a legitimate thing to
+    # run: --allow-dirty records that, and later checks still hold it fixed.
     if spec.expect is not None:
         try:
             expected = _git(name, path, "rev-parse", "--verify", f"{spec.expect}^{{commit}}")
@@ -203,21 +207,16 @@ def _refusal(
                 f"{where}: {path} is at {git['describe']} ({git['commit'][:12]}), "
                 f"but expect = {spec.expect!r} is {expected.decode()[:12]}",
                 f"check out {spec.expect} in {path} (and rebuild what is built from it), "
-                f"or change the pin",
+                f"or change the `expect`",
             )
-        if git["dirty"]:
-            # Even with --allow-dirty: a dirty tree is not the pinned commit.
-            return (
-                f"{where}: {path} is at the pinned commit {spec.expect!r} but differs from it"
-                f"{_differing_paths(name, path, git['commit'])}, so what runs is not that commit",
-                clean_up,
-            )
-    elif git["dirty"] and not allow_dirty:
+    if git["dirty"] and not allow_dirty:
         return (
             f"{where}: {path} differs from its commit {git['describe']} "
             f"({git['commit'][:12]}){_differing_paths(name, path, git['commit'])}, "
             f"so no commit reproduces this campaign",
-            f"{clean_up}; or, if it need not be reproducible, pass --allow-dirty",
+            f"commit or stash the changes in {path}, and remove or ignore its untracked "
+            f"files (.git/info/exclude ignores them in this checkout only); or, if the "
+            f"campaign need not be reproducible, pass --allow-dirty",
         )
     return None
 

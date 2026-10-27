@@ -303,14 +303,30 @@ def test_build_refuses_a_pin_that_names_no_commit(tmp_path, capsys):
     assert "names no commit" in out["error"]
 
 
-@pytest.mark.parametrize("flags", [[], ["--allow-dirty"]], ids=["plain", "allow-dirty"])
-def test_build_refuses_a_dirty_pinned_tree_even_when_dirt_is_allowed(tmp_path, capsys, flags):
+def test_a_dirty_tree_at_its_expect_is_like_any_dirty_tree(tmp_path, capsys):
+    """`expect` checks the commit; --allow-dirty decides about changes on top."""
     cfg = setup(tmp_path, pinned("v1"))
-    (tmp_path / "repo" / "src.txt").write_text("edited\n")
-    code, out = build_json(capsys, tmp_path, cfg, *flags)
+    (tmp_path / "repo" / "notes.csv").write_text("scratch\n")  # untracked, not ignored
+    code, out = build_json(capsys, tmp_path, cfg)
     assert code == 1
-    assert "is not that commit" in out["error"]
-    assert "stash" in out["remedy"]
+    assert "(in notes.csv), so no commit reproduces this campaign" in out["error"]
+    assert "--allow-dirty" in out["remedy"]
+    assert ".git/info/exclude" in out["remedy"]
+
+    code, out = build_json(capsys, tmp_path, cfg, "--allow-dirty")
+    assert code == 0
+    rec = json.loads(tasks_json(tmp_path).read_text())["dependencies"]["solver"]["git"]
+    assert rec["expect"] == "v1"
+    assert rec["dirty"] is True
+
+
+def test_allow_dirty_does_not_excuse_a_wrong_expect(tmp_path, capsys):
+    cfg = setup(tmp_path, pinned("v1"))
+    commit_two(tmp_path / "repo")
+    (tmp_path / "repo" / "src.txt").write_text("edited\n")
+    code, out = build_json(capsys, tmp_path, cfg, "--allow-dirty")
+    assert code == 1
+    assert "but expect = 'v1'" in out["error"]
 
 
 def test_build_refuses_a_dirty_tree_unless_allowed(tmp_path, capsys):

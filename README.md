@@ -152,10 +152,13 @@ resolves, such as a hash prefix. Without it, the campaign is still pinned to wha
 `build` found; `expect` only moves the check to the moment you build.
 
 **Dirty work trees are refused** at `build`, since no commit reproduces them. Commit or stash
-the changes. If the campaign really need not be reproducible, `scut build --allow-dirty`
-records it anyway, with a warning, and `scut plan` marks the dependency `DIRTY`. Later checks
-then compare the changes themselves, by hash, so the dirt cannot change either. A tree with
-`expect` is refused even then: a dirty tree is not the pinned commit.
+the changes. Untracked files you don't want to commit (results, scratch) can be ignored in
+that checkout alone by listing them in its `.git/info/exclude`; an ignored file is not
+checked at all, so only do that for files the experiment does not read. If the campaign
+really need not be reproducible, `scut build --allow-dirty` records it anyway, with a
+warning, and `scut plan` marks the dependency `DIRTY`. Later checks then compare the changes
+themselves, by hash, so the dirt cannot change either. This holds with `expect` too: the
+commit must still be the one `expect` names, and the changes on top are allowed and recorded.
 
 Only **declared** dependencies are checked. `scut` does not guess them from `PATH`, which would
 be unreliable and hard to review. A `tasks.json` from before this feature has no
