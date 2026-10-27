@@ -25,6 +25,8 @@ quietly corrupting a comparison:
   halted it is restored, or refused.
 * **A finished campaign is noticed here**: once ``reconcile`` has settled the
   last ``submitted`` task, ``campaign.finished`` is emitted (`scut.alerts`).
+* **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
+  nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.
@@ -140,6 +142,24 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
     )
 
 
+class RunFailedError(Exception):
+    """A run's wrapper exited nonzero.
+
+    Raised by `run_one` so that Slurm records the task as ``FAILED``: submitit
+    fails a task only on an exception and treats any return as success, so
+    without it ``sacct`` showed failed runs as ``COMPLETED`` and
+    ``--mail-type=FAIL`` never fired.  Its only argument is the exit code, so
+    it pickles back to the submitting side as it was raised.
+    """
+
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.exit_code = exit_code
+
+    def __str__(self) -> str:
+        return f"the run's wrapper exited {self.exit_code}; see its run dir's stderr"
+
+
 class CampaignHaltedError(Exception):
     """Raised by `run_one` for a halted run, so that Slurm records the task
     ``FAILED`` rather than ``COMPLETED``; the next ``scut submit`` puts it back
@@ -161,6 +181,10 @@ def run_one(
     class would have to exist under the same name in whatever scut the node
     imports, days later, for the job to unpickle at all.  A job queued by an
     older scut passes none of them, and is not checked.
+
+    Raises `RunFailedError` on any other nonzero exit, after the wrapper has
+    finished and written its ``outcome.json``, which stays the record of what
+    happened.
     """
     tasks = Path(tasks_path) if tasks_path is not None else None
     if tasks is not None and scut_sha256 is not None:
@@ -173,6 +197,8 @@ def run_one(
     if tasks is not None and code == HALT_EXIT and halt.halted_outcome(read_outcome(run_dir)):
         _alert_halt(tasks, run_dir)
         raise CampaignHaltedError(f"the campaign is halted: {halt.path(tasks)}")
+    if code != 0:
+        raise RunFailedError(code)
     return code
 
 
