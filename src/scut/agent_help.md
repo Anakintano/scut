@@ -130,6 +130,23 @@ re-runs a `done` one.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
 
+## Alerts
+
+scut records what happened while nobody was watching as alerts, in a per-user store
+(`~/.local/state/scut/alerts/`). Each has a `kind`, a `severity` (`info`, `warning`,
+`error`) and a one-line `subject` (`<experiment>#<version>: <what happened>`).
+
+| kind                   | severity            | means                                                        |
+| ---------------------- | ------------------- | ------------------------------------------------------------ |
+| `campaign.finished`    | `info`, or `warning` if a task failed or was not produced | nothing is `pending` or `submitted` any more |
+| `campaign.halted`      | `error`             | a dependency changed under a running campaign                |
+| `schedule.done`        | `info`              | a timed local run finished cleanly                           |
+| `schedule.failed`      | `error`             | it ran and tasks failed, or it refused to start (see its `detail.error`) |
+| `schedule.interrupted` | `warning`           | cut off by `--until` or a signal; its tasks are `pending` again |
+| `schedule.halted`      | `error`             | stopped by a dependency change                               |
+| `schedule.missed`      | `warning`           | it started too late and was skipped, or the timer never fired |
+| `schedule.lost`        | `error`             | it started and never recorded an end (reboot, OOM)           |
+
 ## Where things are
 
 - Outcome of a schedule: `<version_dir>/schedules/<id>.json`

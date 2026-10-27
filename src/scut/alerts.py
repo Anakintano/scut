@@ -1,0 +1,214 @@
+"""Alerts: what scut noticed while nobody was watching, kept until someone has seen it.
+
+An alert is one JSON file in a per-user store, ``$XDG_STATE_HOME/scut/alerts/``
+(by default ``~/.local/state/scut/alerts/``).  The store works like an outbox:
+emitting an alert only records it, and showing or pushing it is a separate
+step, done by whichever process can (the banner of any later scut command, for
+now).  On a cluster the home directory is shared by the login and compute
+nodes, so a node can emit too.
+
+Design choices worth knowing about:
+
+* **One file per alert, named by the hash of its key.**  Appending to a shared
+  log is not atomic across machines over NFS; creating one file is.  Several
+  observers of one event (a runner and a later ``scut submit``, say) build the
+  same key, so they converge on one alert.
+* **Emitting never overwrites.**  The record is written to a temporary file and
+  then hard-linked to its final name, which fails if that name exists.  A rename
+  would silently replace an alert that had already been acknowledged.
+* **Alerts never break the thing that emitted them.**  A full disk or an
+  unwritable store is a logged warning; the run or command goes on.
+* Acknowledged alerts older than `PRUNE_AFTER` are removed whenever the store
+  is written, so it does not grow without bound.
+
+``wrap.py`` does not emit: it is stdlib-only.  It writes its campaign files,
+and scut code turns those into alerts.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+
+from . import clock
+from .config import Refusal
+from .model import Alert, AlertSeverity, CampaignRef, TasksFile
+
+#: Every kind of alert, with its usual severity.  ``agent_help.md`` must
+#: document each one; a test holds it to that.
+CATALOGUE: dict[str, AlertSeverity] = {
+    # Nothing is pending or submitted any more; a warning if any task failed.
+    "campaign.finished": "info",
+    # A dependency changed under a running campaign (#5).
+    "campaign.halted": "error",
+    # A timed local run (`submit --local --at`) ...
+    "schedule.done": "info",  # ... finished cleanly;
+    "schedule.failed": "error",  # ... ran and tasks failed, or refused to start;
+    "schedule.interrupted": "warning",  # ... was cut off by --until or a signal;
+    "schedule.halted": "error",  # ... stopped on a dependency change (#5);
+    "schedule.missed": "warning",  # ... started too late, or never;
+    "schedule.lost": "error",  # ... started and never recorded an end.
+}
+
+SEVERITIES: tuple[AlertSeverity, ...] = ("info", "warning", "error")
+PRUNE_AFTER = timedelta(days=90)
+SUBJECT_MAX = 100
+
+
+def store_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "scut" / "alerts"
+
+
+def alert_id(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def campaign_ref(tasks_path: Path, data: TasksFile | None = None) -> CampaignRef:
+    """The campaign of `tasks_path`, for an alert's subject and record."""
+    if data is None:
+        data = json.loads(tasks_path.read_text())
+    return {
+        "tasks_path": str(tasks_path),
+        "experiment_name": data["slurm"].get("experiment_name") or tasks_path.parent.parent.name,
+        "version": tasks_path.parent.name,
+    }
+
+
+def subject(campaign: CampaignRef | None, what: str) -> str:
+    """``<experiment>#<version>: <what>``, cut to one short line.
+
+    Short because it is a banner line, a notification title, and a mail subject.
+    """
+    text = f"{campaign['experiment_name']}#{campaign['version']}: {what}" if campaign else what
+    text = " ".join(text.split())
+    return text if len(text) <= SUBJECT_MAX else text[: SUBJECT_MAX - 1] + "…"
+
+
+def emit(
+    kind: str,
+    what: str,
+    *,
+    key: str,
+    detail: dict[str, Any] | None = None,
+    campaign: CampaignRef | None = None,
+    severity: AlertSeverity | None = None,
+) -> Alert | None:
+    """Record an alert, unless one with this `key` exists.
+
+    -> the new alert, or None if it already existed or could not be written.
+    """
+    if kind not in CATALOGUE:
+        raise ValueError(f"{kind!r} is not in alerts.CATALOGUE")
+    alert: Alert = {
+        "id": alert_id(key),
+        "key": key,
+        "kind": kind,
+        "severity": severity or CATALOGUE[kind],
+        "at": clock.iso(clock.now()),
+        "host": socket.gethostname(),
+        "subject": subject(campaign, what),
+        "detail": detail or {},
+    }
+    if campaign:
+        alert["campaign"] = campaign
+    try:
+        if not _create(alert):
+            return None
+        prune()
+    except OSError as e:
+        logger.warning(f"could not record the alert {alert['subject']!r} in {store_dir()}: {e}")
+        return None
+    logger.debug(f"alert {alert['id'][:12]} {kind}: {alert['subject']}")
+    return alert
+
+
+def _create(alert: Alert) -> bool:
+    """Write `alert` under its id unless that file exists.  -> whether it was created."""
+    d = store_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    final = d / f"{alert['id']}.json"
+    tmp = d / f".{alert['id']}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    tmp.write_text(json.dumps(alert, indent=2), encoding="utf-8")
+    try:
+        # A hard link is created atomically and fails if the name is taken,
+        # also over NFS; this is what makes two emitters converge on one alert.
+        os.link(tmp, final)
+    except FileExistsError:
+        return False
+    finally:
+        tmp.unlink()
+    return True
+
+
+def rewrite(alert: Alert) -> None:
+    """Replace an existing alert's file, e.g. to acknowledge it."""
+    final = store_dir() / f"{alert['id']}.json"
+    tmp = final.with_name(f".{alert['id']}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    tmp.write_text(json.dumps(alert, indent=2), encoding="utf-8")
+    tmp.replace(final)
+
+
+def load_all() -> list[Alert]:
+    """Every alert in the store, oldest first.  A file that cannot be read is skipped."""
+    out: list[Alert] = []
+    d = store_dir()
+    if not d.is_dir():
+        return out
+    for f in d.glob("*.json"):
+        try:
+            out.append(json.loads(f.read_text()))
+        except (OSError, json.JSONDecodeError) as e:
+            logger.debug(f"skipping unreadable alert {f}: {e}")
+    return sorted(out, key=lambda a: (a["at"], a["id"]))
+
+
+def unacknowledged() -> list[Alert]:
+    return [a for a in load_all() if not a.get("acked_at")]
+
+
+def ack(ids: list[str], *, every: bool = False) -> list[Alert]:
+    """Acknowledge alerts by id, or a unique prefix of one; or all of them.
+
+    -> the alerts acknowledged now.  Unknown or ambiguous ids are refused
+    before anything is written.
+    """
+    alerts = load_all()
+    if every:
+        targets = [a for a in alerts if not a.get("acked_at")]
+    else:
+        targets = []
+        for prefix in ids:
+            matches = [a for a in alerts if a["id"].startswith(prefix)]
+            if len(matches) != 1:
+                raise Refusal(
+                    f"{prefix!r} matches {len(matches)} alerts, not one",
+                    "`scut alerts --all --json` lists every alert with its id",
+                )
+            targets += [a for a in matches if not a.get("acked_at")]
+    stamp = clock.iso(clock.now())
+    for a in targets:
+        a["acked_at"] = stamp
+        rewrite(a)
+    prune()
+    return targets
+
+
+def prune(current: datetime | None = None) -> int:
+    """Remove alerts acknowledged more than `PRUNE_AFTER` ago.  -> how many."""
+    cutoff = (current or clock.now()) - PRUNE_AFTER
+    removed = 0
+    for a in load_all():
+        acked = a.get("acked_at")
+        if acked and datetime.fromisoformat(acked) < cutoff:
+            (store_dir() / f"{a['id']}.json").unlink(missing_ok=True)
+            removed += 1
+    return removed

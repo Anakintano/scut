@@ -46,6 +46,19 @@ pytestmark = [
     ),
 ]
 
+#: As the session has it, before conftest.py points it at a scratch directory.
+REAL_CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME")
+
+
+@pytest.fixture(autouse=True)
+def real_config_home(monkeypatch):
+    """The user manager reads units from the real ~/.config, so these tests must
+    write them there; conftest.py's scratch config home is undone here."""
+    if REAL_CONFIG_HOME is None:
+        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    else:
+        monkeypatch.setenv("XDG_CONFIG_HOME", REAL_CONFIG_HOME)
+
 
 def scut(*args: str, check_code: int | None = 0) -> dict:
     r = subprocess.run(
