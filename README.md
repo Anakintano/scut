@@ -72,7 +72,7 @@ mem_per_cpu = 8000
   ```
 
   The level's *name* is what goes into the run dir (`seed=1+lifting=lift-cp26`) and each
-  task's `factors`; `tasks.json` records what each name meant under `factor_levels`. Names
+  task's `factors`; `tasks.json` records what each name meant under `level_tokens`. Names
   are letters, digits, `_`, `.` and `-`, not starting with `-` or `.`. A table factor must
   be a token of its own (`"--x=${lifting}"` is refused), and its levels may use `-D`
   variables but not other factors or `${input}`. List and table factors combine alike, in

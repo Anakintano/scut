@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from scut import cli, config
-from scut.model import Config
+from scut.model import Config, ListFactor
 
 HEAD = """
 experiment_root = "${root}/experiments"
@@ -132,8 +132,8 @@ def test_tables_expand_exactly_as_the_spelled_out_programs(tmp_path):
     assert first["factors"] == {"solver": "pumpkin-ub", "lifting": "base"}
     assert old["tasks"][0]["id"] == "base-pumpkin-ub/cases/a"
     assert new["factors"] == {"solver": list(SOLVERS), "lifting": list(LIFTINGS)}
-    assert new["factor_levels"] == {"solver": SOLVERS, "lifting": LIFTINGS}
-    assert "factor_levels" not in old
+    assert new["level_tokens"] == {"solver": SOLVERS, "lifting": LIFTINGS}
+    assert "level_tokens" not in old
 
 
 # --------------------------------------------------------------------------
@@ -174,7 +174,7 @@ command = ["prog", "${model}"]
         "-Dmodels=/m",
     )
     assert data["tasks"][0]["command"][:3] == ["prog", "--model", "/m/small.mzn"]
-    assert data["factor_levels"] == {"model": {"small": ["--model", "/m/small.mzn"]}}
+    assert data["level_tokens"] == {"model": {"small": ["--model", "/m/small.mzn"]}}
 
 
 def test_list_and_table_factors_combine_in_file_order(tmp_path):
@@ -208,12 +208,37 @@ command = ["prog", "--seed=${seed}", "${lifting}"]
     assert tasks[1]["run_dir"] == str(
         tmp_path / "experiments" / "1" / "experiments" / "p" / "seed=1+lifting=on" / "cases" / "a"
     )
-    assert data["factor_levels"] == {"lifting": {"off": [], "on": ["--lift"]}}
+    assert data["level_tokens"] == {"lifting": {"off": [], "on": ["--lift"]}}
 
 
-def test_a_table_header_is_a_factor_not_a_missing_variable():
-    raw = '[factors.lifting]\nbase = ["-n", "0"]\n[factors]\nseed = [1]\n'
-    assert config._declared_factor_names(raw) == ["lifting", "seed"]
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '[factors.lifting]\nbase = ["-n", "0"]\n[factors]\nseed = [1]\n',
+        'factors.lifting.base = ["-n", "0"]\nfactors.seed = [1]\n',
+        '[factors]\nlifting = { base = ["-n", "0"] }\nseed = [1]\n',
+        # Not TOML until substituted; and a table header is a factor, its keys are levels.
+        '[factors.lifting]\nbase = ["${solver_dir}/x"]\n[factors]\nseed = [${seeds}]\n',
+    ],
+)
+def test_factor_names_are_read_however_toml_spells_them(raw):
+    assert config.declared_factor_names(raw, Path("sweep.toml")) == ["lifting", "seed"]
+
+
+def test_a_variable_can_supply_a_list_factor_s_levels(tmp_path):
+    """``arm = [${arms}]`` is TOML only after substitution; configs rely on it."""
+    data = built(
+        tmp_path,
+        '[factors]\narm = [${arms}]\n[program.p]\ncommand = ["prog", "--arm=${arm}"]\n',
+        '-Darms="x", "y"',
+    )
+    assert data["factors"] == {"arm": ["x", "y"]}
+    assert [t["command"][1] for t in data["tasks"][:2]] == ["--arm=x", "--arm=y"]
+
+
+def test_a_document_that_is_not_toml_is_refused_before_substitution():
+    with pytest.raises(config.ScutError, match=r"sweep\.toml is not valid TOML"):
+        config.declared_factor_names("[factors]\nseed = [1\n", Path("sweep.toml"))
 
 
 def test_a_value_for_a_table_factor_is_refused(tmp_path):
@@ -243,6 +268,8 @@ def test_a_value_for_a_table_factor_is_refused(tmp_path):
         ('[factors.lifting]\n"a/b" = []\n', r"'a/b' is not usable"),
         ('[factors.lifting]\nbase = "-n 0"\n', r"must be a list of command tokens"),
         ("[factors.lifting]\nbase = [0]\n", r"must be a list of command tokens"),
+        ("[factors]\nlifting = [[0]]\n", r"level \[0\] must be a string, number or boolean"),
+        ("[factors]\nlifting = [{ a = 0 }]\n", r"use a \[factors\.lifting\] table"),
         # No nesting: a level's tokens are final.
         ('[factors]\nn = [0, 5]\n[factors.lifting]\nlift = ["-n", "${n}"]\n', r"refers to \$\{n\}"),
         ('[factors.lifting]\nlift = ["${input}"]\n', r"refers to \$\{input\}"),
@@ -257,8 +284,8 @@ def test_refusals(tmp_path, body, match):
 
 def test_a_list_factor_inside_a_token_still_works(tmp_path):
     cfg = load(tmp_path, '[factors]\nn = [0]\n[program.p]\ncommand = ["prog", "-n=${n}"]\n')
-    assert cfg.factor_levels == {}
-    assert cfg.factors == {"n": [0]}
+    assert cfg.level_tokens() == {}
+    assert cfg.factors == {"n": ListFactor(levels=[0])}
 
 
 # --------------------------------------------------------------------------
@@ -282,14 +309,14 @@ def test_extend_with_a_new_level_is_a_new_arm(tmp_path, capsys):
     code, out = extend(tmp_path, cfg, capsys)
     assert code == 1
     assert "new arms" in out["error"]
-    assert "lift" not in json.loads(tasks_json(tmp_path).read_text())["factor_levels"]["lifting"]
+    assert "lift" not in json.loads(tasks_json(tmp_path).read_text())["level_tokens"]["lifting"]
 
     code, out = extend(tmp_path, cfg, capsys, "--allow-new-arms")
     assert code == 0
     assert out["added"] == 2
     data = json.loads(tasks_json(tmp_path).read_text())
     assert data["factors"]["lifting"] == ["base", "lift-cp26", "lift"]
-    assert data["factor_levels"]["lifting"]["lift"] == ["-n", "5"], "its tokens are recorded"
+    assert data["level_tokens"]["lifting"]["lift"] == ["-n", "5"], "its tokens are recorded"
     added = [t for t in data["tasks"] if t["factors"]["lifting"] == "lift"]
     assert [t["command"][1:3] for t in added] == [["-n", "5"], ["-n", "5"]]
 

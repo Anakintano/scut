@@ -41,7 +41,7 @@ from typing import Any
 from loguru import logger
 
 from .config import Refusal, ScutError
-from .model import Config, Task, TasksFile, WrapperInvocation
+from .model import Config, Factor, FactorValue, TableFactor, Task, TasksFile, WrapperInvocation
 
 WILDCARD = "*?["
 
@@ -88,7 +88,9 @@ def expand_input_args(raw_args: list[str]) -> Iterator[tuple[str, str, Path]]:
         yield kind, f, run_name(pattern, f)
 
 
-def factor_combinations(factors: dict[str, list[Any]]) -> list[dict[str, Any]]:
+def factor_combinations(
+    factors: dict[str, list[FactorValue]],
+) -> list[dict[str, FactorValue]]:
     """Cartesian product, rightmost factor fastest.  No factors -> one empty combo."""
     if not factors:
         return [{}]
@@ -105,18 +107,17 @@ def variant_slug(combo: dict[str, Any]) -> str:
     return "+".join(f"{k}={v}" for k, v in combo.items())
 
 
-def _resolve(
-    tokens: list[str], values: dict[str, Any], levels: dict[str, dict[str, list[str]]]
-) -> list[str]:
+def _resolve(tokens: list[str], values: dict[str, Any], factors: dict[str, Factor]) -> list[str]:
     """`tokens` for one task: a token that is exactly ``${f}`` for a table
     factor `f` becomes that level's tokens (maybe none); every other token is
     substituted in place.  `config.validate` has refused a table factor inside
     a larger token, and a level's tokens are final, so they are not substituted."""
+    tables = {n: f for n, f in factors.items() if isinstance(f, TableFactor)}
     out: list[str] = []
     for tok in tokens:
-        spliced = next((f for f in levels if tok in (f"${{{f}}}", f"${f}")), None)
+        spliced = next((n for n in tables if tok in (f"${{{n}}}", f"${n}")), None)
         if spliced is not None:
-            out.extend(levels[spliced][values[spliced]])
+            out.extend(tables[spliced].tokens[values[spliced]])
             continue
         try:
             out.append(string.Template(tok).substitute(**values))
@@ -135,7 +136,7 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
     tasks; ``submit`` keeps array chunks a multiple of it so an input's arms are
     never split across two job arrays.
     """
-    combos = factor_combinations(cfg.factors)
+    combos = factor_combinations(cfg.levels())
     programs = list(cfg.programs.items())
 
     # Globbing sits outside the variant loop: each pattern is expanded once
@@ -163,7 +164,7 @@ def build_tasks(cfg: Config, experiments_folder: Path) -> tuple[list[Task], int]
                     claimed_by[task_id] = fpath
 
                     values = {**combo, "input": fpath, "kind": kind, "name": str(name)}
-                    command = _resolve(spec.command, values, cfg.factor_levels)
+                    command = _resolve(spec.command, values, cfg.factors)
                     # An explicit ${input} wins; otherwise the input's kind and
                     # path are appended, which is the contract every existing
                     # experiment program was written against.
