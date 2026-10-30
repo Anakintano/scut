@@ -279,12 +279,6 @@ def _widest_tuple(node: ast.expr) -> int:
     return max(widths, default=0)
 
 
-#: Written before the rule; fix one, then take it off.  This list only shrinks.
-_COMPLEX_TYPES_BEFORE_THE_RULE = {
-    "src/scut/tasks.py:expand_input_args",
-}
-
-
 def test_no_type_is_too_complex_to_read():
     """AGENTS.md, "Types": a tuple of three or more, or generics nested three
     deep, is a dataclass with named fields instead (after clippy's
@@ -303,10 +297,7 @@ def test_no_type_is_too_complex_to_read():
                 continue
             if any(a and (_nesting(a) >= 3 or _widest_tuple(a) >= 3) for a in annotations):
                 found.add(f"{rel}:{name}")
-    new = found - _COMPLEX_TYPES_BEFORE_THE_RULE
-    assert not new, f"too complex to read; make a dataclass (AGENTS.md, Types): {sorted(new)}"
-    fixed = _COMPLEX_TYPES_BEFORE_THE_RULE - found
-    assert not fixed, f"fixed, so take them off _COMPLEX_TYPES_BEFORE_THE_RULE: {sorted(fixed)}"
+    assert not found, f"too complex to read; make a dataclass (AGENTS.md, Types): {sorted(found)}"
 
 
 def test_typed_dicts_are_formats_and_dataclasses_are_frozen():
