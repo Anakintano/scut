@@ -115,6 +115,12 @@ uv run scut …                    # the CLI from this checkout
   boundary in `config.validate`; past it, use `model.Config`/`ProgramSpec`, and for
   `tasks.json` the `Task`/`TasksFile` TypedDicts. Slurm settings are read through
   `submit.slurm.slurm_spec`.
+- **A type a reader has to decode is a dataclass instead.** A tuple of three or more
+  (`tuple[str, dict[str, str], Path]`), or generics nested three deep
+  (`Iterator[tuple[str, dict[...]]]`), becomes a small frozen dataclass whose fields
+  have names and `#:` comments, as clippy's `type_complexity` would have it.
+  `test_toolchain.py` checks every annotation under `src/`; the few written before the
+  rule are listed there, and that list only shrinks.
 - **Errors**:
   - `raise ScutError("one line that says what and why")` when scut cannot go on.
     Inside an `except`, add `from e` if the original adds detail, `from None` if the
