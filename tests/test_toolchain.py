@@ -310,3 +310,31 @@ def test_no_type_is_too_complex_to_read():
     assert not new, f"too complex to read; make a dataclass (AGENTS.md, Types): {sorted(new)}"
     fixed = _COMPLEX_TYPES_BEFORE_THE_RULE - found
     assert not fixed, f"fixed, so take them off _COMPLEX_TYPES_BEFORE_THE_RULE: {sorted(fixed)}"
+
+
+def test_typed_dicts_are_formats_and_dataclasses_are_frozen():
+    """AGENTS.md, "TypedDict or dataclass": the mechanical half of the rule.
+
+    A ``TypedDict`` is a promised file format, so all of them are in model.py;
+    anything else is a frozen dataclass (a stored one copies itself with
+    ``dataclasses.replace``, as `alerts.ack` does)."""
+    typed_dicts, mutable = [], []
+    for path in sorted((REPO / "src").rglob("*.py")):
+        rel = path.relative_to(REPO).as_posix()
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            if rel != "src/scut/model.py" and any(
+                ast.unparse(b) == "TypedDict" for b in node.bases
+            ):
+                typed_dicts.append(f"{rel}:{node.name}")
+            for d in node.decorator_list:
+                if ast.unparse(d).split("(")[0] != "dataclass":
+                    continue
+                frozen = isinstance(d, ast.Call) and any(
+                    k.arg == "frozen" and ast.unparse(k.value) == "True" for k in d.keywords
+                )
+                if not frozen:
+                    mutable.append(f"{rel}:{node.name}")
+    assert not typed_dicts, f"TypedDicts outside model.py: {typed_dicts}"
+    assert not mutable, f"dataclasses that are not frozen: {mutable}"

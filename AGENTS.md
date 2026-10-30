@@ -115,6 +115,15 @@ uv run scut …                    # the CLI from this checkout
   boundary in `config.validate`; past it, use `model.Config`/`ProgramSpec`, and for
   `tasks.json` the `Task`/`TasksFile` TypedDicts. Slurm settings are read through
   `submit.slurm.slurm_spec`.
+- **`TypedDict` or dataclass**: a `TypedDict` only for a JSON document whose format is a
+  contract (read by `wrap.py`, by other scut versions, by users' scripts) and whose fields
+  are changed in place: today, `tasks.json`. Those all live in `model.py`. Everything
+  else is a frozen dataclass: a value with a method or property, one built in one place
+  from untyped input, one a function returns. A stored dataclass has `to_json`/`from_json`
+  beside it that keep unknown fields (`alerts.Alert`). Quick test: a function that
+  switches on one of the value's fields wants to be a method, so it's a dataclass.
+  `test_toolchain.py` checks the mechanical half: `TypedDict`s only in `model.py`, every
+  `@dataclass` frozen. The `model.py` docstring has the longer reasoning.
 - **A type a reader has to decode is a dataclass instead.** A tuple of three or more
   (`tuple[str, dict[str, str], Path]`), or generics nested three deep
   (`Iterator[tuple[str, dict[...]]]`), becomes a small frozen dataclass whose fields

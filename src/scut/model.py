@@ -1,15 +1,26 @@
 """The shapes scut reads and writes, as types.
 
-Two kinds, deliberately different:
+Two kinds, deliberately different, and the rule for choosing (AGENTS.md, Types):
 
-* **On-disk records** (``tasks.json``) are ``TypedDict``\\s.  They round-trip
-  through ``json`` with no conversion code, and their fields are mutated in
-  place (``status``, ``slurm_job_id``, ...) as a campaign runs.  Fields that
-  older files lack are ``NotRequired``, so those files stay readable; the
-  golden test is the arbiter of the format.
-* **A parsed config** is a tree of frozen dataclasses.  ``config.validate`` is
-  the one place where the ``dict[str, Any]`` from ``tomllib`` becomes a
-  `Config`, so everything downstream of it is typed.
+* **A ``TypedDict``** is a JSON document whose format is a contract: it is read
+  by code that is not this scut (``wrap.py`` on a compute node, an older or
+  newer scut, a user's script), and its fields are changed in place as it
+  goes.  That is ``tasks.json``: it round-trips through ``json`` with no
+  conversion code, so a field this scut does not know survives, and ``status``,
+  ``slurm_job_id``, ... are set where they change.  Fields that older files lack
+  are ``NotRequired``, so those files stay readable; the golden test is the
+  arbiter of the format.  Every ``TypedDict`` lives here, so the formats scut
+  promises are in one file.
+* **A frozen dataclass** is everything else: a value with behaviour (a method
+  or property), one built in one place from untyped input, or one a function
+  returns.  A parsed config is a tree of them; ``config.validate`` is the one
+  place where the ``dict[str, Any]`` from ``tomllib`` becomes a `Config`, so
+  everything downstream of it is typed.  A dataclass that is stored converts
+  itself with ``to_json``/``from_json`` beside its definition, keeping fields
+  it does not know (`alerts.Alert`, whose subject line is rendered by a method).
+
+The quick test: if you would write a function that takes the value and
+switches on one of its fields, the value wants a method, and so a dataclass.
 """
 
 from __future__ import annotations
