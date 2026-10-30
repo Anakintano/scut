@@ -6,8 +6,8 @@ actions verifiable and resumable.
 
 ## Always
 
-- Pass `--json` to `build`, `submit --local`, `status`, `collect`, `schedule list` and
-  `schedule cancel`. Stdout is
+- Pass `--json` to `build`, `submit --local`, `status`, `collect`, `schedule list`,
+  `schedule cancel` and `alerts`. Stdout is
   then exactly one JSON object and logs go to stderr. On a refusal the object is
   `{"error": ..., "remedy": ...}` and the exit code is 1. Act on `remedy`; do not try
   to work around the refusal.
@@ -22,6 +22,18 @@ A machine with Slurm (`sbatch` on PATH) runs tasks only through `scut submit`; o
 without runs them only through `scut submit --local`; `scut --help` says which this
 machine is. The other is refused, and the `remedy` says what to do. Do not look for a way around it: on a cluster, smoke-test by
 building over a tiny glob and submitting that, never with a local run on the login node.
+
+On a cluster you are a guest on a shared machine whose staff watch how it is used:
+
+- Start nothing that keeps running on the login node: no servers, no `watch`, no
+  `sleep` loops. Check progress with one `scut status --json` when the user asks or a
+  session starts, not on a timer, and do not poll `squeue`.
+- Many small reads and writes on `/home` or `/scratch` slow the machine for everyone.
+  If a program writes a lot of temporary files, point it at node-local `/tmp`.
+- Compute nodes have no network: a program that downloads anything as it starts fails
+  there.
+- If HPC staff ask the user about their jobs, help answer with facts (`scut nodes`,
+  `scut status`, the run dirs). Never change how jobs are submitted to avoid notice.
 
 ## Running here, now or later
 
@@ -221,6 +233,33 @@ mem_per_cpu = 4000
   one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+
+## Alerts
+
+scut records what happened while nobody was watching as alerts, in a per-user store
+(`~/.local/state/scut/alerts/`). Each has an `id`, a `kind`, a `severity` (`info`,
+`warning`, `error`), a one-line `subject` (`<experiment>#<version>: <what happened>`), a
+`detail` object, and, when it concerns one, its `campaign` (`tasks_path`, ...).
+
+- **When you pick up a session, run `scut alerts --json`** (`{"alerts": [...]}`, the
+  unacknowledged ones) and report them before doing anything else. Every command also
+  prints them on stderr; read it.
+- Acknowledge (`scut alerts ack ID --json`) only alerts you have reported to the user, or
+  that they told you to clear. Never `--all` on your own: other campaigns' alerts are in
+  the same store.
+- `scut alerts show ID --json` gives one alert in full, with `means`, what its kind means.
+  `scut alerts kinds --json` gives the table below.
+
+| kind                   | severity  | means |
+| ---------------------- | --------- | ----- |
+| `campaign.finished`    | `info`, or `warning` if a task failed or was not produced | nothing is `pending` or `submitted` any more |
+| `campaign.halted`      | `error`   | a dependency changed under a running campaign |
+| `schedule.done`        | `info`    | a timed local run finished cleanly |
+| `schedule.failed`      | `error`   | a timed local run ran and tasks failed, or it refused to start (see its `detail.error`) |
+| `schedule.interrupted` | `warning` | a timed local run was cut off by `--until` or a signal; its tasks are `pending` again |
+| `schedule.halted`      | `error`   | a timed local run was stopped by a dependency change |
+| `schedule.missed`      | `warning` | a timed local run started too late and was skipped, or its timer never fired |
+| `schedule.lost`        | `error`   | a timed local run started and never recorded an end (reboot, OOM) |
 
 ## Where things are
 
