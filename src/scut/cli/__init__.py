@@ -97,7 +97,7 @@ def _source_commit() -> str | None:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    cfg, variables, sources, prompted = config.load(
+    loaded = config.load(
         args.config,
         args.defines,
         ask=None if args.no_input else prompt.ask,
@@ -110,11 +110,11 @@ def cmd_build(args: argparse.Namespace) -> int:
     # were good enough to get that far, and retyping all of them to fix the
     # one that was wrong is what `--reprompt` with defaults is for.
     try:
-        _build(args, cfg, variables, sources)
+        _build(args, loaded.config, loaded.variables, loaded.sources)
     except Refusal:
-        variables_mod.save_stored(args.config, prompted, refused=True)
+        variables_mod.save_stored(args.config, loaded.prompted, refused=True)
         raise
-    variables_mod.save_stored(args.config, prompted)
+    variables_mod.save_stored(args.config, loaded.prompted)
     return 0
 
 
