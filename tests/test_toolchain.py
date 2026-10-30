@@ -282,8 +282,6 @@ def _widest_tuple(node: ast.expr) -> int:
 #: Written before the rule; fix one, then take it off.  This list only shrinks.
 _COMPLEX_TYPES_BEFORE_THE_RULE = {
     "src/scut/config.py:load",
-    "src/scut/nodes.py:by_instance",
-    "src/scut/nodes.py:parse_sacct",
     "src/scut/tasks.py:expand_input_args",
 }
 
