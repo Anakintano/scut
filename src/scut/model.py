@@ -15,7 +15,7 @@ Two kinds, deliberately different:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 TaskStatus = Literal["pending", "submitted", "done", "failed"]
 
