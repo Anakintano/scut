@@ -10,15 +10,18 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
    another run: record ``locked`` and exit ``LOCKED``.  The lock is then held
    for the whole run, so two runs can never claim the same task.
 2. **Claim.**  Read ``tasks.json`` and take the ``pending`` tasks in list order
-   (at most ``--limit``).  Refuse if the wrapper interpreter is gone or a declared
-   dependency changed since ``build`` (outcome ``failed``, with the reason, if
-   systemd started the run).  Otherwise, if systemd started it, write outcome
-   ``running``.
+   (at most ``--limit``).  Refuse if the wrapper interpreter is gone, a declared
+   dependency changed since ``build``, or the campaign is halted and what halted
+   it is not restored (outcome ``failed``, with the reason, if systemd started
+   the run); a halted campaign whose change is undone is resumed (`scut.halt`).
+   Otherwise, if systemd started it, write outcome ``running``.
 3. **Feed loop.**  Every ``POLL_SECONDS``: check for a stop request, start tasks
    while fewer than ``jobs`` are running, and reap finished ones.  A finished
    task becomes ``done`` (exit 0) or ``failed`` and ``tasks.json`` is rewritten
    at once, so a crash loses at most the tasks in flight.  "N at a time" is just
-   a slot count: a finished task frees a slot for the next tick.
+   a slot count: a finished task frees a slot for the next tick.  A task whose
+   run halted the campaign goes back to ``pending``, and nothing new is
+   started; the running ones finish (each checks for itself on its way out).
 4. **Stop (only if requested).**  SIGTERM, SIGINT or the ``--until`` deadline:
    start nothing new, SIGTERM the running tasks, SIGKILL any still alive after
    ``KILL_GRACE``.  Each task runs in its own process group, and it is the group
@@ -26,12 +29,13 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
    running on as an orphan; the run ends once every such group is gone.
    Cut-off tasks go back to ``pending`` (flagged ``interrupted``), not
    ``failed``; unstarted ones were never touched.
-5. **Wrap-up.**  Outcome is ``interrupted``, ``failed`` or ``done``.  It is
-   written to ``<version_dir>/schedules/<id>.json`` (if systemd started the run)
-   and printed with ``--json``.  Exit code 1 if any task failed, else 0.
-   Alerts (`scut.alerts`): a ``schedule.*`` one if systemd started the run
-   (also for ``missed`` and a refusal in phases 1-2), and ``campaign.finished``
-   once nothing is left pending.
+5. **Wrap-up.**  Outcome is ``halted``, ``interrupted``, ``failed`` or ``done``.
+   It is written to ``<version_dir>/schedules/<id>.json`` (if systemd started
+   the run) and printed with ``--json``.  Exit code ``HALTED`` (75) if the
+   campaign halted, else 1 if any task failed, else 0.  Alerts
+   (`scut.alerts`): a ``schedule.*`` one if systemd started the run (also for
+   ``missed`` and a refusal in phases 1-2), ``campaign.halted``, and
+   ``campaign.finished`` once nothing is left pending.
 
 Nothing but ``tasks.json`` carries state between runs: rerunning picks up
 whatever is still ``pending`` -- interrupted and never-started tasks included.
@@ -53,14 +57,23 @@ from typing import Any
 
 from loguru import logger
 
-from scut import alerts, clock, dependencies
+from scut import alerts, clock, halt
 from scut.config import Refusal
-from scut.model import Task, TasksFile, WrapperInvocation
+from scut.model import NodeChecks, Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
 from scut.tasks import task_argv
+from scut.wrap import HALT_EXIT
 
 from . import outcome
-from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_one, task_lock
+from .common import (
+    HALTED,
+    LOCKED,
+    check_wrapper_python,
+    pending_tasks,
+    persist,
+    start_one,
+    task_lock,
+)
 
 KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL for a local run
 REAP_GRACE = 5  # seconds past the SIGKILL to wait for a group to be gone
@@ -109,7 +122,7 @@ def run_local(
     # tasks.json untouched.  `summary` is the record of this run, filled in as we go.
     out_file = outcome.path(tasks_path, schedule_id) if schedule_id else None
     started = clock.now()
-    summary = {"tasks_path": str(tasks_path), "started_at": clock.iso(started)}
+    summary: dict[str, Any] = {"tasks_path": str(tasks_path), "started_at": clock.iso(started)}
     if schedule_id:
         summary["id"] = schedule_id
 
@@ -144,7 +157,7 @@ def run_local(
         try:
             check_wrapper_python(data, remaining)
             if remaining:
-                dependencies.check(data, tasks_path)
+                halt.check(data, tasks_path)
         except Refusal as r:
             if out_file:  # so `schedule list` says why, rather than `missed`
                 refused = {**summary, "outcome": "failed", "error": r.message}
@@ -160,6 +173,7 @@ def run_local(
             tasks_path,
             remaining,
             wrapper,
+            halt.node_checks(data, tasks_path),
             jobs=jobs,
             until=until,
             # fd 2: the programs' stdout must not corrupt the
@@ -169,9 +183,15 @@ def run_local(
 
     # --- Phase 5: wrap-up, after the lock is released.
     summary.update(result, finished_at=clock.iso(clock.now()))
+    record = halt.read(tasks_path) if result["outcome"] == "halted" else None
+    if record is not None:
+        summary["halt"] = record
     _report(summary, out_file, json_out)
     if schedule_id:
         alerts.schedule_ended(summary, tasks_path)
+    if record is not None:
+        alerts.campaign_halted(tasks_path, record, data)
+        return HALTED
     alerts.campaign_finished(data, tasks_path)
     return 1 if result["failed"] else 0
 
@@ -188,6 +208,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     tasks_path: Path,
     remaining: list[Task],
     wrapper: WrapperInvocation,
+    checks: NodeChecks | None = None,
     *,
     jobs: int = 1,
     until: datetime | None = None,
@@ -213,7 +234,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     )
     queue = list(remaining)
     running: dict[subprocess.Popen[bytes], Task] = {}
-    counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "not_started": 0}
+    counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "halted": 0, "not_started": 0}
     terminated_at = None
     # Process groups of the tasks a stop cut off.  A group can outlive its
     # wrapper (a grandchild that ignored SIGTERM, or let go of the pipes), so
@@ -231,7 +252,8 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
             if stop.reason is None and until is not None and clock.now() >= until:
                 stop.reason = "deadline"
             if stop.reason and terminated_at is None:
-                counts["not_started"], queue = len(queue), []
+                counts["not_started"] += len(queue)
+                queue = []
                 logger.warning(
                     f"stopping ({stop.reason}): terminating {len(running)} "
                     f"running task(s); {counts['not_started']} not started"
@@ -256,7 +278,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
             # stop the queue is empty, so this is a no-op.
             while queue and len(running) < jobs:
                 t = queue.pop(0)
-                argv = task_argv(t, wrapper)
+                argv = task_argv(t, wrapper, checks)
                 logger.debug(f"{t['id']}: {' '.join(argv)}")
                 t["started_at"] = clock.iso(clock.now())
                 running[start_one(argv, t["run_dir"], child_stdout, own_group=True)] = t
@@ -269,7 +291,19 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
                 t = running.pop(proc)
                 code = proc.returncode
                 t["finished_at"] = clock.iso(clock.now())
-                if stop.reason is not None and code != 0:
+                run_outcome = read_outcome(t["run_dir"])
+                if code == HALT_EXIT and halt.halted_outcome(run_outcome):
+                    # The campaign is halted: start nothing more, and let the
+                    # running ones finish; they would only halt themselves.
+                    assert run_outcome is not None  # noqa: S101 -- narrowing
+                    halt.put_back(t, run_outcome)
+                    t["last_exit_code"] = code
+                    counts["halted"] += 1
+                    if queue:
+                        logger.error(f"{t['id']}: the campaign halted; starting nothing more")
+                    counts["not_started"] += len(queue)
+                    queue = []
+                elif stop.reason is not None and code != 0:
                     # Cut off, not broken: back in the queue for the next run.
                     t["status"], t["interrupted"] = "pending", True
                     t["last_exit_code"] = code
@@ -280,9 +314,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
                     t.pop("interrupted", None)
                     counts["done" if code == 0 else "failed"] += 1
                 if t.get("products"):
-                    t["produced"] = t["status"] == "done" and produced_from(
-                        code, read_outcome(t["run_dir"])
-                    )
+                    t["produced"] = t["status"] == "done" and produced_from(code, run_outcome)
                 persist(data, tasks_path)
             # A reaped wrapper's group lingers only while something it started does.
             stopped = {g for g in stopped if _signal_group(g, 0)}
@@ -292,16 +324,24 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
         for s, handler in previous.items():
             signal.signal(s, handler)
 
-    # --- Phase 5 (summary half): classify the run and report it.  A stop that
-    # cut nothing off (everything had already finished) is not "interrupted".
-    if stop.reason and (counts["interrupted"] or counts["not_started"]):
+    # --- Phase 5 (summary half): classify the run and report it.  A halt wins:
+    # it is the one that needs the user.  A stop that cut nothing off
+    # (everything had already finished) is not "interrupted".
+    if counts["halted"]:
+        outcome = "halted"
+    elif stop.reason and (counts["interrupted"] or counts["not_started"]):
         outcome = "interrupted"
     else:
         outcome = "failed" if counts["failed"] else "done"
     counts["pending_left"] = sum(1 for t in data["tasks"] if t["status"] == "pending")
     if counts["failed"]:
         logger.warning(f"{counts['failed']} of {counts['ran']} task(s) exited non-zero")
-    if outcome == "interrupted":
+    if outcome == "halted":
+        logger.error(
+            f"the campaign halted, a dependency changed; {counts['pending_left']} task(s) "
+            f"pending. `scut status` says what changed"
+        )
+    elif outcome == "interrupted":
         logger.warning(
             f"interrupted ({stop.reason}); {counts['pending_left']} task(s) "
             f"still pending, rerun to finish them"

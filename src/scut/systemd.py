@@ -50,7 +50,7 @@ from typing import Any
 
 from loguru import logger
 
-from . import dependencies
+from . import halt
 from .clock import iso, now
 from .config import Refusal
 from .submit import outcome
@@ -259,7 +259,8 @@ def plan(
             f"`scut status {tasks_path}` shows what state they are in",
         )
     # Checked again when it fires; this is so a doomed schedule is not set at all.
-    dependencies.check(data, tasks_path)
+    # A halted campaign is resumed only by the run itself, when it fires.
+    halt.check(data, tasks_path, resume=False)
 
     schedule_id = make_id(data["slurm"].get("experiment_name", "run"), tasks_path, at)
     not_after = at + grace if grace is not None else None

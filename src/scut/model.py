@@ -65,6 +65,9 @@ class Task(TypedDict):
     last_exit_code: NotRequired[int]
     interrupted: NotRequired[bool]
     killed_by: NotRequired[int]
+    #: A run of this task saw a dependency change while it ran, and was put
+    #: back to ``pending``; kept through the rerun, as evidence (see `scut.halt`).
+    dependency_changed: NotRequired[bool]
 
 
 class WrapperInvocation(TypedDict):
@@ -183,6 +186,51 @@ class TasksFile(TypedDict):
     # Only present when the config declares dependencies; a file without it is
     # not checked at submit (see `scut.dependencies`).
     dependencies: NotRequired[dict[str, DependencyRecord]]
+
+
+class HaltChange(TypedDict):
+    """One file a run found changed; written by ``wrap.py`` (or ``run_one``)."""
+
+    #: The ``[dependency.<name>]``, or ``scut-wrapper`` / ``scut`` for scut itself.
+    dependency: str
+    path: str
+    expected: str
+    #: None when the file was missing or unreadable.
+    found: str | None
+
+
+class HaltRecord(TypedDict):
+    """``<campaign>/HALTED.json``: why the campaign stopped.  Written by the
+    first run to notice, never rewritten; ``scut submit`` archives it under
+    ``halts/`` once the change is undone (see `scut.halt`)."""
+
+    #: When, on which node, and by which task the change was noticed.
+    at: str
+    node: str
+    task: str | None
+    run_dir: str
+    #: ``start`` (nothing ran) or ``end`` (the change happened during the run).
+    when: str
+    changed: list[HaltChange]
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedFile:
+    """A file every run checks before and after it runs; see `scut.halt`."""
+
+    #: The ``[dependency.<name>]`` it was declared as, or ``scut-wrapper``.
+    name: str
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class NodeChecks:
+    """What the wrapper is told to check in each run; see `tasks.task_argv`."""
+
+    #: The campaign's ``HALTED.json``.
+    halt_file: str
+    expected: list[ExpectedFile]
 
 
 @dataclass(frozen=True, slots=True)

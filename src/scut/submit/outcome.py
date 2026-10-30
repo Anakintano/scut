@@ -16,7 +16,17 @@ from .common import write_json
 
 #: Every value ``systemd.list_schedules`` can report.  ``agent_help.md`` must
 #: document each one; a test holds it to that.
-STATES = ("scheduled", "running", "done", "failed", "missed", "interrupted", "locked", "lost")
+STATES = (
+    "scheduled",
+    "running",
+    "done",
+    "failed",
+    "missed",
+    "interrupted",
+    "halted",
+    "locked",
+    "lost",
+)
 TERMINAL = frozenset(STATES) - frozenset({"scheduled", "running"})
 
 
