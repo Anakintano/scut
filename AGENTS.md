@@ -19,6 +19,45 @@ comment when the reason isn't visible in the code.
 The `README.md` explains the design for humans; read its "four things it
 refuses to get wrong" before touching `tasks.py`, `submit/` or `wrap.py`.
 
+## Where it has to work
+
+Design for the most restrictive place scut runs: a shared university Slurm
+cluster (DelftBlue is the one it was built on). A design that only works on
+your own machine is wrong.
+
+- **The user is an ordinary account reached over ssh.** No root, no system
+  packages, no services to install or ask for. What scut needs lives in the
+  user's home directory or comes with scut.
+- **No daemons.** Nothing scut starts may keep running on a login node once
+  the command returns: no server (database, broker, web), no watcher, no
+  polling loop. Login nodes are shared, and long-lived processes there get
+  killed and reported. Work that has to happen later is done by the next scut
+  command (as the alert banner does) or inside a Slurm job.
+- **`/home` is NFS, shared by the login and compute nodes.** Creating a file,
+  hard-linking it and renaming within a directory are atomic there; appends
+  from several hosts, file locks and shared-memory files are not to be
+  trusted. So a shared record is one file per item, published by link or
+  rename, and an embedded database that relies on file locking does not
+  belong there (SQLite's documentation warns against network filesystems,
+  and its WAL mode needs all processes on one host).
+- **`/scratch` is a parallel filesystem**: fast for large reads and writes,
+  slow for many small ones, because every open, stat and write goes through a
+  metadata server. Thousands of tasks that each touch many small files, or
+  write a little every second, slow the machine for everyone. Keep what scut
+  does per task to a few files; node-local `/tmp` is the place for heavy
+  temporary I/O.
+- **Compute nodes have no network** and their own `python3`, which is why
+  `wrap.py` is stdlib-only (see Constraints).
+- **The rules are enforced by people who watch.** HPC staff look at CPU
+  utilisation, I/O patterns and job counts, and ask about workloads that look
+  wasteful, legitimate ones included. scut must never be the reason for that
+  question (no busy loops, no `squeue` in a tight loop, the submit quota
+  read rather than probed), and should make answering it easy: what ran,
+  where, for how long (`scut nodes`, the run dirs).
+
+When a feature seems to need something from this list (a service, a lock on
+`/home`, a background process), stop and ask.
+
 ## Layout
 
 ```

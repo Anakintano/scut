@@ -23,6 +23,18 @@ without runs them only through `scut submit --local`; `scut --help` says which t
 machine is. The other is refused, and the `remedy` says what to do. Do not look for a way around it: on a cluster, smoke-test by
 building over a tiny glob and submitting that, never with a local run on the login node.
 
+On a cluster you are a guest on a shared machine whose staff watch how it is used:
+
+- Start nothing that keeps running on the login node: no servers, no `watch`, no
+  `sleep` loops. Check progress with one `scut status --json` when the user asks or a
+  session starts, not on a timer, and do not poll `squeue`.
+- Many small reads and writes on `/home` or `/scratch` slow the machine for everyone.
+  If a program writes a lot of temporary files, point it at node-local `/tmp`.
+- Compute nodes have no network: a program that downloads anything as it starts fails
+  there.
+- If HPC staff ask the user about their jobs, help answer with facts (`scut nodes`,
+  `scut status`, the run dirs). Never change how jobs are submitted to avoid notice.
+
 ## Running here, now or later
 
 ```
