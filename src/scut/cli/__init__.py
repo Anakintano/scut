@@ -412,13 +412,13 @@ def cmd_alerts(args: argparse.Namespace) -> int:
 
     found = alerts.load_all() if args.show_all else alerts.unacknowledged()
     if args.json:
-        print(json.dumps({"alerts": found}, indent=2))
+        print(json.dumps({"alerts": [a.to_json() for a in found]}, indent=2))
         return 0
     if not found:
         print("no alerts" if args.show_all else "no unacknowledged alerts")
     for a in found:
-        acked = "  (acked)" if a.get("acked_at") else ""
-        print(f"{a['id'][:12]}  {a['severity']:<7s}  {a['at']}  {a['subject']}{acked}")
+        acked = "  (acked)" if a.acked_at else ""
+        print(f"{a.id[:12]}  {a.severity.label:<7s}  {a.at}  {a.subject}{acked}")
     return 0
 
 
@@ -429,7 +429,7 @@ def cmd_alerts_ack(args: argparse.Namespace) -> int:
         raise Refusal("give either alert IDs or --all, not both or neither")
     done = alerts.ack(args.ids, every=args.ack_all)
     if args.json:
-        print(json.dumps({"acked": [a["id"] for a in done]}, indent=2))
+        print(json.dumps({"acked": [a.id for a in done]}, indent=2))
     else:
         print(f"acknowledged {len(done)} alert(s)")
     return 0

@@ -2,7 +2,7 @@
 
 Two kinds, deliberately different:
 
-* **On-disk records** (``tasks.json``, an alert) are ``TypedDict``\\s.  They round-trip
+* **On-disk records** (``tasks.json``) are ``TypedDict``\\s.  They round-trip
   through ``json`` with no conversion code, and their fields are mutated in
   place (``status``, ``slurm_job_id``, ...) as a campaign runs.  Fields that
   older files lack are ``NotRequired``, so those files stay readable; the
@@ -15,7 +15,7 @@ Two kinds, deliberately different:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 TaskStatus = Literal["pending", "submitted", "done", "failed"]
 
@@ -172,43 +172,6 @@ class TasksFile(TypedDict):
     # Only present when the config declares dependencies; a file without it is
     # not checked at submit (see `scut.dependencies`).
     dependencies: NotRequired[dict[str, DependencyRecord]]
-
-
-AlertSeverity = Literal["info", "warning", "error"]
-
-
-class CampaignRef(TypedDict):
-    """Which campaign an alert is about; see `alerts.campaign_ref`."""
-
-    tasks_path: str
-    experiment_name: str
-    #: The numbered campaign directory's name.
-    version: str
-
-
-class Alert(TypedDict):
-    """One alert in the per-user store (``~/.local/state/scut/alerts/<id>.json``).
-
-    Not part of any campaign: the store outlives them, so fields added later
-    are ``NotRequired`` here too.
-    """
-
-    #: sha256 of `key`, and the file's name.
-    id: str
-    #: What makes two observations of one event the same alert.
-    key: str
-    #: One of `alerts.CATALOGUE`.
-    kind: str
-    severity: AlertSeverity
-    #: When, and on which machine, it was noticed.
-    at: str
-    host: str
-    #: ``<experiment>#<version>: <what happened>``, one line.
-    subject: str
-    #: Per-kind fields: counts, the schedule id, ...
-    detail: dict[str, Any]
-    campaign: NotRequired[CampaignRef]
-    acked_at: NotRequired[str]
 
 
 @dataclass(frozen=True, slots=True)
