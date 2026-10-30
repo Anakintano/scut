@@ -109,35 +109,63 @@ def _schedule_interrupted(d: dict[str, Any]) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Kind:
-    """One entry of `CATALOGUE`."""
+    """One row of `CATALOGUE`."""
 
     #: The usual severity; an emitter may raise it (`campaign.finished` with failures).
     severity: Severity
     #: Renders an alert's detail as the ``<what>`` of its subject line.
     what: Callable[[dict[str, Any]], str]
+    #: What an alert of this kind means, for someone who has not seen one before.
+    #: ``agent_help.md``'s table says exactly this; a test holds it to that.
+    means: str
 
 
-#: Every kind of alert.  ``agent_help.md`` must document each one; a test holds
-#: it to that.
+#: Every kind of alert: the one place a kind is described.  ``scut alerts kinds``
+#: prints it, and ``scut alerts show`` adds a kind's `Kind.means` to an alert.
 CATALOGUE: dict[str, Kind] = {
-    # Nothing is pending or submitted any more; a warning if any task failed.
-    "campaign.finished": Kind(Severity.INFO, _campaign_finished),
-    # A dependency changed under a running campaign (#5).
-    "campaign.halted": Kind(Severity.ERROR, lambda d: "halted, a dependency changed"),
-    # A timed local run (`submit --local --at`) ...
-    # ... finished cleanly;
-    "schedule.done": Kind(Severity.INFO, lambda d: f"timed run done, {d.get('ran', 0)} ran"),
-    # ... ran and tasks failed, or refused to start;
-    "schedule.failed": Kind(Severity.ERROR, _schedule_failed),
-    # ... was cut off by --until or a signal;
-    "schedule.interrupted": Kind(Severity.WARNING, _schedule_interrupted),
-    # ... stopped on a dependency change (#5);
-    "schedule.halted": Kind(Severity.ERROR, lambda d: "timed run halted, a dependency changed"),
-    # ... started too late, or never;
-    "schedule.missed": Kind(Severity.WARNING, lambda d: "timed run missed, never started in time"),
-    # ... started and never recorded an end.
+    "campaign.finished": Kind(
+        severity=Severity.INFO,
+        what=_campaign_finished,
+        means="nothing is `pending` or `submitted` any more",
+    ),
+    # Emitted once dependency checks can halt a campaign (#5).
+    "campaign.halted": Kind(
+        severity=Severity.ERROR,
+        what=lambda d: "halted, a dependency changed",
+        means="a dependency changed under a running campaign",
+    ),
+    "schedule.done": Kind(
+        severity=Severity.INFO,
+        what=lambda d: f"timed run done, {d.get('ran', 0)} ran",
+        means="a timed local run finished cleanly",
+    ),
+    "schedule.failed": Kind(
+        severity=Severity.ERROR,
+        what=_schedule_failed,
+        means="a timed local run ran and tasks failed, or it refused to start "
+        "(see its `detail.error`)",
+    ),
+    "schedule.interrupted": Kind(
+        severity=Severity.WARNING,
+        what=_schedule_interrupted,
+        means="a timed local run was cut off by `--until` or a signal; "
+        "its tasks are `pending` again",
+    ),
+    # Emitted once dependency checks can halt a run (#5).
+    "schedule.halted": Kind(
+        severity=Severity.ERROR,
+        what=lambda d: "timed run halted, a dependency changed",
+        means="a timed local run was stopped by a dependency change",
+    ),
+    "schedule.missed": Kind(
+        severity=Severity.WARNING,
+        what=lambda d: "timed run missed, never started in time",
+        means="a timed local run started too late and was skipped, or its timer never fired",
+    ),
     "schedule.lost": Kind(
-        Severity.ERROR, lambda d: "timed run lost, started and never recorded an end"
+        severity=Severity.ERROR,
+        what=lambda d: "timed run lost, started and never recorded an end",
+        means="a timed local run started and never recorded an end (reboot, OOM)",
     ),
 }
 
@@ -163,6 +191,11 @@ class Alert:
     #: Fields this scut does not know, kept so that acknowledging an alert a
     #: newer scut wrote does not drop them: the store outlives scut versions.
     unknown: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+    @property
+    def means(self) -> str:
+        kind = CATALOGUE.get(self.kind)
+        return kind.means if kind else "a kind this scut does not know; a newer scut wrote it"
 
     @property
     def subject(self) -> str:
@@ -320,6 +353,17 @@ def unacknowledged() -> list[Alert]:
     return [a for a in load_all() if not a.acked_at]
 
 
+def find(prefix: str, alerts: list[Alert] | None = None) -> Alert:
+    """The one alert whose id starts with `prefix`; refused if not exactly one."""
+    matches = [a for a in (load_all() if alerts is None else alerts) if a.id.startswith(prefix)]
+    if len(matches) != 1:
+        raise Refusal(
+            f"{prefix!r} matches {len(matches)} alerts, not one",
+            "`scut alerts --all --json` lists every alert with its id",
+        )
+    return matches[0]
+
+
 def ack(ids: list[str], *, every: bool = False) -> list[Alert]:
     """Acknowledge alerts by id, or a unique prefix of one; or all of them.
 
@@ -330,15 +374,8 @@ def ack(ids: list[str], *, every: bool = False) -> list[Alert]:
     if every:
         targets = [a for a in alerts if not a.acked_at]
     else:
-        targets = []
-        for prefix in ids:
-            matches = [a for a in alerts if a.id.startswith(prefix)]
-            if len(matches) != 1:
-                raise Refusal(
-                    f"{prefix!r} matches {len(matches)} alerts, not one",
-                    "`scut alerts --all --json` lists every alert with its id",
-                )
-            targets += [a for a in matches if not a.acked_at]
+        found = [find(prefix, alerts) for prefix in ids]
+        targets = [a for a in found if not a.acked_at]
     stamp = clock.iso(clock.now())
     acked = [dataclasses.replace(a, acked_at=stamp) for a in targets]
     for a in acked:

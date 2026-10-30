@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import multiprocessing
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -162,10 +163,53 @@ def test_prune_removes_only_old_acknowledged_alerts():
     assert {a.id for a in alerts.load_all()} == {recent.id, open_.id}
 
 
-def test_agent_help_documents_every_alert_kind():
-    text = agent_help.text()
-    missing = [k for k in alerts.CATALOGUE if f"`{k}`" not in text]
-    assert not missing, f"agent_help.md does not document alert kind(s) {missing}"
+def test_agent_help_tabulates_the_catalogue_exactly():
+    """agent_help.md is static, so that its hash means something; its table of
+    kinds must still say what `CATALOGUE` says, row for row."""
+    row = re.compile(r"^\| `([a-z]+\.[a-z]+)` +\| (.+?) +\| (.+?) +\|$", re.MULTILINE)
+    table = {kind: (severity, means) for kind, severity, means in row.findall(agent_help.text())}
+    assert list(table) == list(alerts.CATALOGUE), "agent_help.md's kinds, in catalogue order"
+    for name, kind in alerts.CATALOGUE.items():
+        severity, means = table[name]
+        assert severity.startswith(f"`{kind.severity.label}`"), name
+        assert means == kind.means, name
+
+
+def test_scut_alerts_kinds_prints_the_catalogue(capsys):
+    assert cli.main(["alerts", "kinds", "--json"]) == 0
+    kinds = json.loads(capsys.readouterr().out)["kinds"]
+    assert [k["kind"] for k in kinds] == list(alerts.CATALOGUE)
+    assert kinds[0] == {
+        "kind": "campaign.finished",
+        "severity": "info",
+        "means": alerts.CATALOGUE["campaign.finished"].means,
+    }
+    assert cli.main(["alerts", "kinds"]) == 0
+    assert "schedule.lost" in capsys.readouterr().out
+
+
+def test_scut_alerts_show_gives_one_alert_with_its_meaning(capsys):
+    a = alerts.emit("schedule.missed", key="warn", detail={"id": "missed-one"}, campaign=LIFT)
+    assert a is not None
+    assert cli.main(["alerts", "show", a.id[:8], "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)["alert"]
+    assert shown["id"] == a.id
+    assert shown["means"] == alerts.CATALOGUE["schedule.missed"].means
+    assert shown["detail"] == {"id": "missed-one"}
+    alerts.ack([a.id])
+    assert cli.main(["alerts", "show", a.id]) == 0
+    out = capsys.readouterr().out
+    assert "lift#3: timed run missed" in out
+    assert "means: a timed local run started too late" in out
+    assert "acknowledged" in out
+    assert "campaign: /x/3/tasks.json" in out
+    assert cli.main(["alerts", "show", "nope", "--json"]) == 1
+    assert "matches 0 alerts" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_an_unknown_kind_says_so_when_shown():
+    record = {**_alert("schedule.lost", {}).to_json(), "kind": "campaign.exploded"}
+    assert "newer scut" in Alert.from_json(record).means
 
 
 # --------------------------------------------------------------------------

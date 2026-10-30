@@ -435,6 +435,39 @@ def cmd_alerts_ack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_alerts_show(args: argparse.Namespace) -> int:
+    from scut import alerts
+
+    a = alerts.find(args.id)
+    if args.json:
+        print(json.dumps({"alert": {**a.to_json(), "means": a.means}}, indent=2))
+        return 0
+    print(f"{a.id}  {a.severity.label}  {a.kind}")
+    print(a.subject)
+    print(f"means: {a.means}")
+    print(f"noticed {a.at} on {a.host}" + (f", acknowledged {a.acked_at}" if a.acked_at else ""))
+    if a.campaign:
+        print(f"campaign: {a.campaign.tasks_path}")
+    print("detail: " + json.dumps(a.detail, indent=2))
+    return 0
+
+
+def cmd_alerts_kinds(args: argparse.Namespace) -> int:
+    from scut import alerts
+
+    rows = [
+        {"kind": name, "severity": k.severity.label, "means": k.means}
+        for name, k in alerts.CATALOGUE.items()
+    ]
+    if args.json:
+        print(json.dumps({"kinds": rows}, indent=2))
+        return 0
+    width = max(len(r["kind"]) for r in rows)
+    for r in rows:
+        print(f"{r['kind']:<{width}s}  {r['severity']:<7s}  {r['means']}")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     return tasks_mod.status(_default_tasks_path(args.tasks_path), json_out=args.json)
 
@@ -665,6 +698,13 @@ def _add_alerts_parser(sub: Subcommands) -> None:
     ack.add_argument("--all", dest="ack_all", action="store_true", help="every unacknowledged one")
     ack.add_argument("--json", action="store_true")
     ack.set_defaults(func=cmd_alerts_ack)
+    show = als.add_parser("show", help="one alert in full, with what its kind means")
+    show.add_argument("id", metavar="ID", help="an alert id, or a unique prefix")
+    show.add_argument("--json", action="store_true")
+    show.set_defaults(func=cmd_alerts_show)
+    kinds = als.add_parser("kinds", help="every kind of alert, its severity, what it means")
+    kinds.add_argument("--json", action="store_true")
+    kinds.set_defaults(func=cmd_alerts_kinds)
 
 
 def _add_status_parser(sub: Subcommands) -> None:
@@ -788,6 +828,9 @@ def _check_host(args: argparse.Namespace) -> None:
         host.require_slurm("`scut nodes`", local_alternative="pass `--sacct-file`")
 
 
+_ALERTS_VERBS = (cmd_alerts, cmd_alerts_ack, cmd_alerts_show, cmd_alerts_kinds)
+
+
 def _banner(args: argparse.Namespace) -> None:
     """Unacknowledged alerts, on stderr so ``--json`` output stays one object.
 
@@ -795,7 +838,7 @@ def _banner(args: argparse.Namespace) -> None:
     started: nobody reads its log as it happens, and showing an ``info`` alert
     there would acknowledge it unseen.  ``--help`` exits before it is reached.
     """
-    if args.func in (cmd_alerts, cmd_alerts_ack) or getattr(args, "schedule_id", None):
+    if args.func in _ALERTS_VERBS or getattr(args, "schedule_id", None):
         return
     from scut import alerts
 

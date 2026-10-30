@@ -235,17 +235,19 @@ scut records what happened while nobody was watching as alerts, in a per-user st
 - Acknowledge (`scut alerts ack ID --json`) only alerts you have reported to the user, or
   that they told you to clear. Never `--all` on your own: other campaigns' alerts are in
   the same store.
+- `scut alerts show ID --json` gives one alert in full, with `means`, what its kind means.
+  `scut alerts kinds --json` gives the table below.
 
-| kind                   | severity            | means                                                        |
-| ---------------------- | ------------------- | ------------------------------------------------------------ |
+| kind                   | severity  | means |
+| ---------------------- | --------- | ----- |
 | `campaign.finished`    | `info`, or `warning` if a task failed or was not produced | nothing is `pending` or `submitted` any more |
-| `campaign.halted`      | `error`             | a dependency changed under a running campaign                |
-| `schedule.done`        | `info`              | a timed local run finished cleanly                           |
-| `schedule.failed`      | `error`             | it ran and tasks failed, or it refused to start (see its `detail.error`) |
-| `schedule.interrupted` | `warning`           | cut off by `--until` or a signal; its tasks are `pending` again |
-| `schedule.halted`      | `error`             | stopped by a dependency change                               |
-| `schedule.missed`      | `warning`           | it started too late and was skipped, or the timer never fired |
-| `schedule.lost`        | `error`             | it started and never recorded an end (reboot, OOM)           |
+| `campaign.halted`      | `error`   | a dependency changed under a running campaign |
+| `schedule.done`        | `info`    | a timed local run finished cleanly |
+| `schedule.failed`      | `error`   | a timed local run ran and tasks failed, or it refused to start (see its `detail.error`) |
+| `schedule.interrupted` | `warning` | a timed local run was cut off by `--until` or a signal; its tasks are `pending` again |
+| `schedule.halted`      | `error`   | a timed local run was stopped by a dependency change |
+| `schedule.missed`      | `warning` | a timed local run started too late and was skipped, or its timer never fired |
+| `schedule.lost`        | `error`   | a timed local run started and never recorded an end (reboot, OOM) |
 
 ## Where things are
 
