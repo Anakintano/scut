@@ -70,6 +70,7 @@ src/scut/
   version.py         numbered campaign dirs and the `latest` symlink
   extend.py          `build --extend`: append new inputs to an existing campaign
   dependencies.py    [dependency.*]: fingerprinted at build, checked before anything runs
+  halt.py            HALTED.json: what each run checks, the scut fingerprint, resuming
   alerts.py          the per-user alert store, the catalogue, the banner
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
