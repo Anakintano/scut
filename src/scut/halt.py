@@ -49,7 +49,7 @@ from loguru import logger
 
 from . import clock, dependencies
 from .config import SCUT_ITSELF, SCUT_WRAPPER, Refusal
-from .model import ExpectedFile, HaltChange, HaltRecord, NodeChecks, Task, TasksFile
+from .model import ExpectedFile, HaltChange, HaltPoint, HaltRecord, NodeChecks, Task, TasksFile
 from .wrap import HALT_FILE, create_halt, write_halted_outcome
 
 #: The modules ``run_one`` executes on a node, relative to the scut package.
@@ -69,10 +69,10 @@ def path(tasks_path: Path) -> Path:
 def read(tasks_path: Path) -> HaltRecord | None:
     """The campaign's halt record, or None if it is not halted."""
     try:
-        record: HaltRecord = json.loads(path(tasks_path).read_text())
+        text = path(tasks_path).read_text()
     except FileNotFoundError:
         return None
-    return record
+    return HaltRecord.from_json(json.loads(text))
 
 
 def _sha256(p: Path) -> str | None:
@@ -100,31 +100,29 @@ def node_checks(data: TasksFile, tasks_path: Path) -> NodeChecks:
     hash recorded at build.
     """
     expected = [
-        ExpectedFile(name, rec["file"]["path"], rec["file"]["sha256"])
+        ExpectedFile(name, Path(rec["file"]["path"]), rec["file"]["sha256"])
         for name, rec in data.get("dependencies", {}).items()
         if "file" in rec
     ]
-    wrapper = data["wrapper_path"]
-    sha = _sha256(Path(wrapper))
+    wrapper = Path(data["wrapper_path"])
+    sha = _sha256(wrapper)
     if sha is not None:  # a missing wrapper fails every task anyway: nothing to pin
         expected.append(ExpectedFile(SCUT_WRAPPER, wrapper, sha))
-    # Absolute: a node starts the wrapper in another directory.
-    return NodeChecks(halt_file=str(path(tasks_path).absolute()), expected=expected)
+    return NodeChecks(halt_file=path(tasks_path).absolute(), expected=expected)
 
 
 def halt_for_scut(
     tasks_path: Path, expected: str, found: str, *, task_id: str | None, run_dir: str
 ) -> None:
     """``run_one``'s halt: the scut on the node is not the one that submitted."""
-    change: HaltChange = {
-        "dependency": SCUT_ITSELF,
-        "path": str(Path(__file__).parent),
-        "expected": expected,
-        "found": found,
-    }
-    # A HaltChange is a dict as the wrapper writes it; the wrapper only takes plain ones.
+    change = HaltChange(SCUT_ITSELF, Path(__file__).parent, expected, found)
+    # The wrapper takes plain dicts: it cannot import scut's types.
     create_halt(
-        path(tasks_path), [dict(change)], when="start", task_id=task_id, run_dir=Path(run_dir)
+        path(tasks_path),
+        [change.to_json()],
+        when=HaltPoint.START,
+        task_id=task_id,
+        run_dir=Path(run_dir),
     )
     write_halted_outcome(Path(run_dir))
 
@@ -141,23 +139,10 @@ def put_back(task: Task, outcome: dict[str, Any]) -> None:
         task["dependency_changed"] = True
 
 
-def describe(record: HaltRecord) -> str:
-    """What a halt recorded, for a refusal and ``scut status``: one line per change."""
-    task = f"task {record['task']}" if record.get("task") else record["run_dir"]
-    when = "before its run" if record["when"] == "start" else "after its run"
-    lines = [f"halted at {record['at']}: {task}, on {record['node']}, found {when}:"]
-    for c in record["changed"]:
-        found = c["found"][:12] if c["found"] else "nothing there"
-        lines.append(
-            f"  {c['dependency']}: {c['path']} should have sha256 {c['expected'][:12]}, had {found}"
-        )
-    return "\n".join(lines)
-
-
 def _current(change: HaltChange) -> str | None:
-    if change["dependency"] == SCUT_ITSELF:
+    if change.dependency == SCUT_ITSELF:
         return scut_fingerprint()
-    return _sha256(Path(change["path"]))
+    return _sha256(change.path)
 
 
 def check(data: TasksFile, tasks_path: Path, *, resume: bool = True) -> None:
@@ -178,16 +163,18 @@ def check(data: TasksFile, tasks_path: Path, *, resume: bool = True) -> None:
     try:
         dependencies.check(data, tasks_path)
     except Refusal as r:
-        raise Refusal(f"{tasks_path} is {describe(record)}\nand now: {r.message}", REMEDY) from None
-    left = [c["dependency"] for c in record["changed"] if _current(c) != c["expected"]]
+        raise Refusal(
+            f"{tasks_path} is {record.describe()}\nand now: {r.message}", REMEDY
+        ) from None
+    left = [c.dependency for c in record.changed if _current(c) != c.expected]
     if left:
         raise Refusal(
-            f"{tasks_path} is {describe(record)}\nstill changed: {', '.join(left)}", REMEDY
+            f"{tasks_path} is {record.describe()}\nstill changed: {', '.join(left)}", REMEDY
         )
     if resume:
         archived = archive(tasks_path)
         logger.warning(
-            f"resuming {tasks_path}: what halted it at {record['at']} is restored "
+            f"resuming {tasks_path}: what halted it at {clock.iso(record.at)} is restored "
             f"(the halt record is now {archived})"
         )
 

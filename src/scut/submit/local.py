@@ -185,7 +185,7 @@ def run_local(
     summary.update(result, finished_at=clock.iso(clock.now()))
     record = halt.read(tasks_path) if result["outcome"] == "halted" else None
     if record is not None:
-        summary["halt"] = record
+        summary["halt"] = record.to_json()
     _report(summary, out_file, json_out)
     if schedule_id:
         alerts.schedule_ended(summary, tasks_path)

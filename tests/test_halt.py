@@ -20,6 +20,7 @@ import pytest
 
 from scut import alerts, cli, clock, config, halt, systemd
 from scut.config import Refusal, ScutError
+from scut.model import HaltPoint
 from scut.products import reconcile
 from scut.submit import common, local, outcome, slurm
 from scut.tasks import task_argv
@@ -173,6 +174,23 @@ def test_every_checked_run_records_the_fingerprints_it_ran_with(tmp_path):
     assert deps["scut-wrapper"]["path"] == json.loads(tasks.read_text())["wrapper_path"]
     assert outcome_of(tasks)["produced"] is True
     assert not (tasks.parent / HALT_FILE).exists()
+
+
+def test_a_halt_record_reads_as_types_and_keeps_what_it_does_not_know(tmp_path):
+    tasks = campaign(tmp_path)
+    rebuild(tmp_path)
+    assert run_task(tasks) == HALT_EXIT
+    written = halt_record(tasks) | {"from_a_newer_wrapper": 1}
+    (tasks.parent / HALT_FILE).write_text(json.dumps(written))
+
+    record = halt.read(tasks)
+    assert record is not None
+    assert record.when is HaltPoint.START
+    assert record.run_dir == run_dir(tasks)
+    assert record.at.tzinfo is not None
+    [change] = record.changed
+    assert change.path == tmp_path / "solver.bin"
+    assert record.to_json() == written
 
 
 def test_the_wrapper_halts_when_its_own_file_changed_after_submit(tmp_path):

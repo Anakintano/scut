@@ -325,9 +325,9 @@ def task_argv(
     for product in task.get("products", []):
         argv += ["--product", product]
     if checks is not None:
-        argv += ["--halt-file", checks.halt_file, "--task-id", task["id"]]
+        argv += ["--halt-file", str(checks.halt_file), "--task-id", task["id"]]
         for e in checks.expected:
-            argv += ["--expect-file", e.name, e.path, e.sha256]
+            argv += ["--expect-file", e.name, str(e.path), e.sha256]
     return [*argv, "--", *list(task["command"])]
 
 
@@ -358,7 +358,7 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
                     "total": total,
                     "counts": counts,
                     "produced": produced,
-                    "halted": halted,
+                    "halted": halted.to_json() if halted else None,
                 },
                 indent=2,
             )
@@ -373,6 +373,6 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
     if declares:
         print(f"  {'produced':12s} {produced:6d}")
     if halted is not None:
-        print(f"\n{tasks_path.parent.name} is {halt.describe(halted)}")
+        print(f"\n{tasks_path.parent.name} is {halted.describe()}")
         print(f"  remedy: {halt.REMEDY}")
     return 0

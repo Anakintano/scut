@@ -476,14 +476,15 @@ def campaign_halted(
     sees alike: the node that halted it, the local runner and a later ``scut
     submit`` converge on one alert, and a halt after a resume is a new one.
     """
-    key = f"campaign.halted:{tasks_path.resolve()}:{record['at']}:{record['node']}"
+    detail = record.to_json()
+    key = f"campaign.halted:{tasks_path.resolve()}:{detail['at']}:{record.node}"
     if (store_dir() / f"{alert_id(key)}.json").exists():
         # The common case on a draining campaign; spare the store the write.
         return None
     return emit(
         "campaign.halted",
         key=key,
-        detail=dict(record),
+        detail=detail,
         campaign=campaign_ref(tasks_path, data),
     )
 

@@ -180,7 +180,7 @@ def _alert_halt(tasks_path: Path, run_dir: str) -> None:
     """``campaign.halted``, from the run that halted the campaign.  The rest of a
     draining array leave it be: it exists, and the store is on a shared disk."""
     record = halt.read(tasks_path)
-    if record is not None and Path(record["run_dir"]) == Path(run_dir):
+    if record is not None and record.run_dir == Path(run_dir):
         alerts.campaign_halted(tasks_path, record)
 
 
