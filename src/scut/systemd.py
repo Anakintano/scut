@@ -55,6 +55,7 @@ from .clock import iso, now
 from .config import Refusal
 from .submit import outcome
 from .submit.common import pending_tasks
+from .submit.outcome import State
 from .tasks import status_counts
 
 DEFAULT_GRACE = "15m"
@@ -429,7 +430,8 @@ def ended_unrecorded(current: datetime | None = None) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for unit in _scut_units():
         run_outcome = outcome.read(outcome.path(unit.tasks_path, unit.id))
-        if run_outcome and run_outcome.get("outcome") in outcome.TERMINAL:
+        recorded = outcome.recorded_state(run_outcome)
+        if recorded is not None and recorded.is_terminal:
             continue
         at = unit.scheduled_for
         if not at or datetime.fromisoformat(at) + OVERDUE_AFTER > current:
@@ -437,7 +439,7 @@ def ended_unrecorded(current: datetime | None = None) -> list[dict[str, str]]:
         service = _show(f"{unit.id}.service", "ActiveState")
         timer = _show(f"{unit.id}.timer", "NextElapseUSecRealtime")
         state = outcome.derive_state(run_outcome, service, timer)
-        if state in ("lost", "missed"):
+        if state in (State.LOST, State.MISSED):
             out.append({"id": unit.id, "tasks_path": str(unit.tasks_path), "outcome": state})
     return out
 
@@ -445,7 +447,7 @@ def ended_unrecorded(current: datetime | None = None) -> list[dict[str, str]]:
 def cancel(ids: list[str], *, finished: bool = False, stop: bool = False) -> list[dict[str, Any]]:
     known = {s["id"]: s for s in list_schedules()}
     if finished:
-        targets = [s for s in known.values() if s["state"] in outcome.TERMINAL]
+        targets = [s for s in known.values() if s["state"].is_terminal]
     else:
         missing = [i for i in ids if i not in known]
         if missing:
@@ -455,7 +457,7 @@ def cancel(ids: list[str], *, finished: bool = False, stop: bool = False) -> lis
             )
         targets = [known[i] for i in ids]
 
-    running = [s["id"] for s in targets if s["state"] == "running"]
+    running = [s["id"] for s in targets if s["state"] is State.RUNNING]
     if running and not stop:
         raise Refusal(
             f"{', '.join(running)} is running right now; cancelling would kill it",
@@ -464,7 +466,7 @@ def cancel(ids: list[str], *, finished: bool = False, stop: bool = False) -> lis
         )
     done = []
     for s in targets:
-        if s["state"] == "running":
+        if s["state"] is State.RUNNING:
             logger.info(f"stopping {s['id']}")
             _systemctl("stop", f"{s['id']}.service")
         _remove_units(s["id"])
