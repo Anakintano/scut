@@ -128,9 +128,10 @@ def test_a_mismatch_at_start_halts_without_starting_the_program(tmp_path):
     assert record["node"]
     assert not (run_dir(tasks) / "argv.json").exists(), "the program was started"
     assert not (run_dir(tasks) / "out.txt").exists()
-    assert outcome_of(tasks) | {"finished_at": 0} == {
+    assert outcome_of(tasks) | {"started_at": 0, "finished_at": 0} == {
         "exit_code": None,
         "signal": None,
+        "started_at": 0,
         "finished_at": 0,
         "products": {},
         "produced": False,
@@ -174,6 +175,19 @@ def test_every_checked_run_records_the_fingerprints_it_ran_with(tmp_path):
     assert deps["scut-wrapper"]["path"] == json.loads(tasks.read_text())["wrapper_path"]
     assert outcome_of(tasks)["produced"] is True
     assert not (tasks.parent / HALT_FILE).exists()
+
+
+def test_the_outcome_keeps_the_wrappers_time_apart_from_the_programs(tmp_path):
+    tasks = campaign(tmp_path)
+    assert run_task(tasks) == 0
+    out = outcome_of(tasks)
+    # The checks before and after the program fall in the two outer gaps.
+    assert (
+        out["started_at"]
+        <= out["program_started_at"]
+        <= out["program_exited_at"]
+        <= out["finished_at"]
+    )
 
 
 def test_a_halt_record_reads_as_types_and_keeps_what_it_does_not_know(tmp_path):

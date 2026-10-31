@@ -290,6 +290,9 @@ scut records what happened while nobody was watching as alerts, in a per-user st
 - Per-task state and timestamps: `tasks.json`
 - Per-run output: `run_dir/{stdout,stderr,events/}`
 - Per-run outcome (exit code, signal, products, `produced`, the dependency hashes it ran
-  with, and `halted` or `dependency_changed`): `run_dir/outcome.json`
+  with, and `halted` or `dependency_changed`): `run_dir/outcome.json`. Its times, in Unix
+  seconds: `started_at` (wrapper), `program_started_at`, `program_exited_at`, `finished_at`;
+  time a program by the middle two, not by Slurm's elapsed time, which includes the
+  wrapper's dependency checks
 - Why a campaign is halted: `<version_dir>/HALTED.json`; earlier, resumed halts:
   `<version_dir>/halts/`

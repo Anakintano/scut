@@ -110,6 +110,10 @@ class Context:
         # the module would leak from one run into the next.
         self.state: Any = None
         self.killed_by: int | None = None  # the signal forwarded to the child, if any
+        # When `run_live` started the program and got it back (``time.time()``),
+        # for ``outcome.json``; None until it does.
+        self.program_started_at: float | None = None
+        self.program_exited_at: float | None = None
 
     def _init_events_file(self) -> IO[str]:
         events_dir = self.run_dir / "events"
@@ -424,12 +428,20 @@ def write_outcome(
     *,
     checked: Iterable[Expected] = (),
     changed: list[dict[str, Any]] | None = None,
+    started_at: float | None = None,
+    program: Context | None = None,
 ) -> dict[str, Any]:
     """Check the products and write ``outcome.json``, last and atomically.
 
     `checked` are the files found unchanged at the start, recorded as the
     fingerprints the run ran with; `changed`, those that differed at the end,
     which make the run not ``produced``.
+
+    `started_at` is when the wrapper started, and `program` says when the
+    program started and exited.  Slurm's elapsed time covers the wrapper, and
+    the wrapper hashes every expected file before and after the program; these
+    keep that time apart from the program's, which is what an experiment
+    measures.
     """
     found: dict[str, dict[str, Any] | None] = {}
     for name in products:
@@ -447,6 +459,11 @@ def write_outcome(
             and all(v is not None and v["size"] > 0 for v in found.values())
         ),
     }
+    if started_at is not None:
+        outcome["started_at"] = started_at
+    if program is not None:
+        outcome["program_started_at"] = program.program_started_at
+        outcome["program_exited_at"] = program.program_exited_at
     dependencies = {e.name: {"path": e.path, "sha256": e.sha256} for e in checked}
     if dependencies:
         outcome["dependencies"] = dependencies
@@ -456,7 +473,7 @@ def write_outcome(
     return outcome
 
 
-def write_halted_outcome(run_dir: Path) -> dict[str, Any]:
+def write_halted_outcome(run_dir: Path, started_at: float | None = None) -> dict[str, Any]:
     """``outcome.json`` for a run that did not start because of a halt."""
     outcome: dict[str, Any] = {
         "exit_code": None,
@@ -466,6 +483,8 @@ def write_halted_outcome(run_dir: Path) -> dict[str, Any]:
         "produced": False,
         "halted": True,
     }
+    if started_at is not None:
+        outcome["started_at"] = started_at
     run_dir.mkdir(parents=True, exist_ok=True)
     _publish_outcome(run_dir, outcome)
     return outcome
@@ -517,6 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         if not cmd:
             print("scut-wrap: no command given", file=sys.stderr)
             return 2
+        started_at = time.time()
         run_dir = Path(args.run_dir or os.environ.get("EXPERIMENT_RUN_DIR", Path.cwd()))
         run_dir.mkdir(parents=True, exist_ok=True)
         clear_outcome(run_dir, args.products)
@@ -526,22 +546,24 @@ def main(argv: list[str] | None = None) -> int:
         # Before anything else, and before the program: see "Halting" above.
         if halt_file is not None and halt_file.exists():
             print(f"scut-wrap: the campaign is halted ({halt_file}); not starting", file=sys.stderr)
-            write_halted_outcome(run_dir)
+            write_halted_outcome(run_dir, started_at)
             return HALT_EXIT
         changed = changed_files(expected)
         if changed:
             _report_changed(changed, halt_file)
             if halt_file is not None:
                 create_halt(halt_file, changed, when="start", task_id=args.task_id, run_dir=run_dir)
-            write_halted_outcome(run_dir)
+            write_halted_outcome(run_dir, started_at)
             return HALT_EXIT
 
         ctx = Context(run_dir, cmd)
         dump_metadata(ctx, output_envs=args.output_envs)
         parser_mod = load_parser(args.parser) if args.parser else None
+        ctx.program_started_at = time.time()
         try:
             code = run_live(ctx, parser_mod, cmd, redir=args.redir)
         finally:
+            ctx.program_exited_at = time.time()
             ctx.close()
         changed = changed_files(expected)
         if changed:
@@ -550,7 +572,14 @@ def main(argv: list[str] | None = None) -> int:
                 create_halt(halt_file, changed, when="end", task_id=args.task_id, run_dir=run_dir)
         # After everything else is closed: the sentinel is the last write.
         write_outcome(
-            run_dir, code, ctx.killed_by, args.products, checked=expected, changed=changed
+            run_dir,
+            code,
+            ctx.killed_by,
+            args.products,
+            checked=expected,
+            changed=changed,
+            started_at=started_at,
+            program=ctx,
         )
         return HALT_EXIT if changed else code
 

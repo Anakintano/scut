@@ -279,6 +279,10 @@ forwarded signal, each product's size and sha256, `produced`, and the dependency
 run was checked against (or `halted`, or `dependency_changed`). A file left behind by a
 killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
 own. On Slurm, `scut submit` reads these back and moves finished tasks out of `submitted`.
+It also has four times, in Unix seconds: `started_at` (the wrapper started),
+`program_started_at`, `program_exited_at` and `finished_at` (the outcome was written). The
+program's own time is the middle span; the outer two are the wrapper's, mostly hashing the
+dependencies before and after the run, and Slurm's elapsed time counts them too.
 
 Run directories are named by their factors and their input path, so you can find a cell by
 `ls` and a `grep`, without decoding a positional index.
