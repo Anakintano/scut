@@ -128,11 +128,11 @@ def test_a_mismatch_at_start_halts_without_starting_the_program(tmp_path):
     assert record["node"]
     assert not (run_dir(tasks) / "argv.json").exists(), "the program was started"
     assert not (run_dir(tasks) / "out.txt").exists()
-    assert outcome_of(tasks) | {"started_at": 0, "finished_at": 0} == {
+    times = {"started_at_ns": 0, "finished_at_ns": 0}
+    assert outcome_of(tasks) | times == {
         "exit_code": None,
         "signal": None,
-        "started_at": 0,
-        "finished_at": 0,
+        **times,
         "products": {},
         "produced": False,
         "halted": True,
@@ -181,13 +181,17 @@ def test_the_outcome_keeps_the_wrappers_time_apart_from_the_programs(tmp_path):
     tasks = campaign(tmp_path)
     assert run_task(tasks) == 0
     out = outcome_of(tasks)
+    times = [
+        out["started_at_ns"],
+        out["program_started_at_ns"],
+        out["program_exited_at_ns"],
+        out["finished_at_ns"],
+    ]
+    # Integers, so a JSON reader keeps them exact (a float it may round).
+    assert all(type(t) is int for t in times)
     # The checks before and after the program fall in the two outer gaps.
-    assert (
-        out["started_at"]
-        <= out["program_started_at"]
-        <= out["program_exited_at"]
-        <= out["finished_at"]
-    )
+    assert times == sorted(times)
+    assert "finished_at" not in out, "float seconds: replaced by finished_at_ns"
 
 
 def test_a_halt_record_reads_as_types_and_keeps_what_it_does_not_know(tmp_path):
