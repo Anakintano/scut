@@ -50,6 +50,7 @@ import os
 import signal
 import subprocess
 import time
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
@@ -59,7 +60,7 @@ from loguru import logger
 
 from scut import alerts, clock, halt
 from scut.config import Refusal
-from scut.model import NodeChecks, Task, TasksFile, WrapperInvocation
+from scut.model import HaltRecord, NodeChecks, Task, TasksFile, WrapperInvocation
 from scut.products import produced_from, read_outcome
 from scut.tasks import task_argv
 from scut.wrap import HALT_EXIT
@@ -74,6 +75,7 @@ from .common import (
     start_one,
     task_lock,
 )
+from .outcome import State
 
 KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL for a local run
 REAP_GRACE = 5  # seconds past the SIGKILL to wait for a group to be gone
@@ -95,6 +97,90 @@ class _Stop:
     """Why a local run stopped early, if it did; set from a signal handler."""
 
     reason: str | None = None
+
+
+class _Tally:
+    """The task counts of a `LocalResult`, while the feed loop changes them."""
+
+    ran = 0
+    done = 0
+    failed = 0
+    interrupted = 0
+    halted = 0
+    not_started = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LocalResult:
+    """What the feed loop (`_run_locally`) did.  The counts are of tasks."""
+
+    #: How the run as a whole ended: `State.DONE`, ``FAILED``, ``INTERRUPTED``
+    #: or ``HALTED``.
+    outcome: State
+    #: Why it stopped early: a signal's name, or ``deadline`` for ``--until``;
+    #: None if nothing asked it to stop.
+    stop_reason: str | None
+    #: Started by this run.
+    ran: int
+    #: Exited 0, and so ``done``.
+    done: int
+    #: Exited non-zero, and so ``failed``.
+    failed: int
+    #: Cut off by a stop, and back to ``pending``.
+    interrupted: int
+    #: Halted (`scut.halt`), and back to ``pending``.
+    halted: int
+    #: Never started, because of a stop or a halt; still ``pending``.
+    not_started: int
+    #: ``pending`` in the whole campaign afterwards, those above included.
+    pending_left: int
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    """The record of one `run_local`: printed with ``--json``, written to the
+    schedule's outcome file, and the detail of its ``schedule.*`` alert.
+
+    Built at the start and replaced as the run goes on (`dataclasses.replace`),
+    so every exit, early ones included, reports the same shape.
+    """
+
+    tasks_path: Path
+    started_at: datetime
+    #: The schedule id, when systemd started the run.
+    id: str | None
+    outcome: State
+    #: Why the run was refused before it started anything (outcome ``failed``).
+    error: str | None = None
+    #: What the feed loop did; None if it never ran (missed, locked, refused).
+    result: LocalResult | None = None
+    finished_at: datetime | None = None
+    #: The campaign's halt record, for outcome ``halted``.
+    halt: HaltRecord | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """The document ``scut schedule list`` and ``--json`` show; a field
+        that does not apply to this run is left out, not null."""
+        out: dict[str, Any] = {
+            "tasks_path": str(self.tasks_path),
+            "started_at": clock.iso(self.started_at),
+        }
+        if self.id:
+            out["id"] = self.id
+        out["outcome"] = str(self.outcome)
+        if self.error is not None:
+            out["error"] = self.error
+        if self.result is not None:
+            r = self.result
+            out["stop_reason"] = r.stop_reason
+            out["ran"], out["done"], out["failed"] = r.ran, r.done, r.failed
+            out["interrupted"], out["halted"] = r.interrupted, r.halted
+            out["not_started"], out["pending_left"] = r.not_started, r.pending_left
+        if self.finished_at is not None:
+            out["finished_at"] = clock.iso(self.finished_at)
+        if self.halt is not None:
+            out["halt"] = self.halt.to_json()
+        return out
 
 
 def run_local(
@@ -119,23 +205,21 @@ def run_local(
     goes to ``<version_dir>/schedules/<id>.json`` for ``scut schedule list``.
     """
     # --- Phase 1: guards.  Nothing has been claimed yet, so a refusal here leaves
-    # tasks.json untouched.  `summary` is the record of this run, filled in as we go.
+    # tasks.json untouched.  `summary` is the record of this run, replaced as we go.
     out_file = outcome.path(tasks_path, schedule_id) if schedule_id else None
-    started = clock.now()
-    summary: dict[str, Any] = {"tasks_path": str(tasks_path), "started_at": clock.iso(started)}
-    if schedule_id:
-        summary["id"] = schedule_id
+    summary = RunSummary(tasks_path, clock.now(), schedule_id, State.RUNNING)
 
     # The timer fired too late (machine was off or busy): skip rather than run
     # at a time the user did not choose.  Not a failure, hence exit 0.
-    if not_after is not None and started > not_after:
+    if not_after is not None and summary.started_at > not_after:
         logger.warning(
-            f"started at {clock.iso(started)}, past the not-after time "
+            f"started at {clock.iso(summary.started_at)}, past the not-after time "
             f"{clock.iso(not_after)}: skipping, recorded as missed"
         )
-        _report({**summary, "outcome": "missed"}, out_file, json_out)
+        missed = replace(summary, outcome=State.MISSED)
+        _report(missed, out_file, json_out)
         if schedule_id:
-            alerts.schedule_ended({**summary, "outcome": "missed"}, tasks_path)
+            alerts.schedule_ended(missed.to_json(), tasks_path)
         return 0
 
     # The lock is held from here to the end of the `with`: phases 2-4 are
@@ -143,7 +227,7 @@ def run_local(
     with task_lock(tasks_path) as held:
         if not held:
             logger.error(f"{tasks_path} is locked by another scut run; not starting")
-            _report({**summary, "outcome": "locked"}, out_file, json_out)
+            _report(replace(summary, outcome=State.LOCKED), out_file, json_out)
             return LOCKED
 
         # --- Phase 2: claim.  Read under the lock, so the pending set cannot
@@ -160,12 +244,12 @@ def run_local(
                 halt.check(data, tasks_path)
         except Refusal as r:
             if out_file:  # so `schedule list` says why, rather than `missed`
-                refused = {**summary, "outcome": "failed", "error": r.message}
+                refused = replace(summary, outcome=State.FAILED, error=r.message).to_json()
                 outcome.write(out_file, refused)
                 alerts.schedule_ended(refused, tasks_path)
             raise
         if out_file:
-            outcome.write(out_file, {**summary, "outcome": "running"})
+            outcome.write(out_file, summary.to_json())
 
         # --- Phases 3-4: feed loop and (if requested) stop; see _run_locally.
         result = _run_locally(
@@ -182,25 +266,25 @@ def run_local(
         )
 
     # --- Phase 5: wrap-up, after the lock is released.
-    summary.update(result, finished_at=clock.iso(clock.now()))
-    record = halt.read(tasks_path) if result["outcome"] == "halted" else None
-    if record is not None:
-        summary["halt"] = record.to_json()
+    record = halt.read(tasks_path) if result.outcome is State.HALTED else None
+    summary = replace(
+        summary, outcome=result.outcome, result=result, finished_at=clock.now(), halt=record
+    )
     _report(summary, out_file, json_out)
     if schedule_id:
-        alerts.schedule_ended(summary, tasks_path)
+        alerts.schedule_ended(summary.to_json(), tasks_path)
     if record is not None:
         alerts.campaign_halted(tasks_path, record, data)
         return HALTED
     alerts.campaign_finished(data, tasks_path)
-    return 1 if result["failed"] else 0
+    return 1 if result.failed else 0
 
 
-def _report(summary: dict[str, Any], out_file: Path | None, json_out: bool) -> None:
+def _report(summary: RunSummary, out_file: Path | None, json_out: bool) -> None:
     if out_file:
-        outcome.write(out_file, summary)
+        outcome.write(out_file, summary.to_json())
     if json_out:
-        print(json.dumps(summary, indent=2))
+        print(json.dumps(summary.to_json(), indent=2))
 
 
 def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it scatters its state
@@ -213,7 +297,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     jobs: int = 1,
     until: datetime | None = None,
     child_stdout: int | None = None,
-) -> dict[str, Any]:
+) -> LocalResult:
     """Run `remaining` in list order, at most `jobs` at once.
 
     List order is instance-major, so with ``jobs > 1`` an input's arms run side
@@ -234,7 +318,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     )
     queue = list(remaining)
     running: dict[subprocess.Popen[bytes], Task] = {}
-    counts = {"ran": 0, "done": 0, "failed": 0, "interrupted": 0, "halted": 0, "not_started": 0}
+    tally = _Tally()
     terminated_at = None
     # Process groups of the tasks a stop cut off.  A group can outlive its
     # wrapper (a grandchild that ignored SIGTERM, or let go of the pipes), so
@@ -252,11 +336,11 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
             if stop.reason is None and until is not None and clock.now() >= until:
                 stop.reason = "deadline"
             if stop.reason and terminated_at is None:
-                counts["not_started"] += len(queue)
+                tally.not_started += len(queue)
                 queue = []
                 logger.warning(
                     f"stopping ({stop.reason}): terminating {len(running)} "
-                    f"running task(s); {counts['not_started']} not started"
+                    f"running task(s); {tally.not_started} not started"
                 )
                 # The whole group, not just the wrapper: the wrapper still
                 # forwards it to the program, which may receive it twice.
@@ -282,7 +366,7 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
                 logger.debug(f"{t['id']}: {' '.join(argv)}")
                 t["started_at"] = clock.iso(clock.now())
                 running[start_one(argv, t["run_dir"], child_stdout, own_group=True)] = t
-                counts["ran"] += 1
+                tally.ran += 1
 
             # --- (c) Phase 3: reap.  A task's status is decided here, from its exit
             # code, and persisted immediately (see `persist`).
@@ -298,21 +382,24 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
                     assert run_outcome is not None  # noqa: S101 -- narrowing
                     halt.put_back(t, run_outcome)
                     t["last_exit_code"] = code
-                    counts["halted"] += 1
+                    tally.halted += 1
                     if queue:
                         logger.error(f"{t['id']}: the campaign halted; starting nothing more")
-                    counts["not_started"] += len(queue)
+                    tally.not_started += len(queue)
                     queue = []
                 elif stop.reason is not None and code != 0:
                     # Cut off, not broken: back in the queue for the next run.
                     t["status"], t["interrupted"] = "pending", True
                     t["last_exit_code"] = code
-                    counts["interrupted"] += 1
+                    tally.interrupted += 1
                 else:
                     t["status"] = "done" if code == 0 else "failed"
                     t["exit_code"] = code
                     t.pop("interrupted", None)
-                    counts["done" if code == 0 else "failed"] += 1
+                    if code == 0:
+                        tally.done += 1
+                    else:
+                        tally.failed += 1
                 if t.get("products"):
                     t["produced"] = t["status"] == "done" and produced_from(code, run_outcome)
                 persist(data, tasks_path)
@@ -327,25 +414,35 @@ def _run_locally(  # noqa: PLR0912, PLR0915 -- one scheduling loop; splitting it
     # --- Phase 5 (summary half): classify the run and report it.  A halt wins:
     # it is the one that needs the user.  A stop that cut nothing off
     # (everything had already finished) is not "interrupted".
-    if counts["halted"]:
-        outcome = "halted"
-    elif stop.reason and (counts["interrupted"] or counts["not_started"]):
-        outcome = "interrupted"
+    if tally.halted:
+        ended = State.HALTED
+    elif stop.reason and (tally.interrupted or tally.not_started):
+        ended = State.INTERRUPTED
     else:
-        outcome = "failed" if counts["failed"] else "done"
-    counts["pending_left"] = sum(1 for t in data["tasks"] if t["status"] == "pending")
-    if counts["failed"]:
-        logger.warning(f"{counts['failed']} of {counts['ran']} task(s) exited non-zero")
-    if outcome == "halted":
+        ended = State.FAILED if tally.failed else State.DONE
+    pending_left = sum(1 for t in data["tasks"] if t["status"] == "pending")
+    if tally.failed:
+        logger.warning(f"{tally.failed} of {tally.ran} task(s) exited non-zero")
+    if ended is State.HALTED:
         logger.error(
-            f"the campaign halted, a dependency changed; {counts['pending_left']} task(s) "
+            f"the campaign halted, a dependency changed; {pending_left} task(s) "
             f"pending. `scut status` says what changed"
         )
-    elif outcome == "interrupted":
+    elif ended is State.INTERRUPTED:
         logger.warning(
-            f"interrupted ({stop.reason}); {counts['pending_left']} task(s) "
+            f"interrupted ({stop.reason}); {pending_left} task(s) "
             f"still pending, rerun to finish them"
         )
-    elif not counts["failed"]:
-        logger.success(f"all {counts['ran']} task(s) exited 0")
-    return {"outcome": outcome, "stop_reason": stop.reason, **counts}
+    elif not tally.failed:
+        logger.success(f"all {tally.ran} task(s) exited 0")
+    return LocalResult(
+        outcome=ended,
+        stop_reason=stop.reason,
+        ran=tally.ran,
+        done=tally.done,
+        failed=tally.failed,
+        interrupted=tally.interrupted,
+        halted=tally.halted,
+        not_started=tally.not_started,
+        pending_left=pending_left,
+    )
