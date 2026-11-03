@@ -221,7 +221,12 @@ def on_exit(ctx, code):
     ctx.emit({"type": "meta", "exit": code})
 ```
 
-`ctx.emit(dict)` appends one JSON object (timestamped with `_ts`) and **flushes**;
+`ctx.emit(dict)` appends one JSON object and **flushes**, stamping it with `_ts_us`: when it
+was emitted, in integer microseconds since the Unix epoch. Integers, because a JSON reader may
+parse a float into less precision than was written; microseconds, because the clock cannot be
+trusted to the nanosecond, as reading it takes tens of nanoseconds itself. The stock parser's
+`log_time_us`, when the program logged the line, is the same. `ctx.start_time_us` is when the
+run's `Context` was made, and names the events file in whole seconds;
 `ctx.run_dir` is the run's directory; `ctx.state` is yours to put anything in. Parsers are
 experiment-specific by nature, so yours lives in your repo — `scut.parsers.loguru_evt`
 ships as a working starting point to copy. The hooks and their arguments are described, with
@@ -279,8 +284,8 @@ forwarded signal, each product's size and sha256, `produced`, and the dependency
 run was checked against (or `halted`, or `dependency_changed`). A file left behind by a
 killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
 own. On Slurm, `scut submit` reads these back and moves finished tasks out of `submitted`.
-It also has four times, as integer nanoseconds since the Unix epoch: `started_at_ns` (the
-wrapper started), `program_started_at_ns`, `program_exited_at_ns` and `finished_at_ns` (the
+It also has four times, as integer microseconds since the Unix epoch: `started_at_us` (the
+wrapper started), `program_started_at_us`, `program_exited_at_us` and `finished_at_us` (the
 outcome was written).
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.

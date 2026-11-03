@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from scut.parsers import loguru_evt
@@ -41,7 +42,17 @@ def test_reads_an_event_from_colored_output(tmp_path):
     """Colored output once lost every event of a run, silently."""
     (event,) = parse(tmp_path, COLORED)
     assert event["type"] == "tick"
-    assert "log_time" in event
+    assert "log_time_us" in event
+
+
+def test_times_are_exact_integer_microseconds(tmp_path):
+    """No float anywhere: a JSON reader may parse one into less precision than was written."""
+    (event,) = parse(tmp_path, PLAIN)
+    # loguru writes local time; the millisecond survives exactly, as an integer.
+    local = datetime(2026, 10, 30, 20, 25, 50).astimezone()
+    assert event["log_time_us"] == int(local.timestamp()) * 1_000_000 + 580_000
+    assert isinstance(event["_ts_us"], int)
+    assert "_ts" not in event
 
 
 def test_counts_a_colored_warning_by_its_level(tmp_path):
