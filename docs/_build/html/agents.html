@@ -1,0 +1,625 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="./">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Design" href="design.html"><link rel="prev" title="CLI reference" href="cli.html">
+
+    <!-- Generated with Sphinx 9.2.0 and Furo 2025.12.19 -->
+        <title>For agents using scut - scut</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="index.html"><div class="brand">scut</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="index.html">
+  
+  <span class="sidebar-brand-text">scut</span>
+  
+</a><form class="sidebar-search-container" method="get" action="search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Running it</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="install.html">Install</a></li>
+<li class="toctree-l1"><a class="reference internal" href="clusters.html">Cluster facts</a></li>
+<li class="toctree-l1"><a class="reference internal" href="variables.html">Variables per cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="campaign.html">A campaign, end to end</a></li>
+<li class="toctree-l1"><a class="reference internal" href="timing.html">Timing on mixed partitions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="handoff.html">Running for someone else, and handing back</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="cli.html">CLI reference</a></li>
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">For agents using scut</a></li>
+<li class="toctree-l1"><a class="reference internal" href="design.html">Design</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="_sources/agents.rst.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div>
+<div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="for-agents-using-scut">
+<h1>For agents using scut<a class="headerlink" href="#for-agents-using-scut" title="Link to this heading">¶</a></h1>
+<p>An AI agent operating scut on someone’s experiment should run <code class="docutils literal notranslate"><span class="pre">scut</span>
+<span class="pre">agent-help</span></code> first: it prints the manual below, versioned with the installed
+scut. <code class="docutils literal notranslate"><span class="pre">scut</span> <span class="pre">agent-help</span> <span class="pre">--install-skill</span></code> adds a Claude Code skill that points
+every project on the machine at it.</p>
+<div class="highlight-markdown notranslate"><div class="highlight"><pre><span></span><span class="gh"># Operating scut: instructions for an AI agent</span>
+
+You are driving <span class="sb">`scut`</span> on someone's behalf. Experiments are long and expensive, and
+you will often not be the session that sees one finish. The rules below make your
+actions verifiable and resumable.
+
+<span class="gu">## Always</span>
+
+<span class="k">-</span><span class="w"> </span>Pass <span class="sb">`--json`</span> to <span class="sb">`build`</span>, <span class="sb">`submit --local`</span>, <span class="sb">`status`</span>, <span class="sb">`collect`</span>, <span class="sb">`schedule list`</span>,
+  <span class="sb">`schedule cancel`</span> and <span class="sb">`alerts`</span>. Stdout is
+  then exactly one JSON object and logs go to stderr. On a refusal the object is
+  <span class="sb">`{"error": ..., "remedy": ...}`</span> and the exit code is 1. Act on <span class="sb">`remedy`</span>; do not try
+  to work around the refusal.
+<span class="k">-</span><span class="w"> </span>Run <span class="sb">`scut plan`</span> before running anything. Read the resolved <span class="sb">`argv`</span> and check that it
+  runs what the user asked for.
+<span class="k">-</span><span class="w"> </span>After scheduling, <span class="gs">**read `scheduled_for` back and tell the user**</span>. <span class="sb">`--at 22:00`</span>
+  means the <span class="ge">*next*</span> 22:00, which may be tomorrow.
+
+<span class="gu">## Where tasks run</span>
+
+A machine with Slurm (<span class="sb">`sbatch`</span> on PATH) runs tasks only through <span class="sb">`scut submit`</span>; one
+without runs them only through <span class="sb">`scut submit --local`</span>; <span class="sb">`scut --help`</span> says which this
+machine is. The other is refused, and the <span class="sb">`remedy`</span> says what to do. Do not look for a way around it: on a cluster, smoke-test by
+building over a tiny glob and submitting that, never with a local run on the login node.
+
+On a cluster you have not used scut on before, run <span class="sb">`scut doctor --json`</span> once first: it
+reports what scut infers about the machine (wrapper <span class="sb">`python3`</span>, submit quota and the QOS it
+came from, <span class="sb">`MaxArraySize`</span>, partitions and node features, the user's accounts) and changes
+nothing. Show the user any <span class="sb">`warn`</span> or <span class="sb">`unknown`</span> finding before submitting.
+
+On a cluster you are a guest on a shared machine whose staff watch how it is used:
+
+<span class="k">-</span><span class="w"> </span>Start nothing that keeps running on the login node: no servers, no <span class="sb">`watch`</span>, no
+  <span class="sb">`sleep`</span> loops. Check progress with one <span class="sb">`scut status --json`</span> when the user asks or a
+  session starts, not on a timer, and do not poll <span class="sb">`squeue`</span>.
+<span class="k">-</span><span class="w"> </span>Many small reads and writes on <span class="sb">`/home`</span> or <span class="sb">`/scratch`</span> slow the machine for everyone.
+  If a program writes a lot of temporary files, point it at node-local <span class="sb">`/tmp`</span>.
+<span class="k">-</span><span class="w"> </span>Compute nodes have no network: a program that downloads anything as it starts fails
+  there.
+<span class="k">-</span><span class="w"> </span>If HPC staff ask the user about their jobs, help answer with facts (<span class="sb">`scut nodes`</span>,
+  <span class="sb">`scut status`</span>, the run dirs). Never change how jobs are submitted to avoid notice.
+
+<span class="gu">## Running here, now or later</span>
+
+<span class="sb">```</span>
+<span class="sb">scut submit --local [TASKS] --json [--jobs N] [--until WHEN]            # now</span>
+<span class="sb">scut submit --local [TASKS] --json --at WHEN [--until WHEN] [--jobs N]  # later</span>
+<span class="sb">```</span>
+
+<span class="k">-</span><span class="w"> </span><span class="sb">`WHEN`</span> can be <span class="sb">`+30s`</span>, <span class="sb">`+90m`</span>, <span class="sb">`+2h`</span>, <span class="sb">`+1d`</span>, <span class="sb">`HH:MM`</span>, or ISO-8601. When scheduling,
+  a relative or <span class="sb">`HH:MM`</span> <span class="sb">`--until`</span> counts from <span class="sb">`--at`</span>.
+<span class="k">-</span><span class="w"> </span>Add <span class="sb">`--dry-run`</span> to see the resolved times and the systemd units without changing
+  anything.
+<span class="k">-</span><span class="w"> </span>A scheduled run that cannot start within <span class="sb">`--grace`</span> (default 15m) of <span class="sb">`--at`</span> is
+  <span class="gs">**skipped**</span>, not run late. That happens if the machine was off or asleep. Pass
+  <span class="sb">`--catch-up`</span> only if the user explicitly wants it run late.
+<span class="k">-</span><span class="w"> </span>Pick <span class="sb">`--jobs`</span> from the machine and the user's wishes, not the maximum. A scheduled
+  run usually happens while nobody is watching.
+<span class="k">-</span><span class="w"> </span>Never schedule the same tasks.json twice for overlapping times. The second run
+  will just record <span class="sb">`locked`</span>.
+
+<span class="gu">## Checking on it</span>
+
+<span class="sb">`scut schedule list --json`</span> returns <span class="sb">`{"schedules": [...]}`</span>. Each entry has <span class="sb">`id`</span>,
+<span class="sb">`state`</span>, <span class="sb">`scheduled_for`</span>, <span class="sb">`tasks_path`</span>, task <span class="sb">`counts`</span>, the <span class="sb">`outcome`</span> record and
+ready-made <span class="sb">`next`</span> commands. <span class="sb">`state`</span> is one of:
+
+| state         | meaning                                                         | what to do                                    |
+| ------------- | --------------------------------------------------------------- | --------------------------------------------- |
+| <span class="sb">`scheduled`</span>   | waiting for its time                                            | nothing                                       |
+| <span class="sb">`running`</span>     | started, not finished                                           | wait; read <span class="sb">`log`</span> for progress                 |
+| <span class="sb">`done`</span>        | every task it ran exited 0                                      | report; <span class="sb">`scut status TASKS`</span>                   |
+| <span class="sb">`failed`</span>      | it finished, some tasks exited non-zero                         | inspect those run dirs' <span class="sb">`stderr`</span>; report      |
+| <span class="sb">`missed`</span>      | its time passed and it never started (machine off, asleep, late) | ask the user, then reschedule                 |
+| <span class="sb">`interrupted`</span> | stopped by <span class="sb">`--until`</span> or a signal; cut-off tasks are <span class="sb">`pending`</span> again | reschedule to finish the rest              |
+| <span class="sb">`halted`</span>      | a dependency changed while it ran; the campaign is halted       | see "Halted campaigns"; report, do not reschedule |
+| <span class="sb">`locked`</span>      | another scut run held the same tasks.json                       | find the other run; reschedule after it       |
+| <span class="sb">`lost`</span>        | started, then died without recording an outcome (reboot, OOM)   | check <span class="sb">`log`</span>; reschedule                       |
+
+Rescheduling is safe. A run takes only <span class="sb">`pending`</span> tasks, so running the same
+tasks.json again (now or with <span class="sb">`--at`</span>) resumes exactly the unfinished ones. It never
+re-runs a <span class="sb">`done`</span> one.
+
+<span class="gu">## Cancelling</span>
+
+<span class="k">-</span><span class="w"> </span><span class="sb">`scut schedule cancel ID --json`</span> removes a schedule that has not started.
+<span class="k">-</span><span class="w"> </span>It <span class="gs">**refuses a running one**</span>. Never add <span class="sb">`--stop`</span> to a run you did not start in this
+  conversation unless the user tells you to. That kills a live experiment.
+<span class="k">-</span><span class="w"> </span><span class="sb">`scut schedule cancel --finished --json`</span> tidies away finished schedules. Their
+  logs and outcome files stay next to the tasks.json.
+
+<span class="gu">## Refusals for the human, not for you</span>
+
+<span class="k">-</span><span class="w"> </span><span class="gs">**Lingering off.**</span> User timers stop at logout, so scut refuses to schedule.
+  Relay the remedy (<span class="sb">`sudo loginctl enable-linger $USER`</span>) to the user. Do not run
+  sudo yourself. Pass <span class="sb">`--no-linger-check`</span> only if the user confirms the session will
+  stay logged in.
+<span class="k">-</span><span class="w"> </span><span class="gs">**The systemd user manager is not reachable.**</span> You are probably not in a login
+  session on that machine. Tell the user.
+
+<span class="gu">## Writing a config</span>
+
+A config (<span class="sb">`sweep.toml`</span>) describes one experiment: which inputs, which programs, which
+factor levels. <span class="sb">`scut build`</span> turns it into one task per input × program × combination of
+levels. Write it so that the arms of the user's comparison differ in exactly what is being
+compared, and so that <span class="sb">`scut plan`</span> shows that.
+
+<span class="sb">```toml</span>
+<span class="n">experiment_root</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"${here}/experiments"</span><span class="w">      </span><span class="c1"># campaigns go to &lt;root&gt;/1, &lt;root&gt;/2, ...</span>
+
+<span class="k">[input.cases]</span><span class="w">                                </span><span class="c1"># [input.&lt;name&gt;], one per input set</span>
+<span class="n">arguments</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"dzn"</span><span class="p">,</span><span class="w"> </span><span class="s2">"path|${data}/**/*.dzn"</span><span class="p">]</span><span class="w"> </span><span class="c1"># a kind, then path|&lt;glob&gt;</span>
+
+<span class="k">[factors]</span>
+<span class="n">seed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="p">]</span><span class="w">                             </span><span class="c1"># a list factor: values</span>
+
+<span class="k">[factors.solver]</span><span class="w">                             </span><span class="c1"># a table factor: named levels</span>
+<span class="n">cp-sat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"--solver"</span><span class="p">,</span><span class="w"> </span><span class="s2">"cp-sat"</span><span class="p">]</span>
+<span class="n">pumpkin</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"--solver"</span><span class="p">,</span><span class="w"> </span><span class="s2">"pumpkin"</span><span class="p">,</span><span class="w"> </span><span class="s2">"--lazy"</span><span class="p">]</span>
+
+<span class="k">[program.run]</span>
+<span class="n">command</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"uv"</span><span class="p">,</span><span class="w"> </span><span class="s2">"run"</span><span class="p">,</span><span class="w"> </span><span class="s2">"--frozen"</span><span class="p">,</span><span class="w"> </span><span class="s2">"--project"</span><span class="p">,</span><span class="w"> </span><span class="s2">"${here}"</span><span class="p">,</span><span class="w"> </span><span class="s2">"main.py"</span><span class="p">,</span>
+<span class="w">            </span><span class="s2">"--seed=${seed}"</span><span class="p">,</span><span class="w"> </span><span class="s2">"${solver}"</span><span class="p">,</span><span class="w"> </span><span class="s2">"--input"</span><span class="p">,</span><span class="w"> </span><span class="s2">"${input}"</span><span class="p">]</span>
+<span class="n">products</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"result.json"</span><span class="p">]</span><span class="w">                   </span><span class="c1"># optional</span>
+
+<span class="k">[dependency.main]</span><span class="w">                            </span><span class="c1"># optional, but see below</span>
+<span class="n">git</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"${here}"</span>
+
+<span class="k">[slurm]</span><span class="w">                                      </span><span class="c1"># required even for local runs</span>
+<span class="n">experiment_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"solver-cmp"</span>
+<span class="n">partition</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compute"</span>
+<span class="n">account</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my-account"</span>
+<span class="n">constraint</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"amd"</span><span class="w">                           </span><span class="c1"># optional: sbatch --constraint (node features)</span>
+<span class="n">qos</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"normal"</span><span class="w">                               </span><span class="c1"># optional: sbatch --qos</span>
+
+<span class="k">[resource_limits]</span><span class="w">                            </span><span class="c1"># per task</span>
+<span class="n">time_limit_minutes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">40</span>
+<span class="n">cpus</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
+<span class="n">mem_per_cpu</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4000</span>
+<span class="sb">```</span>
+
+<span class="gu">### Variables</span>
+
+<span class="k">-</span><span class="w"> </span><span class="sb">`${name}`</span> that is not a factor is a variable, filled at build from <span class="sb">`-Dname=value`</span>, else
+  from a value the user typed in an earlier build of that config, else a prompt. Use
+  variables for every path on this machine (<span class="sb">`${here}`</span>, <span class="sb">`${data}`</span>), not literal paths, so
+  the user can rebuild elsewhere.
+<span class="k">-</span><span class="w"> </span>Substitution is textual, before TOML is read. Inside a string, a value is text; outside
+  one, it can supply TOML: <span class="sb">`arm = [${arms}]`</span> with <span class="sb">`-Darms='"a", "b"'`</span>.
+<span class="k">-</span><span class="w"> </span>Pass <span class="sb">`--no-input`</span> so a missing value fails instead of waiting at a prompt. <span class="sb">`build`</span> logs
+  <span class="sb">`using stored KEY=...`</span> for each remembered value; a remembered value can be one that
+  caused an earlier refusal, so check each against what the user intends.
+
+<span class="gu">### Inputs</span>
+
+<span class="k">-</span><span class="w"> </span>Each <span class="sb">`[input.&lt;name&gt;]`</span> is <span class="sb">`[kind, "path|&lt;glob&gt;"]`</span>. <span class="sb">`**`</span> recurses. The kind is passed to the
+  program as <span class="sb">`${kind}`</span>.
+<span class="k">-</span><span class="w"> </span>A task's run name is its input's path <span class="gs">**relative to the fixed part of the glob**</span> (before
+  the first wildcard), without extension, so <span class="sb">`"${data}/*/*.dzn"`</span> keeps the subdirectory in
+  the name. Two files that differ only in extension (<span class="sb">`p1.dzn`</span>, <span class="sb">`p1.json`</span>) would share a
+  name, and are refused at build: narrow the glob's extension.
+<span class="k">-</span><span class="w"> </span>A glob that matches nothing is a warning, and an empty campaign is an error: read the
+  task count <span class="sb">`build`</span> reports.
+
+<span class="gu">### Programs and factors</span>
+
+<span class="k">-</span><span class="w"> </span><span class="sb">`command`</span> is a list of tokens. Nothing runs through a shell; for a pipe or a redirect,
+  write a script and run that. Put <span class="sb">`${input}`</span> where the program takes its input. Without
+  it, the kind and the path are <span class="gs">**appended**</span> to the command.
+<span class="k">-</span><span class="w"> </span>Every program runs with every combination of factor levels. Use <span class="gs">**several programs**</span>
+  for different executables. Use <span class="gs">**factors**</span> for variations of one: that keeps the
+  variations in one place, where they cannot drift apart.
+<span class="k">-</span><span class="w"> </span>A <span class="gs">**list factor**</span> (<span class="sb">`seed = [1, 2]`</span>) gives values, which are substituted inside a token
+  (<span class="sb">`"--seed=${seed}"`</span>). Levels must be strings, numbers or booleans.
+<span class="k">-</span><span class="w"> </span>A <span class="gs">**table factor**</span> (<span class="sb">`[factors.&lt;name&gt;]`</span>) names each level and gives the tokens it
+  stands for, possibly none (<span class="sb">`off = []`</span>). Its <span class="sb">`${name}`</span> must be a token of its own, and is
+  replaced by those tokens. Use it when arms differ in more than one token, or in a flag
+  being present, rather than writing one program per cell: a flag missed in one copy of
+  twelve is a confound <span class="sb">`plan`</span> will not show. Level names become run dir names: letters,
+  digits, <span class="sb">`_`</span>, <span class="sb">`.`</span>, <span class="sb">`-`</span>, not starting with <span class="sb">`-`</span> or <span class="sb">`.`</span>. A level's tokens may use variables,
+  not other factors or <span class="sb">`${input}`</span>.
+<span class="k">-</span><span class="w"> </span>Factors combine in file order, <span class="gs">**the last one varying fastest**</span>: put the factor being
+  compared last, so that its levels are adjacent in the array, share a submission, and run
+  on the same nodes.
+<span class="k">-</span><span class="w"> </span>If timings matter and <span class="sb">`scut doctor`</span> shows a partition whose nodes have different CPU
+  features (e.g. Intel and AMD), set <span class="sb">`[slurm] constraint`</span> to one of them, and tell the
+  user: a mixed partition can put two inputs on different CPU types even when each
+  input's arms share a node pool. After a run, <span class="sb">`scut nodes`</span> writes each task's node
+  features to <span class="sb">`nodes.tsv`</span> and warns if more than one kind was used.
+
+<span class="gu">### Products and dependencies</span>
+
+<span class="k">-</span><span class="w"> </span>When the user cares about an output file, list it in <span class="sb">`products`</span> (paths relative to the
+  run dir). A task is then <span class="sb">`produced`</span> only if it exited 0, was not signalled, and left every
+  product non-empty, which <span class="sb">`status`</span> and <span class="sb">`collect`</span> report.
+<span class="k">-</span><span class="w"> </span>When you know of a program the campaign relies on that its <span class="sb">`command`</span> does not name (a
+  solver that <span class="sb">`minizinc`</span> finds through its registry, a binary built from another repo, the
+  experiment's own Python project), <span class="gs">**declare it**</span> in <span class="sb">`[dependency.&lt;name&gt;]`</span>: <span class="sb">`git`</span> for a
+  source work tree, <span class="sb">`file`</span> for a compiled binary (with <span class="sb">`git`</span> on its repo), <span class="sb">`command`</span> for what
+  is chosen at run time (<span class="sb">`["minizinc", "--solvers-json"]`</span>, paired with <span class="sb">`file`</span> on the
+  executable it names). Only declared ones are checked. A Python project run with
+  <span class="sb">`uv run --frozen`</span> is its work tree: <span class="sb">`git`</span> alone.
+<span class="k">-</span><span class="w"> </span>Do not ask the user for commit hashes: <span class="sb">`build`</span> pins each work tree to the commit checked
+  out and logs it. Add <span class="sb">`expect`</span> only when the user names a version, as they named it (a tag
+  or a hash).
+
+<span class="gu">### Checking it</span>
+
+<span class="k">-</span><span class="w"> </span>Build it (over a narrow glob first, if inputs are many), then <span class="sb">`scut plan TASKS`</span>. Check
+  the task count against inputs × programs × levels, and read the resolved <span class="sb">`argv`</span>.
+<span class="k">-</span><span class="w"> </span>Read <span class="sb">`scut plan TASKS --index N`</span> for one task of <span class="gs">**each level**</span> of each table factor,
+  and check that the tokens are the ones the user meant.
+<span class="k">-</span><span class="w"> </span>Check the <span class="sb">`dependencies`</span> lines of <span class="sb">`plan`</span> against what the user intends, and report them:
+  they say which versions the results come from.
+
+<span class="gu">## Dependency refusals</span>
+
+<span class="k">-</span><span class="w"> </span>A refusal at <span class="sb">`build`</span> means a work tree is dirty (changes, or untracked files that are not
+  ignored) or not at <span class="sb">`expect`</span>. Never pass <span class="sb">`--allow-dirty`</span> unless the user explicitly accepts
+  a campaign that no commit reproduces.
+<span class="k">-</span><span class="w"> </span>A refusal at <span class="sb">`submit`</span>, <span class="sb">`submit --local`</span>, <span class="sb">`--at`</span> or <span class="sb">`build --extend`</span> means a dependency
+  changed since the campaign was built; it lists every one. <span class="gs">**Tell the user**</span> which and
+  both values; do not check out, rebuild or reinstall anything yourself to make the refusal
+  go away, and do not edit <span class="sb">`tasks.json`</span>. The remedy is the user's choice: restore the
+  recorded version, or <span class="sb">`scut build`</span> a new campaign.
+<span class="k">-</span><span class="w"> </span>A scheduled run that refused when it fired is <span class="sb">`failed`</span>, with the reason in its outcome's
+  <span class="sb">`error`</span>.
+
+<span class="gu">## Halted campaigns</span>
+
+Every run checks the declared <span class="sb">`file`</span> dependencies and scut's own wrapper again, before and
+after it runs; on Slurm the node also checks that scut itself is the one that submitted.
+The first run to find a change writes <span class="sb">`HALTED.json`</span> next to the <span class="sb">`tasks.json`</span>, and every
+run after it exits at once with code <span class="gs">**75**</span>, starting nothing. Halted tasks go back to
+<span class="sb">`pending`</span> (nothing ran, or what ran ran against something else); one that saw the change
+during its run is also flagged <span class="sb">`dependency_changed: true`</span> in <span class="sb">`tasks.json`</span>.
+
+<span class="k">-</span><span class="w"> </span>You see it as a <span class="sb">`campaign.halted`</span> alert, <span class="sb">`"halted": {...}`</span> in <span class="sb">`scut status --json`</span>
+  (<span class="sb">`null`</span> when not halted), a local run that exits 75 with outcome <span class="sb">`halted`</span>, and Slurm
+  tasks that <span class="sb">`FAILED`</span>. A halted Slurm campaign's queued tasks drain within seconds each;
+  that is intended, do not <span class="sb">`scancel`</span> them.
+<span class="k">-</span><span class="w"> </span><span class="gs">**Tell the user**</span> what the halt recorded: which dependency, its path, both hashes, the
+  node and the time. Do not restore, rebuild or reinstall anything yourself, and never
+  delete or move <span class="sb">`HALTED.json`</span>.
+<span class="k">-</span><span class="w"> </span>To resume, the user restores what changed; then <span class="sb">`scut submit`</span> (or <span class="sb">`--local`</span>) checks it,
+  moves <span class="sb">`HALTED.json`</span> to <span class="sb">`halts/&lt;time&gt;.json`</span> and goes on with the <span class="sb">`pending`</span> tasks. If it
+  is still changed, <span class="sb">`submit`</span> refuses and says what. If the change was intended, the
+  answer is a new campaign, <span class="sb">`scut build`</span>; the old one stays halted.
+
+<span class="gu">## Products, extending, collecting</span>
+
+<span class="k">-</span><span class="w"> </span><span class="sb">`produced`</span> is a field next to <span class="sb">`status`</span>: <span class="sb">`done`</span> alone means only "exit 0". Report
+  <span class="sb">`produced`</span> counts from <span class="sb">`scut status --json`</span> (<span class="sb">`{counts, produced}`</span>) when the user cares
+  about outputs.
+<span class="k">-</span><span class="w"> </span><span class="sb">`scut collect TASKS --product NAME --into DIR [--suffix .ext] --json`</span> places the produced
+  files under unique names. Run it as often as you like, including while the campaign
+  runs. Report <span class="sb">`not_produced`</span>, the inputs that never made it, so the denominator stays
+  honest. A refusal means a collected file would change; pass <span class="sb">`--replace`</span> only if the user
+  agrees that whoever consumed the old file is fine.
+<span class="k">-</span><span class="w"> </span><span class="sb">`scut build CONFIG -D... --extend TASKS --json`</span> adds new inputs to an existing campaign
+  and returns <span class="sb">`{added, total}`</span>. Use the <span class="gs">**same**</span> <span class="sb">`-D`</span> values as the original build, except
+  those that only widen an input glob. A refusal names the first task that would change.
+  Do not work around it with a fresh build unless the user wants a separate campaign.
+  Never add <span class="sb">`--allow-new-arms`</span> without asking: it puts new factor levels on a different
+  schedule from the old ones.
+<span class="k">-</span><span class="w"> </span>Pass every <span class="sb">`-D`</span> explicitly when you extend, and do not rely on stored values: a stale
+  one changes the tasks.
+<span class="k">-</span><span class="w"> </span>On Slurm, <span class="sb">`scut submit`</span> moves finished tasks from <span class="sb">`submitted`</span> to <span class="sb">`done`</span>/<span class="sb">`failed`</span> using
+  their <span class="sb">`outcome.json`</span>. A task whose wrapper was SIGKILLed has none and stays <span class="sb">`submitted`</span>.
+
+<span class="gu">## Alerts</span>
+
+scut records what happened while nobody was watching as alerts, in a per-user store
+(<span class="sb">`~/.local/state/scut/alerts/`</span>). Each has an <span class="sb">`id`</span>, a <span class="sb">`kind`</span>, a <span class="sb">`severity`</span> (<span class="sb">`info`</span>,
+<span class="sb">`warning`</span>, <span class="sb">`error`</span>), a one-line <span class="sb">`subject`</span> (<span class="sb">`&lt;experiment&gt;#&lt;version&gt;: &lt;what happened&gt;`</span>), a
+<span class="sb">`detail`</span> object, and, when it concerns one, its <span class="sb">`campaign`</span> (<span class="sb">`tasks_path`</span>, ...).
+
+<span class="k">-</span><span class="w"> </span><span class="gs">**When you pick up a session, run `scut alerts --json`**</span> (<span class="sb">`{"alerts": [...]}`</span>, the
+  unacknowledged ones) and report them before doing anything else. Every command also
+  prints them on stderr; read it.
+<span class="k">-</span><span class="w"> </span>Acknowledge (<span class="sb">`scut alerts ack ID --json`</span>) only alerts you have reported to the user, or
+  that they told you to clear. Never <span class="sb">`--all`</span> on your own: other campaigns' alerts are in
+  the same store.
+<span class="k">-</span><span class="w"> </span><span class="sb">`scut alerts show ID --json`</span> gives one alert in full, with <span class="sb">`means`</span>, what its kind means.
+  <span class="sb">`scut alerts kinds --json`</span> gives the table below.
+
+| kind                   | severity  | means |
+| ---------------------- | --------- | ----- |
+| <span class="sb">`campaign.finished`</span>    | <span class="sb">`info`</span>, or <span class="sb">`warning`</span> if a task failed or was not produced | nothing is <span class="sb">`pending`</span> or <span class="sb">`submitted`</span> any more |
+| <span class="sb">`campaign.halted`</span>      | <span class="sb">`error`</span>   | a dependency changed under a running campaign |
+| <span class="sb">`schedule.done`</span>        | <span class="sb">`info`</span>    | a timed local run finished cleanly |
+| <span class="sb">`schedule.failed`</span>      | <span class="sb">`error`</span>   | a timed local run ran and tasks failed, or it refused to start (see its <span class="sb">`detail.error`</span>) |
+| <span class="sb">`schedule.interrupted`</span> | <span class="sb">`warning`</span> | a timed local run was cut off by <span class="sb">`--until`</span> or a signal; its tasks are <span class="sb">`pending`</span> again |
+| <span class="sb">`schedule.halted`</span>      | <span class="sb">`error`</span>   | a timed local run was stopped by a dependency change |
+| <span class="sb">`schedule.missed`</span>      | <span class="sb">`warning`</span> | a timed local run started too late and was skipped, or its timer never fired |
+| <span class="sb">`schedule.lost`</span>        | <span class="sb">`error`</span>   | a timed local run started and never recorded an end (reboot, OOM) |
+
+<span class="gu">## Where things are</span>
+
+<span class="k">-</span><span class="w"> </span>Outcome of a schedule: <span class="sb">`&lt;version_dir&gt;/schedules/&lt;id&gt;.json`</span>
+<span class="k">-</span><span class="w"> </span>Its log: <span class="sb">`&lt;version_dir&gt;/schedules/&lt;id&gt;.log`</span>
+<span class="k">-</span><span class="w"> </span>Per-task state and timestamps: <span class="sb">`tasks.json`</span>
+<span class="k">-</span><span class="w"> </span>Per-run output: <span class="sb">`run_dir/{stdout,stderr,events/}`</span>. Each event carries <span class="sb">`_ts_us`</span>, when it
+  was emitted, and the stock parser's also <span class="sb">`log_time_us`</span>, when the program logged it: both
+  integer microseconds since the Unix epoch
+<span class="k">-</span><span class="w"> </span>Per-run outcome (exit code, signal, products, <span class="sb">`produced`</span>, the dependency hashes it ran
+  with, and <span class="sb">`halted`</span> or <span class="sb">`dependency_changed`</span>): <span class="sb">`run_dir/outcome.json`</span>. Its times, as integer
+  microseconds since the Unix epoch: <span class="sb">`started_at_us`</span> (wrapper), <span class="sb">`program_started_at_us`</span>,
+  <span class="sb">`program_exited_at_us`</span>, <span class="sb">`finished_at_us`</span>;
+  time a program by the middle two, not by Slurm's elapsed time, which includes the
+  wrapper's dependency checks
+<span class="k">-</span><span class="w"> </span>Why a campaign is halted: <span class="sb">`&lt;version_dir&gt;/HALTED.json`</span>; earlier, resumed halts:
+  <span class="sb">`&lt;version_dir&gt;/halts/`</span>
+</pre></div>
+</div>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="design.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Design</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="cli.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">CLI reference</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Konstantin Sidorov
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer no-toc">
+      
+      
+      
+    </aside>
+  </div>
+</div><script src="_static/documentation_options.js?v=fafa0724"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="_static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
