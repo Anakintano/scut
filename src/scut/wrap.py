@@ -100,7 +100,10 @@ class Context:
     def __init__(self, run_dir: str | Path, argv: list[str]) -> None:
         self.run_dir = Path(run_dir)
         self.argv = argv
-        self.start_time = time.time()
+        # When the Context was made, in nanoseconds (``time.time_ns()``): an
+        # integer stays exact in JSON, where a float may be read back with less
+        # precision than was written.
+        self.start_time_ns = time.time_ns()
         self.events_path = self._init_events_file()
         # Scratch space for a stateful parser, which sets it in ``on_start``.
         #
@@ -118,12 +121,12 @@ class Context:
     def _init_events_file(self) -> IO[str]:
         events_dir = self.run_dir / "events"
         events_dir.mkdir(parents=True, exist_ok=True)
-        path = events_dir / f"events-{int(self.start_time)}.jsonl"
+        path = events_dir / f"events-{self.start_time_ns // 1_000_000_000}.jsonl"
         return path.open("a", buffering=1)  # line-buffered: see module docstring
 
     def emit(self, event: dict[str, Any]) -> None:
         event = dict(event)
-        event["_ts"] = time.time()
+        event["_ts_ns"] = time.time_ns()
         self.events_path.write(json.dumps(event) + "\n")
 
     def close(self) -> None:

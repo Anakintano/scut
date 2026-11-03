@@ -221,7 +221,11 @@ def on_exit(ctx, code):
     ctx.emit({"type": "meta", "exit": code})
 ```
 
-`ctx.emit(dict)` appends one JSON object (timestamped with `_ts`) and **flushes**;
+`ctx.emit(dict)` appends one JSON object and **flushes**, stamping it with `_ts_ns`: when it
+was emitted, in integer nanoseconds since the Unix epoch (integers, because a JSON reader may
+parse a float into less precision than was written; the stock parser's `log_time_ns` is the
+same, for the time the program logged the line). `ctx.start_time_ns` is when the run's
+`Context` was made, and names the events file in whole seconds;
 `ctx.run_dir` is the run's directory; `ctx.state` is yours to put anything in. Parsers are
 experiment-specific by nature, so yours lives in your repo — `scut.parsers.loguru_evt`
 ships as a working starting point to copy. The hooks and their arguments are described, with
