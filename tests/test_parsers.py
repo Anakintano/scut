@@ -42,16 +42,16 @@ def test_reads_an_event_from_colored_output(tmp_path):
     """Colored output once lost every event of a run, silently."""
     (event,) = parse(tmp_path, COLORED)
     assert event["type"] == "tick"
-    assert "log_time_ns" in event
+    assert "log_time_us" in event
 
 
-def test_times_are_exact_integer_nanoseconds(tmp_path):
+def test_times_are_exact_integer_microseconds(tmp_path):
     """No float anywhere: a JSON reader may parse one into less precision than was written."""
     (event,) = parse(tmp_path, PLAIN)
     # loguru writes local time; the millisecond survives exactly, as an integer.
     local = datetime(2026, 10, 30, 20, 25, 50).astimezone()
-    assert event["log_time_ns"] == int(local.timestamp()) * 1_000_000_000 + 580_000_000
-    assert isinstance(event["_ts_ns"], int)
+    assert event["log_time_us"] == int(local.timestamp()) * 1_000_000 + 580_000
+    assert isinstance(event["_ts_us"], int)
     assert "_ts" not in event
 
 

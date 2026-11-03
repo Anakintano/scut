@@ -43,11 +43,12 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MICROSECOND = timedelta(microseconds=1)
 
 
-def _parse_time_ns(ts: str) -> int:
-    """A loguru timestamp as integer nanoseconds since the Unix epoch.
+def _parse_time_us(ts: str) -> int:
+    """A loguru timestamp as integer microseconds since the Unix epoch, like
+    the wrapper's ``_ts_us``.
 
     Integer arithmetic on the timedelta, not ``datetime.timestamp()``, which
-    goes through a float and so can be off by a few hundred nanoseconds.
+    goes through a float and so can be off by a microsecond.
     """
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
         try:
@@ -55,7 +56,7 @@ def _parse_time_ns(ts: str) -> int:
             when = datetime.strptime(ts, fmt).astimezone()
         except ValueError:
             continue
-        return (when - _EPOCH) // _MICROSECOND * 1000
+        return (when - _EPOCH) // _MICROSECOND
     raise ValueError(ts)
 
 
@@ -65,21 +66,21 @@ def on_stderr(ctx: Context, line: str) -> None:
         return  # blank, or a "\n" inside a log message
     ts, level, message = (x.strip() for x in line.split("|", 2))
     try:
-        log_time_ns = _parse_time_ns(ts)
+        log_time_us = _parse_time_us(ts)
     except ValueError:
         return  # not a loguru record (e.g. solver output with a pipe)
 
     if EVENT_MARKER in message:
         payload = message.split(EVENT_MARKER, 1)[1]
         try:
-            ctx.emit({"log_time_ns": log_time_ns, **json.loads(payload)})
+            ctx.emit({"log_time_us": log_time_us, **json.loads(payload)})
         except json.JSONDecodeError:
-            ctx.emit({"log_time_ns": log_time_ns, "type": "malformed_event", "raw": payload[:500]})
+            ctx.emit({"log_time_us": log_time_us, "type": "malformed_event", "raw": payload[:500]})
         return
 
     if level in ("WARNING", "ERROR", "CRITICAL"):
         ctx.emit(
-            {"log_time_ns": log_time_ns, "type": "log", "level": level, "message": message[:500]}
+            {"log_time_us": log_time_us, "type": "log", "level": level, "message": message[:500]}
         )
 
 
