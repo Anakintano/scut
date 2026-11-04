@@ -140,6 +140,9 @@ mem_per_cpu = 4000
   the user can rebuild elsewhere.
 - Substitution is textual, before TOML is read. Inside a string, a value is text; outside
   one, it can supply TOML: `arm = [${arms}]` with `-Darms='"a", "b"'`.
+- Only `${name}` is a placeholder: a bare `$` (`$1`, `$HOME`) is literal and needs no
+  escape, and comments are never substituted. `$${` is a literal `${`. If `build` asks for
+  a variable you did not mean to define, fix the config; do not supply a dummy `-D`.
 - Pass `--no-input` so a missing value fails instead of waiting at a prompt. `build` logs
   `using stored KEY=...` for each remembered value; a remembered value can be one that
   caused an earlier refusal, so check each against what the user intends.
