@@ -55,6 +55,10 @@ mem_per_cpu = 8000
   for paths (see below).
 - Factor names (`${solver}`) and the per-task placeholders **`${input}`**, `${kind}`,
   `${name}` are resolved once per task instead.
+- Only the braced `${name}` is a placeholder. A bare `$` is literal, so `"{print $1}"` for
+  awk or `"echo $HOME"` for `sh -c` reach the program unchanged, and comments are never
+  read, so a header may mention `$EXPERIMENT_RUN_DIR` or `${name}` freely. For a literal
+  `${`, write `$${`.
 - If `command` never mentions `${input}`, the input's kind and path are **appended** to it.
 - **The rightmost factor varies fastest**, so put the factor whose levels you want compared
   last: its levels then land adjacent in the array, sharing a submission and a node pool.
