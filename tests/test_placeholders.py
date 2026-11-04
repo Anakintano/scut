@@ -11,6 +11,7 @@ error.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -89,23 +90,34 @@ def test_a_missing_variable_is_named_as_written(tmp_path):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ('a = "x" # ${c}\n', 'a = "x" \n'),
-        ('a = "a#b" # c\n', 'a = "a#b" \n'),
-        ("a = 'a#b' # c\n", "a = 'a#b' \n"),
-        ('a = "q\\"#" # c\n', 'a = "q\\"#" \n'),  # an escaped quote does not close
-        ("a = 'q\\' # c\n", "a = 'q\\' \n"),  # a literal string has no escapes
-        ('a = """\n# ${x}\n""" # c\n', 'a = """\n# ${x}\n""" \n'),
-        ("a = '''\n# ${x}\n''' # c\n", "a = '''\n# ${x}\n''' \n"),
-        ('a = """x"""""  # c\n', 'a = """x"""""  \n'),  # ends with two quotes of its own
-        ("# only a comment", ""),
-        ("a = 1\n#\nb = 2\n", "a = 1\n\nb = 2\n"),
-    ],
-)
+LEXICAL_CASES = [
+    ('a = "x" # ${c}\n', 'a = "x" \n'),
+    ('a = "a#b" # c\n', 'a = "a#b" \n'),
+    ("a = 'a#b' # c\n", "a = 'a#b' \n"),
+    ('a = "q\\"#" # c\n', 'a = "q\\"#" \n'),  # an escaped quote does not close
+    ("a = 'q\\' # c\n", "a = 'q\\' \n"),  # a literal string has no escapes
+    ('a = """\n# ${x}\n""" # c\n', 'a = """\n# ${x}\n""" \n'),
+    ("a = '''\n# ${x}\n''' # c\n", "a = '''\n# ${x}\n''' \n"),
+    ('a = """x"""""  # c\n', 'a = """x"""""  \n'),  # ends with two quotes of its own
+    ("a = '''x'''''  # c\n", "a = '''x'''''  \n"),
+    ('a = """q\\"""" # c\n', 'a = """q\\"""" \n'),  # an escaped quote, then the close
+    ('a = """ "" # "" """ # c\n', 'a = """ "" # "" """ \n'),  # "" inside does not close
+    ('a = "" # "b"\nc = 1\n', 'a = "" \nc = 1\n'),  # an empty string, then a comment
+    ('a = ["x", "y"] # "z" # w\n', 'a = ["x", "y"] \n'),
+    ("# only a comment", ""),
+    ("a = 1\n#\nb = 2\n", "a = 1\n\nb = 2\n"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), LEXICAL_CASES)
 def test_uncommented_removes_comments_and_keeps_lines(raw, expected):
     assert config.uncommented(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [raw for raw, _ in LEXICAL_CASES])
+def test_toml_reads_the_uncommented_text_as_the_file(raw):
+    """The promise `uncommented` makes: removing comments changes no value."""
+    assert tomllib.loads(config.uncommented(raw)) == tomllib.loads(raw)
 
 
 def test_a_hash_inside_a_string_is_kept(tmp_path):
@@ -123,4 +135,4 @@ def test_a_comment_does_not_count_as_a_use(tmp_path):
     comment is reported as unused, not silently accepted."""
     cfg = setup(tmp_path, '# -Dx=... is not needed\n[program.p]\ncommand = ["prog"]\n# ${x}\n')
     text = config.uncommented(cfg.read_text())
-    assert "x" not in config.referenced_names(text)
+    assert "x" not in config.referenced_names(text, cfg)
