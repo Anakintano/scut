@@ -506,7 +506,9 @@ pinned by a test in `tests/test_invariants.py`:
 - **`scut submit` is re-runnable.** It reads your `MaxSubmitPU` and drains as much of the
   backlog as fits, persisting after every batch. Run it again tomorrow for the rest.
 - **`scut submit --local`** runs the tasks right here, no scheduler: with `--jobs` and
-  `--at`, for real results from an idle machine of your own (below).
+  `--at`, for real results from an idle machine of your own (below). A `--jobs` above the
+  physical cores it may use gets a warning: hyperthreads of one core slow each other down,
+  which blurs every timing.
 - **One way of running per machine.** Where Slurm is (`sbatch` on PATH), local runs
   (`submit --local`, `scut run`) are refused: a shared login node is no place for them.
   Where it is not, `submit` and `nodes` are refused, naming `--local` and `--sacct-file`.
