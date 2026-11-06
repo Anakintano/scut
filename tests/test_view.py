@@ -1,0 +1,194 @@
+"""``scut view`` under Textual's Pilot: no terminal, scripted key presses.
+
+What the viewer must never do is part of what is tested: write ``tasks.json``
+or touch its lock (taking it, even for a moment, could refuse a ``submit``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+from test_schedule import build_sleeper
+from textual.widgets import Collapsible, DataTable, Static
+
+from scut.snapshot import Poller, Snapshot
+from scut.submit import local
+from scut.tui import details
+from scut.tui.app import DetailsScreen, ViewApp
+
+
+def run_app(tasks_path: Path, keys: list[str], check) -> None:
+    async def main() -> None:
+        app = ViewApp(tasks_path, slurm=False, interval=60)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            for key in keys:
+                await pilot.press(key)
+                await pilot.pause()
+            check(app)
+            await pilot.press("escape", "q")
+
+    asyncio.run(main())
+
+
+def rows(app: ViewApp) -> list[str]:
+    table = app.query_one("#tasks", DataTable)
+    return [str(table.get_row_at(i)[0 if not app.plan_mode else 1]) for i in range(table.row_count)]
+
+
+def test_plan_mode_shows_every_task_and_the_command(tmp_path):
+    tasks_path = build_sleeper(tmp_path)
+    lock = tasks_path.with_name("tasks.json.lock")
+    lock.unlink(missing_ok=True)
+    before = tasks_path.stat().st_mtime_ns
+
+    def check(app: ViewApp) -> None:
+        assert app.plan_mode
+        assert rows(app) == [t["id"] for t in json.loads(tasks_path.read_text())["tasks"]]
+        preview = str(app.query_one("#preview", Static).render())
+        assert "sleeper.py" in preview
+        assert "--arm y" in preview  # the cursor moved to task 1
+
+    run_app(tasks_path, ["down"], check)
+    assert tasks_path.stat().st_mtime_ns == before
+    assert not lock.exists(), "the viewer touched the lock"
+
+
+def test_run_mode_filter_and_details(tmp_path):
+    tasks_path = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks_path, jobs=2)
+
+    def check_filter(app: ViewApp) -> None:
+        assert not app.plan_mode
+        assert rows(app) == ["sleep/arm=x/cases/a", "sleep/arm=x/cases/b"]
+
+    run_app(tasks_path, ["slash", *"arm=*x", "enter"], check_filter)
+
+    def check_failed(app: ViewApp) -> None:
+        assert rows(app) == ["sleep/arm=y/cases/b"]
+        screen = app.screen
+        assert isinstance(screen, DetailsScreen)
+        titles = [str(w.border_title) for w in screen.query(".section")]
+        assert titles[0] == "command"
+        assert titles[1].startswith("events · ")  # the program's account, before scut's
+        assert titles[2:4] == ["outcome.json", "stderr · last 3 lines"]
+        assert screen.shown.outcome is not None
+        assert screen.shown.outcome[0].value == "1"
+        # The wrapper checks itself: a dependency, in its table, collapsed.
+        deps = screen.shown.dependencies
+        assert [d.name for d in deps] == ["scut-wrapper"]
+        assert not any(f.label == "dependencies" for f in screen.shown.outcome)
+        assert screen.query_one(Collapsible).collapsed
+        # `c` copied the command, as one line a shell can run.
+        assert "sleeper.py --seconds 0.1 --arm y" in app.clipboard
+        assert "\\" not in app.clipboard
+
+    run_app(tasks_path, ["f", "enter", "c"], check_failed)
+
+
+def test_dependencies_as_rows_with_the_changed_ones_marked():
+    sha = {"a": "1" * 64, "b": "2" * 64, "c": "3" * 64}
+    outcome = {
+        "exit_code": None,
+        "dependencies": {
+            "a": {"path": "/x/a", "sha256": sha["a"]},
+            "b": {"path": "/x/b", "sha256": sha["b"]},
+        },
+        "dependency_changed": [
+            {"dependency": "b", "path": "/x/b", "expected": sha["b"], "found": None},
+            # Not in `dependencies`: still listed, so a halt is never hidden.
+            {"dependency": "c", "path": "/x/c", "expected": sha["c"], "found": "f" * 64},
+        ],
+    }
+    assert details._dependencies(outcome) == (
+        details.Dependency("a", "/x/a", sha["a"]),
+        details.Dependency("b", "/x/b", sha["b"], found=None, changed=True),
+        details.Dependency("c", "/x/c", sha["c"], found="f" * 64, changed=True),
+    )
+    facts = details._outcome(outcome)
+    assert not any(f.label.startswith("dependenc") for f in facts)
+
+
+def test_dependencies_open_only_when_one_changed():
+    from scut.tui.app import _dependencies
+
+    same = details.Dependency("a", "/x/a", "1" * 64)
+    assert _dependencies((same,)).collapsed
+    assert not _dependencies(
+        (same, details.Dependency("b", "/x/b", "2" * 64, changed=True))
+    ).collapsed
+
+
+def submitted_campaign(tmp_path: Path) -> Path:
+    """Run the sleeper, then record its tasks as Slurm would leave them:
+    ``submitted``, with only their ``outcome.json`` to say how they ended."""
+    tasks_path = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks_path, jobs=2)
+    data = json.loads(tasks_path.read_text())
+    for i, t in enumerate(data["tasks"]):
+        t["status"], t["slurm_job_id"] = "submitted", f"9_{i}"
+    tasks_path.write_text(json.dumps(data))
+    return tasks_path
+
+
+def states(app: ViewApp) -> list[str]:
+    table = app.query_one("#tasks", DataTable)
+    return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+
+
+def test_the_first_read_is_shown_as_it_goes_and_filled_in_place(tmp_path, monkeypatch):
+    tasks_path = submitted_campaign(tmp_path)
+    partials: list[Snapshot] = []
+    Poller(tasks_path, slurm=False).refresh(partials.append)
+    first = partials[0]
+    assert first.loading is not None
+
+    def check(app: ViewApp) -> None:
+        final = app.snapshot
+        assert final is not None
+        assert final.loading is None
+        app.snapshot = None  # as if the first read were still under way
+        app._partial_timer.resume()
+        app.show(first)
+        assert states(app) == ["reading"] * 4
+        summary = str(app.query_one("#summary", Static).render())
+        assert "reading outcome.json: 0 / 4" in summary
+        table = app.query_one("#tasks", DataTable)
+        table.move_cursor(row=2)
+        cleared = []
+        real_clear = table.clear
+
+        def counted_clear(**kw: bool) -> DataTable[Any]:
+            cleared.append(kw)
+            return real_clear(**kw)
+
+        monkeypatch.setattr(table, "clear", counted_clear)
+        app.show(final)
+        assert states(app) == [v.state for v in final.tasks]
+        assert "reading" not in states(app)
+        assert cleared == [], "filled in place, not cleared and refilled"
+        assert table.cursor_row == 2
+        # A partial arriving late never covers a complete snapshot.
+        app._partial = first
+        app._draw_partial()
+        assert app.snapshot is final
+
+    run_app(tasks_path, [], check)
+
+
+def test_no_second_read_while_one_is_under_way(tmp_path, monkeypatch):
+    tasks_path = build_sleeper(tmp_path)
+
+    def check(app: ViewApp) -> None:
+        reads = []
+        monkeypatch.setattr(app.poller, "refresh", lambda progress=None: reads.append(progress))
+        app._reading = True
+        app.refresh_snapshot()
+        app.action_refresh()
+        assert reads == []
+
+    run_app(tasks_path, [], check)

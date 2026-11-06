@@ -439,6 +439,13 @@ def test_watch_redraws_until_interrupted(tmp_path):
     assert sleeps == [60, 60]
 
 
+def test_view_without_textual_refuses_and_points_to_watch(tmp_path, monkeypatch, capsys):
+    tasks_path = build_sleeper(tmp_path)
+    monkeypatch.setitem(sys.modules, "scut.tui.app", None)
+    assert cli.main(["view", str(tasks_path)]) == 1
+    assert "status --watch" in capsys.readouterr().err
+
+
 def test_interval_has_a_floor():
     args = cli.build_argparser().parse_args(["status", "--watch", "--interval", "5"])
     assert cli._interval(args) == MIN_INTERVAL
