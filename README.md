@@ -275,6 +275,7 @@ experiments/
   latest -> 3
   3/
     tasks.json                     the whole campaign: every command, factor, status, job id
+    running.json                   while a local run goes: which tasks are in flight
     HALTED.json                    only while halted: which dependency changed, where, when
     halts/<time>.json              earlier halts, archived when the campaign resumed
     MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
@@ -286,8 +287,8 @@ experiments/
 
 `outcome.json` is each run's sentinel. The wrapper deletes it (and the declared products)
 when the run starts, and writes it last and atomically once the run has exited: exit code,
-forwarded signal, each product's size and sha256, `produced`, and the dependency hashes the
-run was checked against (or `halted`, or `dependency_changed`). A file left behind by a
+forwarded signal, the host, each product's size and sha256, `produced`, and the dependency
+hashes the run was checked against (or `halted`, or `dependency_changed`). A file left behind by a
 killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
 own. On Slurm, `scut submit` reads these back and moves finished tasks out of `submitted`.
 It also has four times, as integer microseconds since the Unix epoch: `started_at_us` (the

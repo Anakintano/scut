@@ -1,0 +1,391 @@
+"""The campaign snapshot behind ``status``, ``status --watch`` and ``view``.
+
+Slurm is never asked: ``squeue``/``sacct`` output is recorded text, fed to a
+fake runner that also counts the calls, since the load on a cluster's
+controller is one of the things under test.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_schedule import build_sleeper, tasks_of
+
+from scut import snapshot
+from scut.submit import local, slurm
+from scut.tui import MIN_INTERVAL, text
+
+NOW = datetime(2026, 10, 28, 14, 0, 0, tzinfo=timezone(timedelta(hours=1)))
+
+
+def task(tid: str, arm: str = "x", status: str = "pending", **extra) -> dict:
+    """A partial Task: what the snapshot reads of one."""
+    program = tid.partition("/")[0]
+    return {
+        "id": tid,
+        "program": program,
+        "factors": {"arm": arm},
+        "status": status,
+        "slurm_job_id": extra.pop("job", None),
+        "run_dir": extra.pop("run_dir", f"/nonexistent/{tid}"),
+        **extra,
+    }
+
+
+def data_of(*tasks: dict) -> Any:  # a partial TasksFile
+    return {"tasks": list(tasks)}
+
+
+def view(snap: snapshot.Snapshot, tid: str) -> snapshot.TaskView:
+    return next(v for v in snap.tasks if v.id == tid)
+
+
+SQUEUE = """\
+900_0|RUNNING|None|gpu-07|1:02:03
+900_1|PENDING|Priority||0:00
+900_2|PENDING|QOSMaxSubmitJobPerUserLimit||0:00
+555|RUNNING|None|cpu-01|10:00
+"""
+
+
+def test_parse_squeue_keeps_reasons_of_waiting_jobs_only():
+    rows = snapshot.parse_squeue(SQUEUE)
+    assert rows["900_0"] == snapshot.QueueRow("RUNNING", "", "gpu-07", "1:02:03")
+    assert rows["900_2"].reason == "QOSMaxSubmitJobPerUserLimit"
+    assert len(rows) == 4
+
+
+def test_parse_sacct_drops_steps():
+    text_ = "900_3|TIMEOUT|gpu-01|02:00:00|0:15\n900_3.batch|CANCELLED|gpu-01|02:00:00|0:15\n"
+    assert snapshot.parse_sacct(text_) == {
+        "900_3": snapshot.AcctRow("TIMEOUT", "gpu-01", "02:00:00", "0:15")
+    }
+
+
+@pytest.mark.parametrize(
+    ("state", "kind"),
+    [
+        ("TIMEOUT", "timeout"),
+        ("OUT_OF_MEMORY", "oom"),
+        ("NODE_FAIL", "node_fail"),
+        ("CANCELLED by 12345", "cancelled"),
+        ("COMPLETED", "unknown"),
+    ],
+)
+def test_missing_kind_from_sacct_state(state, kind):
+    assert snapshot.missing_kind(snapshot.AcctRow(state, "", "", "")) == kind
+
+
+def test_rows_with_r_count_as_the_quota_does(monkeypatch):
+    """One `squeue -r` row per job is what `current_submitted_count` adds up
+    from the compressed rows: the snapshot needs no second call for the quota."""
+    compressed = "900_0\n900_[1-4%2]\n555\n"
+    expanded = "\n".join(
+        f"{j}|PENDING|Priority||0:00" for j in ["900_0", *(f"900_{i}" for i in range(1, 5)), "555"]
+    )
+
+    def fake(argv, **_kw):
+        return subprocess.CompletedProcess(argv, 0, compressed, "")
+
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert slurm.current_submitted_count() == len(snapshot.parse_squeue(expanded))
+
+
+def test_effective_states_one_of_each():
+    data = data_of(
+        task("p/arm=x/s/a"),
+        task("p/arm=y/s/a", "y", interrupted=True, last_exit_code=-15),
+        task("p/arm=x/s/b", status="pending"),
+        task("p/arm=y/s/b", "y", "submitted", job="900_0"),
+        task("p/arm=x/s/c", status="submitted", job="900_1"),
+        task("p/arm=y/s/c", "y", "submitted", job="900_3"),
+        task("p/arm=x/s/d", status="submitted", job="900_4"),
+        task("p/arm=y/s/d", "y", "done", exit_code=0),
+        task("p/arm=x/s/e", status="failed", exit_code=2),
+        task("p/arm=y/s/e", "y", "submitted", job="900_5"),
+    )
+    snap = snapshot.compute(
+        data,
+        tasks_path="t.json",
+        outcomes={"p/arm=y/s/e": {"exit_code": -9, "signal": 9, "host": "gpu-02.x.org"}},
+        queue=snapshot.parse_squeue(SQUEUE),
+        acct={"900_3": snapshot.AcctRow("OUT_OF_MEMORY", "gpu-07", "00:10:00", "0:125")},
+        local_running={"p/arm=x/s/b": (NOW - timedelta(seconds=75)).isoformat()},
+        now=NOW,
+    )
+    got = {v.id: (v.state, v.detail) for v in snap.tasks}
+    assert got == {
+        "p/arm=x/s/a": ("pending", ""),
+        "p/arm=y/s/a": ("interrupted", "exit -15"),
+        "p/arm=x/s/b": ("running", "local"),
+        "p/arm=y/s/b": ("running", ""),
+        "p/arm=x/s/c": ("queued", "Priority"),
+        "p/arm=y/s/c": ("missing", "oom"),
+        "p/arm=x/s/d": ("missing", "unknown"),
+        "p/arm=y/s/d": ("done", ""),
+        "p/arm=x/s/e": ("failed", "exit 2"),
+        "p/arm=y/s/e": ("killed", "signal 9"),
+    }
+    assert view(snap, "p/arm=x/s/b").elapsed == "00:01:15"
+    assert view(snap, "p/arm=y/s/e").node == "gpu-02"
+    assert snap.missing == {"oom": 1, "unknown": 1}
+    # The task running locally is no longer in the backlog.
+    assert snap.backlog == snapshot.Backlog(not_submitted=2, quota=None, in_use=4)
+    assert snap.started
+
+
+def test_without_slurm_a_submitted_task_says_only_that():
+    snap = snapshot.compute(
+        data_of(task("p/arm=x/s/a", status="submitted", job="1_0")),
+        tasks_path="t.json",
+        outcomes={},
+        queue=None,
+    )
+    assert snap.tasks[0].state == "submitted"
+    assert snap.backlog is None
+
+
+def test_arm_progress_imbalance_and_colocation():
+    tasks = []
+    outcomes: dict[str, Any] = {}
+    for i in range(10):
+        for arm in ("x", "y"):
+            tid = f"p/arm={arm}/s/i{i}"
+            # arm x is all done; arm y only half
+            done = arm == "x" or i < 5
+            tasks.append(task(tid, arm, "done" if done else "pending", exit_code=0))
+            if done:
+                outcomes[tid] = {
+                    "exit_code": 0,
+                    "signal": None,
+                    "host": f"n{i % 3 if arm == 'x' else 0}",
+                }
+    snap = snapshot.compute(data_of(*tasks), tasks_path="t", outcomes=outcomes, queue=None)
+    assert [(a.arm, a.finished, a.total) for a in snap.arms] == [
+        ("p/arm=x", 10, 10),
+        ("p/arm=y", 5, 10),
+    ]
+    assert snap.imbalanced
+    assert text.behind(snap) == {"p/arm=y"}
+    # inputs 0..4 have both arms on a node; x ran on n{i%3}, y on n0: same for i=0, 3
+    assert snap.colocation == snapshot.Colocation(same=2, complete=5)
+    assert snap.inputs == 10
+
+
+class FakeSlurm:
+    """squeue/sacct/sacctmgr from recorded text; counts what was asked."""
+
+    def __init__(self, squeue: str = "", sacct: str = "") -> None:
+        self.squeue, self.sacct = squeue, sacct
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        out = {"squeue": self.squeue, "sacct": self.sacct, "sacctmgr": "\n1000\n"}[argv[0]]
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    def count(self, cmd: str) -> int:
+        return sum(1 for a in self.calls if a[0] == cmd)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def write_campaign(tmp_path: Path, tasks: list[dict]) -> Path:
+    path = tmp_path / "tasks.json"
+    path.write_text(json.dumps({"tasks": tasks}))
+    return path
+
+
+def test_poller_asks_squeue_once_per_refresh_and_never_too_often(tmp_path):
+    path = write_campaign(
+        tmp_path, [task(f"p/arm=x/s/i{i}", status="submitted", job=f"900_{i}") for i in range(50)]
+    )
+    rows = "\n".join(f"900_{i}|PENDING|Priority||0:00" for i in range(50))
+    fake, clock = FakeSlurm(squeue=rows), Clock()
+    poller = snapshot.Poller(path, slurm=True, runner=fake, monotonic=clock)
+    snaps = [poller.refresh() for _ in range(5)]
+    assert fake.count("squeue") == 1, "refreshing faster than the floor must reuse the answer"
+    assert snaps[-1].effective == {"queued": 50}
+    clock.t = MIN_INTERVAL
+    poller.refresh()
+    assert fake.count("squeue") == 2
+    assert fake.count("sacctmgr") == 1, "the quota is read once per session"
+    assert fake.count("sacct") == 0, "nothing is missing"
+
+
+def test_poller_asks_sacct_once_for_newly_missing_tasks(tmp_path):
+    tasks = [task(f"p/arm=x/s/i{i}", status="submitted", job=f"900_{i}") for i in range(20)]
+    path = write_campaign(tmp_path, tasks)
+    acct = "\n".join(f"900_{i}|TIMEOUT|gpu-01|02:00:00|0:15" for i in range(10))
+    # 10 are still queued; the other 10 have gone missing
+    queue = "\n".join(f"900_{i}|PENDING|Priority||0:00" for i in range(10, 20))
+    fake, clock = FakeSlurm(squeue=queue, sacct=acct), Clock()
+    poller = snapshot.Poller(path, slurm=True, runner=fake, monotonic=clock)
+    snap = poller.refresh()
+    assert fake.count("sacct") == 1, "one batched call, never one per task"
+    sacct_argv = next(a for a in fake.calls if a[0] == "sacct")
+    assert sacct_argv[2] == ",".join(sorted(f"900_{i}" for i in range(10)))
+    assert snap.missing == {"timeout": 10}
+
+    clock.t += MIN_INTERVAL
+    poller.refresh()
+    assert fake.count("sacct") == 1, "terminal rows are kept for the session"
+
+
+def test_poller_reads_a_settled_outcome_once(tmp_path, monkeypatch):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    path = write_campaign(
+        tmp_path, [task("p/arm=x/s/a", status="done", exit_code=0, run_dir=str(run_dir))]
+    )
+    (run_dir / "outcome.json").write_text(
+        json.dumps({"exit_code": 0, "signal": None, "host": "n1"})
+    )
+    reads = []
+    from scut import products
+
+    real = products.read_outcome
+
+    def counted(run_dir):
+        reads.append(run_dir)
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", counted)
+    poller = snapshot.Poller(path, slurm=False)
+    snaps = [poller.refresh() for _ in range(3)]
+    assert len(reads) == 1
+    assert snaps[-1].tasks[0].node == "n1"
+
+
+def test_a_task_ending_during_a_refresh_is_done_not_missing(tmp_path):
+    """The task ends between ``squeue`` and the read of its outcome: squeue no
+    longer lists it, and its ``outcome.json`` is there.  Read in the other
+    order, neither showed it and it was ``missing`` until the next refresh."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    path = write_campaign(
+        tmp_path, [task("p/arm=x/s/a", status="submitted", job="900_0", run_dir=str(run_dir))]
+    )
+
+    def ends_now(argv: list[str]) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "squeue":
+            (run_dir / "outcome.json").write_text(json.dumps({"exit_code": 0, "signal": None}))
+        return FakeSlurm()(argv)
+
+    snap = snapshot.Poller(path, slurm=True, runner=ends_now).refresh()
+    assert snap.tasks[0].state == "done"
+
+
+def partial_campaign(tmp_path: Path, n: int, monkeypatch) -> tuple[Path, Clock]:
+    """`n` submitted tasks whose outcomes are all there; each read takes 100 s
+    on the returned clock, so every read is followed by a partial snapshot."""
+    from scut import products
+
+    tasks = []
+    for i in range(n):
+        run_dir = tmp_path / f"run{i}"
+        run_dir.mkdir()
+        (run_dir / "outcome.json").write_text(json.dumps({"exit_code": 0, "signal": None}))
+        tasks.append(
+            task(f"p/arm=x/s/i{i}", status="submitted", job=f"9_{i}", run_dir=str(run_dir))
+        )
+    clock = Clock()
+    real = products.read_outcome
+
+    def slow(run_dir):
+        clock.t += 100
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", slow)
+    return write_campaign(tmp_path, tasks), clock
+
+
+def test_poller_reports_partial_snapshots_from_the_top(tmp_path, monkeypatch):
+    path, clock = partial_campaign(tmp_path, 4, monkeypatch)
+    partials: list[snapshot.Snapshot] = []
+    final = snapshot.Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    assert [p.loading for p in partials] == [snapshot.Loading(n, 4) for n in range(4)]
+    for n, p in enumerate(partials):
+        assert [v.state for v in p.tasks] == ["done"] * n + ["reading"] * (4 - n)
+    assert final.loading is None
+    assert final.effective == {"done": 4}
+
+
+def test_poller_spaces_partial_snapshots_out(tmp_path, monkeypatch):
+    path, clock = partial_campaign(tmp_path, 4, monkeypatch)
+    real = snapshot.compute
+
+    def slow_compute(*args, **kwargs):
+        clock.t += 50  # a partial snapshot costs half a read
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(snapshot, "compute", slow_compute)
+    partials: list[snapshot.Snapshot] = []
+    snapshot.Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    # After the one at 1 read, the next is due 9 x 50 s later: not before the end.
+    assert [p.loading.read for p in partials if p.loading] == [0, 1]
+
+
+def test_poller_without_progress_reports_nothing_partial(tmp_path, monkeypatch):
+    path, clock = partial_campaign(tmp_path, 3, monkeypatch)
+    snap = snapshot.Poller(path, slurm=False, monotonic=clock).refresh()
+    assert snap.loading is None
+    assert snap.effective == {"done": 3}
+
+
+def test_summary_of_a_partial_snapshot_is_its_progress_only(tmp_path, monkeypatch):
+    path, clock = partial_campaign(tmp_path, 4, monkeypatch)
+    partials: list[snapshot.Snapshot] = []
+    snapshot.Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    lines = text.summary(partials[2])
+    assert lines[0].startswith("4 tasks")
+    assert lines[1].startswith("reading outcome.json: 2 / 4 ")
+    assert "50%" in lines[1]
+    assert len(lines) == 2, "no counts and no arms over half the outcomes"
+
+
+def test_poller_unavailable_slurm_is_said_not_hidden(tmp_path):
+    path = write_campaign(tmp_path, [task("p/arm=x/s/a", status="submitted", job="1_0")])
+
+    def broken(argv):
+        raise FileNotFoundError(argv[0])
+
+    snap = snapshot.Poller(path, slurm=True, runner=broken).refresh()
+    assert snap.slurm.startswith("unavailable")
+    assert snap.tasks[0].state == "submitted"
+    assert "Slurm: unavailable" in text.backlog_line(snap)
+
+
+def test_read_running_ignores_a_dead_run(tmp_path):
+    path = tmp_path / "tasks.json"
+    rec = {"pid": os.getpid(), "host": socket.gethostname(), "running": {"a": "t"}}
+    local.running_path(path).write_text(json.dumps(rec))
+    assert snapshot.read_running(path) == {"a": "t"}
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    local.running_path(path).write_text(json.dumps({**rec, "pid": dead.pid}))
+    assert snapshot.read_running(path) == {}
+
+
+def test_a_local_run_leaves_no_running_file(tmp_path):
+    tasks_path = build_sleeper(tmp_path, seconds=0.2)
+    local.run_local(tasks_path, jobs=2)
+    assert not local.running_path(tasks_path).exists()
+    assert {t["status"] for t in tasks_of(tasks_path)} == {"done", "failed"}
+    # The wrapper now says where and when it ran.
+    snap = snapshot.Poller(tasks_path, slurm=False).refresh()
+    assert all(v.node and v.elapsed for v in snap.tasks)

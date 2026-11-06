@@ -98,6 +98,8 @@ src/scut/
   host.py            Slurm machine or not, and what that allows
   products.py        declared products: `produced`, `scut collect`
   nodes.py           which node ran what, from sacct
+  snapshot.py        a campaign as it stands now: tasks.json + outcomes + squeue/sacct, bounded load
+  tui/               showing a campaign to people: status --watch (text.py)
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt
   events.py          emit_event, for experiment programs to import
