@@ -99,7 +99,8 @@ src/scut/
   products.py        declared products: `produced`, `scut collect`
   nodes.py           which node ran what, from sacct
   snapshot.py        a campaign as it stands now: tasks.json + outcomes + squeue/sacct, bounded load
-  tui/               showing a campaign to people: status --watch (text.py)
+  tui/               showing a campaign to people: status --watch (text.py); details.py holds
+                     what a viewer shows of one task, as plain functions
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt
   events.py          emit_event, for experiment programs to import
