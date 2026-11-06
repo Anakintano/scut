@@ -431,10 +431,12 @@ def _facts(alert: Alert) -> list[str]:
     if alert.campaign:
         lines.append(f"campaign: {alert.campaign.tasks_path}")
     for key, value in alert.detail.items():
-        shown = (
-            ", ".join(f"{k}={v}" for k, v in value.items()) if isinstance(value, dict) else value
-        )
-        lines.append(f"{key}: {shown}")
+        if isinstance(value, dict):
+            lines.append(f"{key}: " + ", ".join(f"{k}={v}" for k, v in value.items()))
+        elif isinstance(value, list):
+            lines += [f"{key}:", *(f"  {v}" for v in value)]
+        else:
+            lines.append(f"{key}: {value}")
     return lines
 
 

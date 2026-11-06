@@ -28,6 +28,9 @@ quietly corrupting a comparison:
 * **Each array is named after its campaign and its range of tasks**, and mails
   on failure (or always) when the user's alerts.toml asks for it: Slurm's job
   mail is the push that needs no network on the nodes.
+* **The last task of an array, and of the campaign, says so from the node**
+  (`run_one`, `scut.tally`): ``array.finished`` and ``campaign.finished``
+  alerts, which the user's ``[mail]`` channel sends at once.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
@@ -38,6 +41,7 @@ quietly corrupting a comparison:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import fields
 from pathlib import Path
@@ -46,7 +50,7 @@ from loguru import logger
 
 from scut import alerts, halt
 from scut.config import Refusal, ScutError
-from scut.model import ResourceLimits, SlurmSpec, TasksFile, WrapperInvocation
+from scut.model import ResourceLimits, SlurmSpec, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
 from scut.wrap import HALT_EXIT
@@ -170,26 +174,27 @@ class CampaignHaltedError(Exception):
 
 
 def run_one(
-    argv: list[str],
-    run_dir: str,
-    scut_sha256: str | None = None,
-    tasks_path: str | None = None,
-    task_id: str | None = None,
+    argv: list[str], run_dir: str, ref: TaskRef | None = None, scut_sha256: str | None = None
 ) -> int:
     """Executed on the compute node.  Must stay picklable and dependency-light.
 
-    First, the scut the node imported must be the one that submitted
-    (`halt.scut_fingerprint`); otherwise the campaign halts and the wrapper is
-    not started.  The extra arguments are plain strings, not a dataclass: a
+    With `ref` and `scut_sha256`, the scut the node imported must first be the
+    one that submitted (`halt.scut_fingerprint`); otherwise the campaign halts
+    and the wrapper is not started.  Both are plain values, not dataclasses: a
     class would have to exist under the same name in whatever scut the node
-    imports, days later, for the job to unpickle at all.  A job queued by an
-    older scut passes none of them, and is not checked.
+    imports, days later, for the job to unpickle at all.  Both have defaults
+    because jobs queued by an older scut are unpickled and called by this one;
+    those are not checked, and do not report their end.
 
-    Raises `RunFailedError` on any other nonzero exit, after the wrapper has
-    finished and written its ``outcome.json``, which stays the record of what
-    happened.
+    A halted run raises `CampaignHaltedError` and takes no tally tickets: its
+    task goes back to ``pending`` and runs again.  Any other run reports its
+    end (`report_end`), so the last task of an array, or of the campaign, can
+    say so, and then raises `RunFailedError` on a nonzero exit.  The wrapper
+    has finished and written its ``outcome.json`` by then, which stays the
+    record of what happened.
     """
-    tasks = Path(tasks_path) if tasks_path is not None else None
+    tasks = Path(ref["tasks_path"]) if ref is not None else None
+    task_id = ref["task_id"] if ref is not None else None
     if tasks is not None and scut_sha256 is not None:
         found = halt.scut_fingerprint()
         if found != scut_sha256:
@@ -200,6 +205,8 @@ def run_one(
     if tasks is not None and code == HALT_EXIT and halt.halted_outcome(read_outcome(run_dir)):
         _alert_halt(tasks, run_dir)
         raise CampaignHaltedError(f"the campaign is halted: {halt.path(tasks)}")
+    if ref is not None:
+        report_end(ref, run_dir, code)
     if code != 0:
         raise RunFailedError(code)
     return code
@@ -211,6 +218,52 @@ def _alert_halt(tasks_path: Path, run_dir: str) -> None:
     record = halt.read(tasks_path)
     if record is not None and record.run_dir == Path(run_dir):
         alerts.campaign_halted(tasks_path, record)
+
+
+def report_end(ref: TaskRef, run_dir: str, code: int) -> None:
+    """Take this run's tickets (`scut.tally`); the last of an array or campaign alerts.
+
+    Under ``<version_dir>/finished/``: ``arrays/<array job id>/`` has one
+    ticket per task of this array, ``tasks/<position>`` marks a task that has
+    finished at least once, and ``campaign/`` has one ticket per task's first
+    finish, so a task that runs again is not counted twice.  Never raises:
+    alerting must not fail a run that has already happened.
+    """
+    import socket
+
+    from scut import tally
+
+    tasks_path = Path(ref["tasks_path"])
+    finished = tasks_path.parent / "finished"
+    record = {
+        "position": ref["position"],
+        "exit_code": code,
+        "host": socket.gethostname(),
+        "run_dir": run_dir,
+    }
+    try:
+        array_id = os.environ.get("SLURM_ARRAY_JOB_ID")
+        size = int(os.environ.get("SLURM_ARRAY_TASK_COUNT") or 0)
+        if array_id and size:
+            arrays = finished / "arrays" / array_id
+            if tally.take_ticket(arrays, record) == size:
+                records = tally.read_tickets(arrays, size)
+                alerts.array_finished(tasks_path, array_id, records, ref["total"])
+        first_finish = tally.claim(finished / "tasks" / str(ref["position"]))
+        if first_finish and tally.take_ticket(finished / "campaign", record) == ref["total"]:
+            _campaign_finished_here(tasks_path)
+    except Exception as e:  # the run's result is safe; only the report of it is lost
+        logger.warning(f"could not report the end of {run_dir}: {e!r}")
+
+
+def _campaign_finished_here(tasks_path: Path) -> None:
+    """The last task's view of the campaign: settled in memory from the runs'
+    ``outcome.json``, as ``scut submit`` would, but never written back (only
+    ``submit`` holds the lock).  Emits the same alert ``submit`` would, so the
+    two converge on one."""
+    data: TasksFile = json.loads(tasks_path.read_text())
+    reconcile(data)
+    alerts.campaign_finished(data, tasks_path)
 
 
 def array_name(experiment_name: str, tasks_path: Path, first: int, last: int, total: int) -> str:
@@ -328,9 +381,13 @@ def _submit(tasks_path: Path, *, limit: int | None = None, no_alerts: bool = Fal
                         run_one,
                         task_argv(t, wrapper, checks),
                         t["run_dir"],
+                        TaskRef(
+                            tasks_path=campaign,
+                            task_id=t["id"],
+                            position=position[t["id"]],
+                            total=len(tasks),
+                        ),
                         scut_sha256,
-                        campaign,
-                        t["id"],
                     )
                     for t in chunk
                 ]

@@ -119,6 +119,12 @@ def _schedule_interrupted(d: dict[str, Any]) -> str:
     return f"timed run interrupted ({d.get('stop_reason')}), {d.get('pending_left', '?')} pending"
 
 
+def _array_finished(d: dict[str, Any]) -> str:
+    span = d.get("span")
+    where = f"tasks {span[0]}-{span[1]} of {d.get('total', '?')}" if span else "an array"
+    return f"{where} finished, {d.get('failed', '?')} failed"
+
+
 @dataclass(frozen=True, slots=True)
 class Kind:
     """One row of `CATALOGUE`."""
@@ -139,6 +145,12 @@ CATALOGUE: dict[str, Kind] = {
         severity=Severity.INFO,
         what=_campaign_finished,
         means="nothing is `pending` or `submitted` any more",
+    ),
+    "array.finished": Kind(
+        severity=Severity.INFO,
+        what=_array_finished,
+        means="every task of one Slurm array has finished; `detail` counts failures "
+        "per node (`failed_by_host`)",
     ),
     "campaign.halted": Kind(
         severity=Severity.ERROR,
@@ -624,3 +636,44 @@ def banner() -> list[str]:
     if news:
         ack([a.id for a in news])
     return lines
+
+
+def array_finished(
+    tasks_path: Path, array_job_id: str, records: list[dict[str, Any] | None], total: int
+) -> Alert | None:
+    """``array.finished``, from the records of the array's tasks (`scut.tally`).
+
+    Emitted on the node, by the array's last task, so it can be mailed at once.
+    The failures are grouped by host: a node that fails everything sent to it
+    shows up here, in the mail, rather than in the analysis weeks later.
+    """
+    from .tally import failures_by_host
+
+    known = [r for r in records if r is not None]
+    failed = [r for r in known if r.get("exit_code") != 0]
+    positions = [int(r["position"]) for r in known]
+    detail: dict[str, Any] = {
+        "array_job_id": array_job_id,
+        "tasks": len(records),
+        "failed": len(failed),
+        "total": total,
+    }
+    if positions:
+        detail["span"] = [min(positions), max(positions)]
+    if failed:
+        detail["failed_by_host"] = failures_by_host(known)
+        detail["failed_run_dirs"] = [r.get("run_dir") for r in failed[:20]]
+    if len(known) < len(records):
+        detail["unreadable"] = len(records) - len(known)
+    detail["look"] = f"scut status {tasks_path}; scut nodes {tasks_path}"
+    try:
+        campaign: CampaignRef | None = campaign_ref(tasks_path)
+    except (OSError, json.JSONDecodeError, KeyError):
+        campaign = None
+    return emit(
+        "array.finished",
+        key=f"array.finished:{tasks_path.resolve()}:{array_job_id}",
+        detail=detail,
+        campaign=campaign,
+        severity=Severity.WARNING if failed or len(known) < len(records) else Severity.INFO,
+    )
