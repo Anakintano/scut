@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from test_schedule import build_sleeper, tasks_of
 
-from scut import snapshot
+from scut import cli, snapshot
 from scut.submit import local, slurm
 from scut.tui import MIN_INTERVAL, text
 
@@ -389,3 +389,69 @@ def test_a_local_run_leaves_no_running_file(tmp_path):
     # The wrapper now says where and when it ran.
     snap = snapshot.Poller(tasks_path, slurm=False).refresh()
     assert all(v.node and v.elapsed for v in snap.tasks)
+
+
+def test_status_json_keeps_its_keys_and_adds_the_snapshot(tmp_path, capsys):
+    tasks_path = build_sleeper(tmp_path)
+    capsys.readouterr()
+    assert cli.main(["status", str(tasks_path), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert list(out)[:4] == ["tasks_path", "total", "counts", "produced"]
+    assert out["counts"] == {"pending": 4}
+    assert out["effective"] == {"pending": 4}
+    assert [a["arm"] for a in out["arms"]] == ["sleep/arm=x", "sleep/arm=y"]
+    assert out["slurm"] == "off"
+
+
+def test_status_watch_needs_no_textual(tmp_path):
+    """`--watch` is the fallback for installs without the tui extra; and plain
+    commands must not import Textual at all (startup time)."""
+    tasks_path = build_sleeper(tmp_path)
+    code = (
+        "import sys\n"
+        "from scut.snapshot import Poller\n"
+        "from scut.tui import text\n"
+        "from scut import cli\n"
+        f"p = Poller(__import__('pathlib').Path({str(tasks_path)!r}), slurm=False)\n"
+        "text.watch(p, 60, out=sys.stdout, clear=False, rounds=1)\n"
+        "cli.build_argparser()\n"
+        "assert 'textual' not in sys.modules, 'textual imported'\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "pending 4" in done.stdout
+
+
+def test_watch_redraws_until_interrupted(tmp_path):
+    import io
+
+    path = write_campaign(tmp_path, [task("p/arm=x/s/a")])
+    out = io.StringIO()
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise KeyboardInterrupt
+
+    assert text.watch(snapshot.Poller(path, slurm=False), 60, out=out, clear=True, sleep=sleep) == 0
+    assert out.getvalue().count(text.CLEAR) == 2
+    assert sleeps == [60, 60]
+
+
+def test_interval_has_a_floor():
+    args = cli.build_argparser().parse_args(["status", "--watch", "--interval", "5"])
+    assert cli._interval(args) == MIN_INTERVAL
+
+
+def test_help_imports_neither_the_snapshot_nor_textual():
+    """`scut --help` must not get slower for the viewer: both load only when used."""
+    code = (
+        "import sys\n"
+        "from scut import cli\n"
+        "cli.build_argparser()\n"
+        "loaded = [m for m in ('scut.snapshot', 'textual') if m in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr

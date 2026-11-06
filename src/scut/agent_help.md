@@ -261,6 +261,17 @@ during its run is also flagged `dependency_changed: true` in `tasks.json`.
   one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+- `scut status --json` also says what is happening now, next to the recorded `counts`
+  (which keep their meaning): `effective` counts tasks as `pending`, `interrupted`,
+  `queued`, `running`, `done`, `failed`, `killed` or `missing` (`submitted` if Slurm was not
+  asked). **`missing`** is submitted, gone from the queue, with no outcome: Slurm killed it
+  (`missing` counts the kinds: `timeout`, `oom`, `node_fail`, `cancelled`, `unknown`).
+  Report missing tasks to the user; scut cannot requeue them yet. `arms` gives each arm's
+  counts, and `arm_imbalance` is true when their completion differs by more than 10
+  points. `backlog` (`not_submitted`, `quota`, `in_use`, `free`) says whether another
+  `scut submit` would submit anything. On a Slurm machine this asks `squeue` and `sacct`
+  once each; `--no-slurm` skips them. Do not poll it in a tight loop: once a few minutes
+  is plenty, and never `--watch` (that is for people).
 - On Slurm, each job array is named `<experiment>-v<version>:<first>-<last>/<total>`: which
   campaign, and which 1-based range of its tasks. `squeue` and `sacct` show that name, and
   so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`

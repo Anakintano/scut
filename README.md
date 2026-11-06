@@ -13,7 +13,7 @@ uv tool install git+ssh://<host>/scut
 scut build sweep.toml -Dhere=$PWD    # -> experiments/1/tasks.json, and latest -> 1
 scut plan                            # 12 tasks; here is exactly what task 1 will run
 scut submit                          # into the queue, within quota
-scut status                          # how far along
+scut status                          # how far along (--watch to keep looking)
 scut nodes                           # which node ran what, recovered from sacct
 ```
 
@@ -737,6 +737,21 @@ mail = "failures"        # an array mails if any of its tasks failed; "all": als
   `format` and `emoji` do not apply to them.
 - There is no `mail_user`: DelftBlue refuses `--mail-user` and always mails your TU Delft
   address.
+
+## Watching a campaign
+
+`scut status` counts what `tasks.json` records, and below it what is happening *now*: a task
+that is `submitted` there is `queued` (with Slurm's reason), `running` (with its node), or
+`missing`, killed by Slurm before its wrapper could write an outcome. `sacct` says why:
+`timeout`, `oom`, `node_fail`, `cancelled`, or `unknown` once accounting has forgotten it.
+Under the counts, each arm's progress: arms that drift apart (more than 10 points of
+completion) are the confound the task order exists to prevent, so they are flagged. And the
+backlog: how many tasks are not submitted yet, and how much of the quota is free for the
+next `scut submit`.
+
+`scut status --watch` redraws that every minute (`--interval`, at least 30 s), until Ctrl-C.
+It asks `squeue` once per refresh and `sacct` only about tasks that have newly gone
+missing; `--no-slurm` asks neither.
 
 ## Status
 
