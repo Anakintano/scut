@@ -450,6 +450,25 @@ def cmd_alerts_ack(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_alerts_test(args: argparse.Namespace) -> int:
+    from scut import notify
+
+    cfg = notify.load()
+    if cfg is None or not any(True for _ in notify.channels(cfg)):
+        raise Refusal(
+            f"no push channels: {notify.config_path()} does not exist or sets up none",
+            "write it as the README's section on alerts shows; without it, alerts are only "
+            "shown by the banner",
+        )
+    results = notify.try_all(cfg)
+    if args.json:
+        print(json.dumps({"channels": results}, indent=2))
+    else:
+        for name, result in results.items():
+            print(f"{name:<12s} {result}")
+    return 0 if all(r == "ok" for r in results.values()) else 1
+
+
 def cmd_alerts_show(args: argparse.Namespace) -> int:
     from scut import alerts
 
@@ -713,6 +732,9 @@ def _add_alerts_parser(sub: Subcommands) -> None:
     ack.add_argument("--all", dest="ack_all", action="store_true", help="every unacknowledged one")
     ack.add_argument("--json", action="store_true")
     ack.set_defaults(func=cmd_alerts_ack)
+    test = als.add_parser("test", help="push a test alert to every channel in alerts.toml")
+    test.add_argument("--json", action="store_true")
+    test.set_defaults(func=cmd_alerts_test)
     show = als.add_parser("show", help="one alert in full, with what its kind means")
     show.add_argument("id", metavar="ID", help="an alert id, or a unique prefix")
     show.add_argument("--json", action="store_true")
@@ -843,7 +865,7 @@ def _check_host(args: argparse.Namespace) -> None:
         host.require_slurm("`scut nodes`", local_alternative="pass `--sacct-file`")
 
 
-_ALERTS_VERBS = (cmd_alerts, cmd_alerts_ack, cmd_alerts_show, cmd_alerts_kinds)
+_ALERTS_VERBS = (cmd_alerts, cmd_alerts_ack, cmd_alerts_show, cmd_alerts_kinds, cmd_alerts_test)
 
 
 def _banner(args: argparse.Namespace) -> None:

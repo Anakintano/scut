@@ -89,6 +89,7 @@ src/scut/
   dependencies.py    [dependency.*]: fingerprinted at build, checked before anything runs
   halt.py            HALTED.json: what each run checks, the scut fingerprint, resuming
   alerts.py          the per-user alert store, the catalogue, the banner
+  notify.py          ~/.config/scut/alerts.toml and pushing: desktop, mail, webhook, command
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
   submit/common.py   the tasks.json lock, atomic persist, starting one wrapper

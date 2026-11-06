@@ -3,9 +3,9 @@
 An alert is one JSON file in a per-user store, ``$XDG_STATE_HOME/scut/alerts/``
 (by default ``~/.local/state/scut/alerts/``).  The store works like an outbox:
 emitting an alert only records it, and showing or pushing it is a separate
-step, done by whichever process can (the banner of any later scut command, for
-now).  On a cluster the home directory is shared by the login and compute
-nodes, so a node can emit too.
+step, done by whichever process can: the emitting one, if it has a channel, and
+the banner of any later scut command.  On a cluster the home directory is
+shared by the login and compute nodes, so a node can emit too.
 
 Design choices worth knowing about:
 
@@ -20,6 +20,9 @@ Design choices worth knowing about:
   unwritable store is a logged warning; the run or command goes on.
 * Acknowledged alerts older than `PRUNE_AFTER` are removed whenever the store
   is written, so it does not grow without bound.
+* **Pushing is `scut.notify`'s.**  A new alert is pushed at once by the process
+  that emitted it, to the channels in the user's ``alerts.toml``; a push that
+  failed is retried by the banner of later commands.
 
 ``wrap.py`` does not emit: it is stdlib-only.  It writes its campaign files,
 and scut code turns those into alerts.
@@ -43,13 +46,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from . import clock
-from .config import Refusal
+from .config import Refusal, ScutError
 from .model import HaltRecord, TasksFile
+
+if TYPE_CHECKING:
+    from .notify import AlertsConfig
 
 PRUNE_AFTER = timedelta(days=90)
 SUBJECT_MAX = 100
@@ -175,6 +181,17 @@ CATALOGUE: dict[str, Kind] = {
 
 
 @dataclass(frozen=True, slots=True)
+class DeliveryFailure:
+    """Why an alert has not reached a channel yet; see `notify.deliver`."""
+
+    first: str
+    last: str
+    error: str
+    #: Set once retrying stopped (`notify.GIVE_UP_AFTER` after the alert).
+    gave_up: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Alert:
     """One alert in the per-user store (``<store_dir>/<id>.json``)."""
 
@@ -192,6 +209,10 @@ class Alert:
     detail: dict[str, Any]
     campaign: CampaignRef | None = None
     acked_at: str | None = None
+    #: Channel name -> when it was pushed there (see `scut.notify`).
+    delivered: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: Channel name -> what went wrong pushing it there, until it is delivered.
+    failed_deliveries: dict[str, DeliveryFailure] = dataclasses.field(default_factory=dict)
     #: Fields this scut does not know, kept so that acknowledging an alert a
     #: newer scut wrote does not drop them: the store outlives scut versions.
     unknown: dict[str, Any] = dataclasses.field(default_factory=dict)
@@ -235,6 +256,12 @@ class Alert:
             out["campaign"] = dataclasses.asdict(self.campaign)
         if self.acked_at:
             out["acked_at"] = self.acked_at
+        if self.delivered:
+            out["delivered"] = self.delivered
+        if self.failed_deliveries:
+            out["failed_deliveries"] = {
+                name: dataclasses.asdict(f) for name, f in self.failed_deliveries.items()
+            }
         return out
 
     @classmethod
@@ -253,6 +280,11 @@ class Alert:
             detail=record["detail"],
             campaign=CampaignRef(**campaign) if campaign else None,
             acked_at=record.get("acked_at"),
+            delivered=record.get("delivered", {}),
+            failed_deliveries={
+                name: DeliveryFailure(**f)
+                for name, f in record.get("failed_deliveries", {}).items()
+            },
             unknown={k: v for k, v in record.items() if k not in known},
         )
 
@@ -309,7 +341,75 @@ def emit(
         logger.warning(f"could not record the alert {alert.subject!r} in {store_dir()}: {e}")
         return None
     logger.debug(f"alert {alert.id[:12]} {kind}: {alert.subject}")
-    return alert
+    return _push(alert)
+
+
+def _config() -> AlertsConfig | None:
+    """The push config, or None without one; a broken one is a warning, here."""
+    from . import notify
+
+    try:
+        return notify.load()
+    except ScutError as e:
+        logger.warning(f"alerts are not pushed: {e}")
+        return None
+
+
+def _push(alert: Alert) -> Alert:
+    """Deliver a new alert to the configured channels at once (see `scut.notify`).
+
+    -> the alert as it now stands, with its delivery record."""
+    from . import notify
+
+    cfg = _config()
+    if cfg is None:
+        return alert
+    updated = notify.deliver(alert, cfg)
+    if updated is None:
+        return alert
+    _save_delivery(updated)
+    return updated
+
+
+def _save_delivery(alert: Alert) -> None:
+    try:
+        rewrite(alert)
+    except OSError as e:  # the push happened; only its record is lost
+        logger.warning(f"could not record the delivery of alert {alert.id[:12]}: {e}")
+
+
+def retry_pushes(current: datetime | None = None) -> None:
+    """Retry pushes that failed, for unacknowledged alerts younger than
+    `notify.GIVE_UP_AFTER`; mark older ones as given up."""
+    from . import host, notify
+
+    cfg = _config()
+    if cfg is None:
+        return
+    if cfg.desktop and host.has_slurm():
+        _say_once(
+            "desktop-on-slurm",
+            f"{notify.config_path()} sets up [desktop], but this machine has Slurm: there "
+            f"is no desktop session on a login node; use [mail] here",
+        )
+    current = current or clock.now()
+    for a in unacknowledged():
+        if current - datetime.fromisoformat(a.at) >= notify.GIVE_UP_AFTER:
+            updated = notify.give_up_if_due(a, current)
+        else:
+            updated = notify.deliver(a, cfg, current=current, retrying=True)
+        if updated is not None:
+            _save_delivery(updated)
+
+
+def _say_once(name: str, message: str) -> None:
+    """A warning that is logged once per user, remembered by a file in the state dir."""
+    marker = store_dir().parent / f"said-{name}"
+    if marker.exists():
+        return
+    logger.warning(message)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
 
 
 def _create(alert: Alert) -> bool:
@@ -514,6 +614,7 @@ def banner() -> list[str]:
     ``info`` (a campaign that finished cleanly) is news once, then done.
     """
     check_schedules()
+    retry_pushes()
     pending = unacknowledged()
     news = [a for a in pending if a.severity <= Severity.INFO]
     serious = [a for a in pending if a.severity >= Severity.WARNING]
