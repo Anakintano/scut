@@ -261,6 +261,12 @@ during its run is also flagged `dependency_changed: true` in `tasks.json`.
   one changes the tasks.
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+- On Slurm, each job array is named `<experiment>-v<version>:<first>-<last>/<total>`: which
+  campaign, and which 1-based range of its tasks. `squeue` and `sacct` show that name, and
+  so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`
+  in `sacct`.
+- An `array.finished` alert whose `failed_by_host` piles up on one node points at a broken
+  node, not a flaky program: report the node to the user.
 
 ## Alerts
 
@@ -275,12 +281,31 @@ scut records what happened while nobody was watching as alerts, in a per-user st
 - Acknowledge (`scut alerts ack ID --json`) only alerts you have reported to the user, or
   that they told you to clear. Never `--all` on your own: other campaigns' alerts are in
   the same store.
+- Pushing alerts (desktop, mail, webhooks, a command) is set up in
+  `~/.config/scut/alerts.toml`. **Everything under `~/.config/scut` is the user's, and
+  holds secrets** (webhook URLs, in the file or in the `url_file`s it names). Do not read,
+  print, create or edit anything there, even when asked to debug alerts: ask the user what
+  it sets up, and suggest changes for them to make. After they change it,
+  `scut alerts test --json` checks every channel (`channels`) and says what else to fix
+  (`advice`); it pushes a test alert, so run it only when they ask.
+- If `scut agent-help` ends with **"Tell the user, before anything else"** (`tell_the_user`
+  with `--json`), relay it to the user first. It recommends settings that stop you reading
+  `~/.config/scut`; never add them yourself. A harness other than Claude Code gets no such
+  note: if yours can deny you a directory, recommend that the user deny `~/.config/scut`.
 - `scut alerts show ID --json` gives one alert in full, with `means`, what its kind means.
   `scut alerts kinds --json` gives the table below.
+- **Mute a campaign nobody needs to hear about**: a smoke test, or a throwaway run you
+  start on your own (overnight, say). `scut alerts mute [TASKS_PATH] --json` before you
+  submit it; its alerts are then recorded (`"muted": true`, still in `scut alerts`) but
+  pushed on no channel, not shown in the banner, and Slurm sends no job mail for its
+  arrays. It works the same locally and on Slurm, and `scut status --json` says
+  `"muted"`. Never mute a campaign the user started, or unmute one, without asking;
+  `scut alerts unmute` affects only alerts emitted after it.
 
 | kind                   | severity  | means |
 | ---------------------- | --------- | ----- |
 | `campaign.finished`    | `info`, or `warning` if a task failed or was not produced | nothing is `pending` or `submitted` any more |
+| `array.finished`       | `info`, or `warning` if a task failed | every task of one Slurm array has finished; `detail` counts failures per node (`failed_by_host`) |
 | `campaign.halted`      | `error`   | a dependency changed under a running campaign |
 | `schedule.done`        | `info`    | a timed local run finished cleanly |
 | `schedule.failed`      | `error`   | a timed local run ran and tasks failed, or it refused to start (see its `detail.error`) |
