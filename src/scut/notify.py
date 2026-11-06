@@ -75,7 +75,7 @@ from typing import Any, Literal
 from loguru import logger
 
 from . import clock
-from .alerts import Alert, DeliveryFailure, Severity
+from .alerts import Alert, DeliveryFailure, Severity, UnknownDetail
 from .config import ScutError
 
 DEFAULT_SEVERITY = Severity.WARNING
@@ -402,7 +402,8 @@ def channels(cfg: AlertsConfig) -> Iterator[tuple[str, Channel]]:
 
 
 def body(alert: Alert) -> str:
-    """A few plain lines: what, where, and how to look and to clear it."""
+    """A few plain lines: what, where, what the kind's detail says (its
+    `lines`), and how to look and to clear it."""
     return "\n".join([_noticed(alert), *_facts(alert), _ack(alert)])
 
 
@@ -430,14 +431,7 @@ def _facts(alert: Alert) -> list[str]:
     lines = []
     if alert.campaign:
         lines.append(f"campaign: {alert.campaign.tasks_path}")
-    for key, value in alert.detail.items():
-        if isinstance(value, dict):
-            lines.append(f"{key}: " + ", ".join(f"{k}={v}" for k, v in value.items()))
-        elif isinstance(value, list):
-            lines += [f"{key}:", *(f"  {v}" for v in value)]
-        else:
-            lines.append(f"{key}: {value}")
-    return lines
+    return lines + alert.detail.lines()
 
 
 def _ack(alert: Alert) -> str:
@@ -581,7 +575,7 @@ def try_all(cfg: AlertsConfig) -> dict[str, str]:
         severity=Severity.INFO,
         at=clock.iso(clock.now()),
         host=os.uname().nodename,
-        detail={"note": "if you can read this, this channel works"},
+        detail=UnknownDetail({"note": "if you can read this, this channel works"}),
         unknown={"subject": "scut: a test alert (scut alerts test)"},
     )
     out = {}
