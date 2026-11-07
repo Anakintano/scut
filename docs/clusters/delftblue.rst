@@ -79,7 +79,9 @@ Maximum wall time
    (`DB slurm`_, `DB accounts`_).
 
 ``MaxArraySize``
-   Not stated. ``scut doctor`` shows it, and scut caps its arrays at it.
+   1001, Slurm's default, and no ``max_array_tasks`` (``scontrol show
+   config``; Konstantin, 2026-11-07): scut's default of 1000 tasks per array
+   fits.
 
 Software
 ========
@@ -124,6 +126,13 @@ Slurm mail
 
 Compute-node network
    None (measured, issue #10, 2026-10-27).
+
+Scheduler
+   ``SchedulerParameters`` include ``bf_max_job_user=50``: backfill considers
+   at most 50 of a user's jobs per pass (``scontrol show config``;
+   Konstantin, 2026-11-07). Konstantin has not seen more than about 50 tasks
+   of his run at once, below the association's 64; **unconfirmed** whether
+   this is why.
 
 Accounting tools
    ``sacct``.

@@ -17,7 +17,7 @@ import pytest
 from loguru import logger
 from test_toolchain import MINIMAL_CONFIG
 
-from scut import alerts, cli
+from scut import alerts, cli, limits
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec
 from scut.submit import slurm
@@ -171,7 +171,7 @@ def _recording_submitit(monkeypatch, *, fake_quota: bool = True) -> dict:
     if fake_quota:
         monkeypatch.setattr(slurm, "get_submit_quota", lambda *_a, **_k: 100)
         monkeypatch.setattr(slurm, "current_submitted_count", lambda: 0)
-        monkeypatch.setattr(slurm, "array_cap", lambda: slurm.CHUNK)
+        monkeypatch.setattr(slurm, "cluster_config", lambda: "")
     return params
 
 
@@ -294,9 +294,56 @@ def test_arrays_are_capped_at_max_array_size(tmp_path, monkeypatch):
     assert params["batches"] == [4, 4, 2]
 
 
-def test_max_array_size_unknown_keeps_chunk(monkeypatch):
-    _fake_slurm_queries(monkeypatch, "delftblue")  # no .config: scontrol prints nothing
-    assert slurm.array_cap() == slurm.CHUNK
+def test_delftblue_gets_scuts_default_array_size(monkeypatch):
+    """MaxArraySize 1001 and no max_array_tasks (scontrol, 2026-11-07): the
+    cluster allows 1001 tasks, and scut's default of 1000 stands."""
+    _fake_slurm_queries(monkeypatch, "delftblue")
+    spec = SlurmSpec(experiment_name="x", partition="compute-p2")
+    assert slurm.array_cap(spec) == limits.ArraySize(slurm.CHUNK, "scut's default")
+
+
+@pytest.mark.parametrize(
+    ("configured", "config", "expected"),
+    [
+        (None, "", (1000, "scut's default")),
+        (2500, "", (2500, "[slurm] array_size")),
+        (250, "MaxArraySize = 1001", (250, "[slurm] array_size")),
+        (
+            2500,
+            "MaxArraySize = 1001",
+            (1001, "the cluster's MaxArraySize 1001, below [slurm] array_size"),
+        ),
+        (
+            None,
+            "MaxArraySize = 5001\nSchedulerParameters = bf_interval=60,max_array_tasks=400,defer",
+            (400, "the cluster's max_array_tasks 400, below scut's default"),
+        ),
+        (None, "SchedulerParameters = bf_interval=60,bf_max_job_user=50", (1000, "scut's default")),
+    ],
+)
+def test_array_size_is_the_config_or_default_cut_to_the_clusters_limits(
+    configured, config, expected
+):
+    """A larger array_size is allowed; above a cluster limit, it is cut, never refused."""
+    size = limits.array_size(configured, 1000, config)
+    assert (size.value, size.set_by) == expected
+
+
+def test_array_size_from_the_config_reaches_the_batches(tmp_path, monkeypatch):
+    config = MINIMAL_CONFIG.replace('account = "a"', 'account = "a"\narray_size = 3')
+    tasks = _campaign_of(tmp_path, 7, config)
+    params = _recording_submitit(monkeypatch)
+    assert slurm.submit(tasks) == 0
+    assert params["batches"] == [3, 3, 1]
+
+
+@pytest.mark.parametrize("value", ['"2000"', "0", "-5", "true", "2.5"])
+def test_an_array_size_that_is_not_a_positive_count_is_refused(tmp_path, value):
+    config = MINIMAL_CONFIG.replace('account = "a"', f'account = "a"\narray_size = {value}')
+    tasks = _campaign_of(tmp_path, 1, config)
+    data = json.loads(tasks.read_text())
+    with pytest.raises(Refusal, match="array_size must be a positive whole number"):
+        slurm.slurm_spec(data, tasks)
 
 
 def test_account_is_optional_and_the_default_accounts_limits_apply(tmp_path, monkeypatch):
@@ -356,7 +403,7 @@ def fake_submitit(monkeypatch):
     monkeypatch.setattr(submitit, "AutoExecutor", FakeExecutor)
     monkeypatch.setattr(slurm, "get_submit_quota", lambda *_a, **_k: 5000)
     monkeypatch.setattr(slurm, "current_submitted_count", lambda: 0)
-    monkeypatch.setattr(slurm, "array_cap", lambda: slurm.CHUNK)  # read when called
+    monkeypatch.setattr(slurm, "cluster_config", lambda: "")  # no limits: CHUNK applies
     return FakeExecutor.arrays
 
 
@@ -425,3 +472,13 @@ def test_a_bad_slurm_table_stops_the_submission(tmp_path, fake_submitit, text, c
     with pytest.raises(ScutError, match=re.escape(complaint)):
         slurm.submit(tasks)
     assert fake_submitit == []
+
+
+def test_plan_shows_how_the_pending_tasks_would_be_cut_into_arrays(tmp_path, capsys):
+    config = MINIMAL_CONFIG.replace('account = "a"', 'account = "a"\narray_size = 3')
+    tasks = _campaign_of(tmp_path, 7, config)
+    capsys.readouterr()
+    assert cli.main(["plan", str(tasks)]) == 0
+    out = capsys.readouterr().out
+    assert "up to 3 tasks ([slurm] array_size)" in out
+    assert "7 pending tasks make 3 array(s)" in out

@@ -232,6 +232,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print(f"  per input       {data.get('variants_per_instance', '?')} variants")
     inputs = len(task_list) // max(1, data.get("variants_per_instance", 1))
     print(f"  inputs          {inputs}")
+    _print_arrays(data)
     if data.get("factors"):
         print(
             "  factors         " + ", ".join(f"{k}({len(v)})" for k, v in data["factors"].items())
@@ -256,6 +257,23 @@ def cmd_plan(args: argparse.Namespace) -> int:
     checks = halt.node_checks(data, path)
     print("    argv      " + " ".join(tasks_mod.task_argv(t, wrapper, checks)))
     return 0
+
+
+def _print_arrays(data: TasksFile) -> None:
+    """How ``submit`` would cut the pending tasks into arrays, before the
+    cluster's limits and the quota (which only ``submit`` reads) lower it."""
+    configured = data["slurm"].get("array_size")
+    size = configured if isinstance(configured, int) and configured > 0 else slurm.CHUNK
+    per = max(1, int(data.get("variants_per_instance", 1)))
+    aligned = (size // per) * per or size  # whole inputs, as submit cuts them
+    pending = sum(1 for t in data["tasks"] if t["status"] == "pending")
+    source = "[slurm] array_size" if size == configured else "scut's default"
+    print(f"  arrays          up to {size} tasks ({source}), cut at whole inputs")
+    if pending:
+        print(
+            f"                  {pending} pending tasks make {-(-pending // aligned)} array(s), "
+            f"or more if the cluster's limits or the quota are lower"
+        )
 
 
 _LOCAL_ONLY = ("at", "until", "jobs", "json")

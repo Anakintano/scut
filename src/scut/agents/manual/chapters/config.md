@@ -39,6 +39,7 @@ partition = "compute"
 account = "my-account"                       # optional; omitted, Slurm charges the default
 constraint = "amd"                           # optional: sbatch --constraint (node features)
 qos = "normal"                               # optional: sbatch --qos
+array_size = 1000                            # optional: tasks per array; leave it unset
 
 [resource_limits]                            # per task
 time_limit_minutes = 40
@@ -97,6 +98,9 @@ mem_per_cpu = 4000
   user: a mixed partition can put two inputs on different CPU types even when each
   input's arms share a node pool. After a run, `scut nodes` writes each task's node
   features to `nodes.tsv` and warns if more than one kind was used.
+- Leave `[slurm] array_size` unset unless the user asks for it: larger arrays mean later,
+  coarser `array.finished` alerts. The cluster's limits cut it anyway; `scut plan` shows the
+  arrays it makes.
 
 ## Checking it
 

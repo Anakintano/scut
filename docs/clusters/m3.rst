@@ -71,7 +71,8 @@ Maximum wall time
    current.
 
 ``MaxArraySize``
-   Not stated. ``scut doctor`` shows it, and scut caps its arrays at it.
+   Not stated. ``scut doctor`` shows it, and ``max_array_tasks``; scut cuts
+   its arrays to them.
 
 Software
 ========
@@ -118,6 +119,9 @@ Slurm mail
 
 Compute-node network
    **Unconfirmed.**
+
+Scheduler
+   **Unconfirmed**: ``scontrol show config`` lists ``SchedulerParameters``.
 
 Accounting tools
    ``sacct``, ``jobstats``, ``show_cluster``, ``mon_qos``, ``smux``

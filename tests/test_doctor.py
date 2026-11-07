@@ -166,7 +166,15 @@ def test_a_small_max_array_size_caps_the_arrays(monkeypatch, capsys):
     _fake(monkeypatch, {**ANSWERS, ("scontrol", "show", "config"): "MaxArraySize = 501\n"})
     found = _finding(_report(capsys), "MaxArraySize")
     assert (found["value"], found["verdict"]) == ("501", "info")
-    assert found["note"] == "scut caps its arrays at 501"
+    assert found["note"] == "scut's arrays are at most 501"
+
+
+def test_max_array_tasks_is_reported_with_max_array_size(monkeypatch, capsys):
+    config = "MaxArraySize = 5001\nSchedulerParameters = defer,max_array_tasks=2000\n"
+    _fake(monkeypatch, {**ANSWERS, ("scontrol", "show", "config"): config})
+    found = _finding(_report(capsys), "MaxArraySize")
+    assert (found["value"], found["verdict"]) == ("5001, max_array_tasks 2000", "ok")
+    assert "can raise that to 2000" in found["note"]
 
 
 def test_the_default_account_is_reported(monkeypatch, capsys):
