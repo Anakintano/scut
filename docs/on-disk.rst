@@ -16,6 +16,7 @@ shows the state:
        halts/<time>.json              earlier halts, archived when the campaign resumed
        MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
        finished/                      on Slurm: tickets that tell which task finished last
+       unrecorded/<job>.json          only if tasks.json could not be written after sbatch
        slurmlogs/
        schedules/<id>.log, <id>.json  local timed runs: their log and outcome (:doc:`local`)
        nodes.tsv                      from `scut nodes`: each task's node, state, elapsed

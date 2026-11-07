@@ -10,6 +10,17 @@ quietly corrupting a comparison:
 * **State is persisted after every batch**, not at the end.  A crash during
   batch 3 of 5 must not lose the record of batches 1-2 -- those jobs are already
   queued, and a lost record means resubmitting them on top.
+* **Nor is a batch lost between sbatch and that record.**  Once sbatch has
+  accepted an array, its tasks are queued whatever happens to scut, so until
+  ``tasks.json`` says so: Ctrl-C, a dropped ssh session (SIGHUP) and SIGTERM
+  are held (`signals_deferred`) and act once the record is written; and a
+  write that fails (home over quota, a filesystem error) leaves the job ids in
+  ``<campaign>/unrecorded/<array>.json``, which the next ``scut submit``
+  records before it submits anything (`UnrecordedBatch`).  Without this, the
+  next submit would queue the same tasks again, and two runs of one task would
+  share a run directory.  SIGKILL, the OOM killer or a crashed login node
+  still lose the record; they are rare, and the remedy would be looking the
+  array up in Slurm by its name before submitting again.
 * **One run per task set at a time:** the submission holds ``tasks.json.lock``
   around its batches; a second finds it locked and does nothing.
 * **Nothing is submitted against changed dependencies.**  Every declared one is
@@ -48,22 +59,136 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import signal
 import subprocess
-from dataclasses import MISSING, fields
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import MISSING, dataclass, fields
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
-from scut import alerts, halt
+from scut import alerts, clock, halt
 from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
-from scut.model import ResourceLimits, SlurmSpec, TaskRef, TasksFile, WrapperInvocation
+from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
 from scut.wrap import HALT_EXIT
 
-from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_one, task_lock
+from .common import (
+    LOCKED,
+    check_wrapper_python,
+    pending_tasks,
+    persist,
+    start_one,
+    task_lock,
+    write_json,
+)
+
+#: What stops ``scut submit`` from outside: Ctrl-C, a dropped ssh session, a
+#: kill.  Held from sbatch until the batch is recorded (`signals_deferred`).
+DEFERRED_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+
+@contextmanager
+def signals_deferred() -> Iterator[None]:
+    """Hold `DEFERRED_SIGNALS` for the block; one that arrives meanwhile acts
+    as soon as it ends, as it would have (Ctrl-C raises, SIGHUP kills).
+
+    Blocked, not ignored: the signal stays pending in the kernel, so nothing
+    the user asked for is dropped, only delayed until the batch is on record.
+    sbatch, started inside, inherits the mask: a Ctrl-C does not cut it off
+    half-way either.
+    """
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, DEFERRED_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@dataclass(frozen=True, slots=True)
+class UnrecordedBatch:
+    """``<campaign>/unrecorded/<array>.json``: an array sbatch accepted when
+    ``tasks.json`` could not be written.  The next ``scut submit`` records its
+    job ids and deletes it (`settle_unrecorded`)."""
+
+    #: The array's job id, and the file's name.
+    array: str
+    #: Its name, as ``squeue`` shows it (`array_name`).
+    name: str
+    #: When it was submitted, ``clock.iso``.
+    at: str
+    #: Task id -> its job id, in submission order.
+    jobs: dict[str, str]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"array": self.array, "name": self.name, "at": self.at, "jobs": self.jobs}
+
+    @classmethod
+    def from_json(cls, record: dict[str, Any]) -> UnrecordedBatch:
+        return cls(
+            array=str(record["array"]),
+            name=str(record.get("name", "")),
+            at=str(record.get("at", "")),
+            jobs={str(k): str(v) for k, v in record["jobs"].items()},
+        )
+
+
+def unrecorded_dir(tasks_path: Path) -> Path:
+    return tasks_path.parent / "unrecorded"
+
+
+def settle_unrecorded(data: TasksFile, tasks_path: Path) -> None:
+    """Record the job ids of arrays a failed write left out of ``tasks.json``,
+    then delete their files.  Under the lock, before anything is submitted."""
+    found = sorted(unrecorded_dir(tasks_path).glob("*.json"))
+    if not found:
+        return
+    by_id = {t["id"]: t for t in data["tasks"]}
+    for path in found:
+        batch = UnrecordedBatch.from_json(json.loads(path.read_text()))
+        for task_id, job_id in batch.jobs.items():
+            task = by_id.get(task_id)
+            if task is not None and task["status"] == "pending":
+                task["status"], task["slurm_job_id"] = "submitted", job_id
+        logger.warning(
+            f"recorded array {batch.name} (job {batch.array}, submitted {batch.at}), "
+            f"which an earlier `scut submit` could not write to {tasks_path}"
+        )
+    persist(data, tasks_path)
+    for path in found:
+        path.unlink()
+
+
+def record_batch(data: TasksFile, tasks_path: Path, batch: UnrecordedBatch) -> None:
+    """Persist after sbatch accepted `batch`; if ``tasks.json`` cannot be
+    written, keep the job ids where the next submit finds them, and stop."""
+    try:
+        persist(data, tasks_path)
+        return
+    except OSError as e:
+        failure = e
+    kept = unrecorded_dir(tasks_path) / f"{batch.array}.json"
+    try:
+        write_json(kept, batch.to_json())
+    except OSError as e:
+        ids = ", ".join(f"{t}={j}" for t, j in batch.jobs.items())
+        raise ScutError(
+            f"sbatch accepted array {batch.name} (job {batch.array}), but neither "
+            f"{tasks_path} ({failure}) nor {kept} ({e}) could be written. Its tasks are "
+            f"queued while tasks.json says pending, so do not run `scut submit` on this "
+            f"campaign until that is resolved: free space, then cancel the array "
+            f"(`scancel {batch.array}`) and submit again. Job ids: {ids}"
+        ) from e
+    raise ScutError(
+        f"sbatch accepted array {batch.name} (job {batch.array}), but {tasks_path} "
+        f"could not be written ({failure}); its job ids are kept in {kept}, and the "
+        f"next `scut submit` records them before submitting anything"
+    ) from failure
+
 
 #: The most tasks scut puts in one array, and the cap where the cluster's
 #: ``MaxArraySize`` cannot be read; a smaller ``MaxArraySize`` lowers it.
@@ -376,6 +501,36 @@ def submit(tasks_path: Path, *, limit: int | None = None) -> int:
         return _submit(tasks_path, limit=limit)
 
 
+def _submit_batch(
+    executor: Any,
+    data: TasksFile,
+    tasks_path: Path,
+    chunk: list[Task],
+    *,
+    name: str,
+    run_one_args: Callable[[Task], tuple[Any, ...]],
+) -> None:
+    """One ``sbatch --array`` of `chunk`, then its record in ``tasks.json``.
+
+    From sbatch until the record is written, nothing may stop scut: the array
+    is queued either way, and a lost record means submitting its tasks again
+    (see the module docstring)."""
+    with signals_deferred():
+        with executor.batch():
+            jobs = [executor.submit(run_one, *run_one_args(t)) for t in chunk]
+        job_ids = {t["id"]: str(job.job_id) for t, job in zip(chunk, jobs, strict=True)}
+        for t in chunk:
+            t["status"], t["slurm_job_id"] = "submitted", job_ids[t["id"]]
+            logger.debug(f"{t['id']} -> job {job_ids[t['id']]}")
+        batch = UnrecordedBatch(
+            array=job_ids[chunk[0]["id"]].partition("_")[0],
+            name=name,
+            at=clock.iso(clock.now()),
+            jobs=job_ids,
+        )
+        record_batch(data, tasks_path, batch)
+
+
 def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) -> Any:
     """A submitit executor carrying the campaign's sbatch options; each of
     its batches is one ``sbatch --array``."""
@@ -412,6 +567,8 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         "wrapper_path": data["wrapper_path"],
     }
 
+    # First, arrays an interrupted submit queued but could not record.
+    settle_unrecorded(data, tasks_path)
     # Tasks whose wrapper has finished leave `submitted` here, from their
     # outcome.json.  (One whose wrapper was SIGKILLed has none, and stays.)
     if reconcile(data):
@@ -463,36 +620,32 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
                 batch_size = (batch_size // group) * group or min(budget, len(remaining))
             chunk, remaining = remaining[:batch_size], remaining[batch_size:]
 
-            executor.update_parameters(
-                name=array_name(
-                    slurm_cfg.experiment_name,
-                    tasks_path,
-                    position[chunk[0]["id"]],
-                    position[chunk[-1]["id"]],
-                    len(tasks),
-                )
+            name = array_name(
+                slurm_cfg.experiment_name,
+                tasks_path,
+                position[chunk[0]["id"]],
+                position[chunk[-1]["id"]],
+                len(tasks),
             )
-            with executor.batch():
-                jobs = [
-                    executor.submit(
-                        run_one,
-                        task_argv(t, wrapper, checks),
-                        t["run_dir"],
-                        TaskRef(
-                            tasks_path=campaign,
-                            task_id=t["id"],
-                            position=position[t["id"]],
-                            total=len(tasks),
-                        ),
-                        scut_sha256,
-                    )
-                    for t in chunk
-                ]
-            for t, job in zip(chunk, jobs, strict=True):
-                t["status"], t["slurm_job_id"] = "submitted", job.job_id
-                logger.debug(f"{t['id']} -> job {job.job_id}")
-
-            persist(data, tasks_path)
+            executor.update_parameters(name=name)
+            _submit_batch(
+                executor,
+                data,
+                tasks_path,
+                chunk,
+                name=name,
+                run_one_args=lambda t: (
+                    task_argv(t, wrapper, checks),
+                    t["run_dir"],
+                    TaskRef(
+                        tasks_path=campaign,
+                        task_id=t["id"],
+                        position=position[t["id"]],
+                        total=len(tasks),
+                    ),
+                    scut_sha256,
+                ),
+            )
             budget -= batch_size
             submitted += batch_size
             logger.info(
