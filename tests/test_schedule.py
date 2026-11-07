@@ -493,7 +493,7 @@ def test_a_locked_task_set_is_not_run(tmp_path):
 def test_agent_help_documents_every_state():
     text = agent_help.text()
     missing = [s for s in outcome.State if f"`{s}`" not in text]
-    assert not missing, f"agent_help.md does not document state(s) {missing}"
+    assert not missing, f"agent-help does not document state(s) {missing}"
 
 
 def test_install_skill_is_thin_idempotent_and_polite(tmp_path, monkeypatch):

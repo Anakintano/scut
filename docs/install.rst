@@ -79,4 +79,4 @@ Updating
 
 A campaign records the scut and wrapper it was built with. If ``wrap.py``
 changes under a campaign that is still running, its runs halt rather than run
-against a different wrapper; see "Halted campaigns" in ``scut agent-help``.
+against a different wrapper; see ``scut agent-help halts``.

@@ -1,7 +1,7 @@
 # AGENTS.md: working *on* scut
 
 This file is for agents changing this repository. An agent *operating* scut on
-someone's experiment needs `scut agent-help` instead (`src/scut/agent_help.md`),
+someone's experiment needs `scut agent-help` instead (`src/scut/agent_help/`),
 which is a different document for a different job.
 
 ## What scut is
@@ -105,7 +105,8 @@ src/scut/
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt
   events.py          emit_event, for experiment programs to import
-  agent_help.md      the manual for agents *using* scut
+  agent_help/        the manual for agents *using* scut: onboarding.md, chapters/, the skill
+  briefing.py        `scut agent-help brief`: this checkout's configs, campaigns, alerts
 tests/
   test_invariants.py the four invariants (docs/design.rst), one test each (or more)
   test_golden.py     the old harness's config must expand exactly as its scripts did
@@ -151,7 +152,8 @@ Also keep in mind, though nothing checks them:
   that rests on someone else's measurement or documentation cites it: an entry in
   `docs/references.bib`, `:footcite:p:` where it is made, and `.. footbibliography::` at
   the foot of the page. A change
-  visible to agents operating scut updates `agent_help.md` (which also changes its hash,
+  visible to agents operating scut updates the chapter it belongs to under `agent_help/`,
+  within the budget `test_agent_help.py` sets (which also changes the manual's hash,
   so installed skills report themselves stale; that is intended).
 
 ## Tools

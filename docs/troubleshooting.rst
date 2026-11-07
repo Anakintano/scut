@@ -23,7 +23,7 @@ Anywhere
 
 A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
-   ``scut alerts`` and "Halted campaigns" in ``scut agent-help``.
+   ``scut alerts`` and ``scut agent-help halts``.
 
 ``scut nodes``: "N task(s) had no sacct row"
    Still pending, or past the cluster's accounting retention. Run ``scut

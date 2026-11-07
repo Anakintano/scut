@@ -2,10 +2,96 @@
 For agents using scut
 =====================
 
-An AI agent operating scut on someone's experiment should run ``scut
-agent-help`` first: it prints the manual below, versioned with the installed
-scut. ``scut agent-help --install-skill`` adds a Claude Code skill that points
-every project on the machine at it.
+An AI agent operating scut on someone's experiment runs ``scut agent-help``
+first. It prints a short onboarding page (what scut is, and the rules that
+always hold), an index that names the chapter to read for each situation, and
+a briefing on the checkout it runs in: the configs there, the campaigns built
+from them and how far they got, and what needs attention. ``scut agent-help
+<chapter>`` prints one chapter, ``scut agent-help brief`` the briefing alone,
+and ``--json`` gives either as data. All of it is versioned with the installed
+scut.
 
-.. literalinclude:: ../src/scut/agent_help.md
+The text is split so that an agent reads all of what it needs: harnesses cut
+long output, and agents act on the first screen. Tests hold the onboarding page
+to 80 lines and each chapter to 150, so it cannot grow back unnoticed (#43).
+
+``scut agent-help --install-skill`` adds a Claude Code skill that says to run
+``scut agent-help`` at the start of a session, and lists the same index, so an
+agent reaches for the right chapter before each step. When an upgrade changes
+the manual, scut reports the installed skill as stale.
+
+``scut build`` records each campaign it writes in
+``~/.local/state/scut/campaigns/`` (one small file per campaign), which is how
+the briefing finds campaigns that live outside the checkout.
+
+The onboarding page
+===================
+
+.. literalinclude:: ../src/scut/agent_help/onboarding.md
    :language: markdown
+
+The chapters
+============
+
+``scut agent-help run``
+-----------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/run.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help config``
+--------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/config.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help dependencies``
+--------------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/dependencies.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help products``
+----------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/products.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help refusals``
+----------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/refusals.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help halts``
+-------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/halts.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help alerts``
+--------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/alerts.md
+   :language: markdown
+   :lines: 8-
+
+
+``scut agent-help files``
+-------------------------
+
+.. literalinclude:: ../src/scut/agent_help/chapters/files.md
+   :language: markdown
+   :lines: 8-

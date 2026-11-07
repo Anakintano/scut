@@ -209,11 +209,11 @@ def test_prune_removes_only_old_acknowledged_alerts():
 
 
 def test_agent_help_tabulates_the_catalogue_exactly():
-    """agent_help.md is static, so that its hash means something; its table of
+    """The manual is static, so that its hash means something; its table of
     kinds must still say what `CATALOGUE` says, row for row."""
     row = re.compile(r"^\| `([a-z]+\.[a-z]+)` +\| (.+?) +\| (.+?) +\|$", re.MULTILINE)
     table = {kind: (severity, means) for kind, severity, means in row.findall(agent_help.text())}
-    assert list(table) == list(alerts.CATALOGUE), "agent_help.md's kinds, in catalogue order"
+    assert list(table) == list(alerts.CATALOGUE), "the alerts chapter's kinds, in catalogue order"
     for name, kind in alerts.CATALOGUE.items():
         severity, means = table[name]
         assert severity.startswith(f"`{kind.severity.label}`"), name
