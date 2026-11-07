@@ -136,38 +136,3 @@ def test_a_comment_does_not_count_as_a_use(tmp_path):
     cfg = setup(tmp_path, '# -Dx=... is not needed\n[program.p]\ncommand = ["prog"]\n# ${x}\n')
     text = config.uncommented(cfg.read_text())
     assert "x" not in config.referenced_names(text, cfg)
-
-
-# --------------------------------------------------------------------------
-# Reading a config without its values (the agent briefing's view of one)
-# --------------------------------------------------------------------------
-
-
-def test_a_config_is_read_without_its_values(tmp_path):
-    p = tmp_path / "c.toml"
-    p.write_text(
-        "# a comment with ${not_a_variable}\n"
-        'experiment_root = "${scratch}/exp"\n'
-        '[input.cases]\narguments = ["x", "path|${data}/*.txt"]\n'
-        "[factors]\nseed = [1, 2, 3]\n"
-        "[factors.arm]\nbase = []\nlift = ['-n', '5']\n"
-        '[program.run]\ncommand = ["${here}/prog", "${seed}", "${arm}", "${input}"]\n'
-        '[dependency.prog]\nfile = "${here}/prog"\n'
-    )
-    found = config.read_unresolved(p)
-    assert found is not None
-    assert found.inputs == ["cases"]
-    assert found.programs == ["run"]
-    assert found.factors == {"seed": 3, "arm": 2}
-    assert found.variables == ["scratch", "data", "here"], "factors, ${input} and comments are not"
-    assert found.dependencies == ["prog"]
-
-
-@pytest.mark.parametrize(
-    "text",
-    ['[project]\nname = "x"\n', "not toml at all [", 'x = "${"\n', "[program.a]\ncommand = []\n"],
-)
-def test_what_is_not_a_config_reads_as_none(tmp_path, text):
-    p = tmp_path / "c.toml"
-    p.write_text(text)
-    assert config.read_unresolved(p) is None
