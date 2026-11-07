@@ -21,7 +21,7 @@ landed on.
 
 Start with :doc:`install` and :doc:`config`; :doc:`campaign` then takes a
 campaign from a smoke test to collected results. To be told when a campaign
-finishes or fails without checking, set up :doc:`alerts`.
+finishes or fails without checking, set up :doc:`user/alerts`.
 
 .. toctree::
    :maxdepth: 2
@@ -46,7 +46,7 @@ finishes or fails without checking, set up :doc:`alerts`.
 
    campaign
    local
-   alerts
+   user/index
    chaining
    timing
    handoff

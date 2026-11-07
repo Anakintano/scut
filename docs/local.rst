@@ -63,7 +63,7 @@ and changes nothing.
   ``tasks.json``.
 
 How a scheduled run went is also an alert: ``schedule.done``, ``failed``, ``interrupted``,
-``halted``, ``missed`` or ``lost`` (:doc:`alerts`).
+``halted``, ``missed`` or ``lost`` (:doc:`user/alerts`).
 
 Why systemd rather than cron:
 

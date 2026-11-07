@@ -24,9 +24,8 @@ shows the state:
            env.txt                    only with output_envs = true
 
 Beside the config, ``.scut/variables.toml`` holds the values typed at a prompt
-(:doc:`config`), and in your home directory, ``~/.config/scut/alerts.toml``
-says where alerts go and ``~/.local/state/scut/alerts/`` holds them
-(:doc:`alerts`).
+(:doc:`config`). What scut keeps in your home directory (alert settings, the
+alert store, the campaign registry) is on :doc:`user/index`.
 
 ``outcome.json`` is each run's sentinel. The wrapper deletes it (and the declared products)
 when the run starts, and writes it last and atomically once the run has exited: exit code,

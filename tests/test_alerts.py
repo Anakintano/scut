@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from test_schedule import FakeSystemd, build_sleeper
 
-from scut import agent_help, alerts, cli, clock, systemd
+from scut import alerts, cli, clock, systemd
+from scut.agents import manual as agent_help
 from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity
 from scut.config import Refusal
 from scut.submit import local, outcome, slurm
