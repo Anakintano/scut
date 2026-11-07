@@ -53,7 +53,7 @@ is standard-library only, and writes files that scut reads.
 **The local runner.** ``scut submit --local``, run by you or by a systemd timer, records
 ``campaign.finished`` when its last task ends, ``campaign.halted`` when a run halts, and
 for a timed run how it went: ``schedule.done``, ``failed``, ``interrupted``, ``halted``,
-or ``missed`` when it started too late to run (``--grace``, :doc:`local`).
+or ``missed`` when it started too late to run (``--grace``, :doc:`../local`).
 
 **Any later scut command.** Every command ends with the banner, and the banner looks
 for what nobody could have recorded at the time: a timed run that died without

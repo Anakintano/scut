@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from scut import __version__, agent_help, cli, clock, host, notify, systemd
+from scut import __version__, cli, clock, host, notify, systemd
+from scut.agents import manual as agent_help
 from scut.config import Refusal, ScutError
 from scut.submit import common, local, outcome
 
@@ -513,7 +514,7 @@ def test_skill_staleness_follows_the_manual_not_the_version(tmp_path, monkeypatc
     """A new version alone (every commit, under hatch-vcs) is not staleness."""
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     warnings: list[str] = []
-    monkeypatch.setattr("scut.agent_help.logger.warning", warnings.append)
+    monkeypatch.setattr("scut.agents.manual.logger.warning", warnings.append)
     p = agent_help.install_skill()
     fresh = p.read_text()
 

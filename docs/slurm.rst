@@ -74,7 +74,7 @@ The mapping
        ``[mail]``. Slurm's own mail is off unless ``[slurm] mail`` in
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
-       passes ``--mail-user`` (:doc:`alerts`).
+       passes ``--mail-user`` (:doc:`user/alerts`).
 
 Which limit applies
 ===================
