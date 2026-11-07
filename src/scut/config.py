@@ -255,6 +255,58 @@ def declared_factor_names(raw_toml: str, config_path: Path) -> list[str]:
     return list(factors) if isinstance(factors, dict) else []
 
 
+@dataclass(frozen=True, slots=True)
+class UnresolvedConfig:
+    """A config as far as it can be read without any values: what it declares,
+    and which variables it still needs.  For listing configs (the agent
+    briefing), never for building: nothing is substituted or checked."""
+
+    path: Path
+    inputs: list[str]
+    programs: list[str]
+    #: Factor name -> how many levels it has.
+    factors: dict[str, int]
+    #: The ``${name}`` variables it references, in order, factors and per-task
+    #: placeholders excluded: what ``build`` would resolve or ask for.
+    variables: list[str]
+    dependencies: list[str]
+
+
+def read_unresolved(path: Path) -> UnresolvedConfig | None:
+    """`path` read as a scut config without filling it, or None if it is not
+    one (not TOML even with each ``${name}`` read as a value, or no ``[input]``
+    and ``[program]`` tables), or cannot be read."""
+
+    def neutral(m: re.Match[str]) -> str:
+        return "0" if m.group("braced") else m.group()
+
+    try:
+        text = uncommented(path.read_text())
+        referenced = referenced_names(text, path)
+        doc = tomllib.loads(PLACEHOLDER.sub(neutral, text))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ScutError):
+        return None
+    inputs, programs = doc.get("input"), doc.get("program")
+    if not isinstance(inputs, dict) or not isinstance(programs, dict):
+        return None
+    raw_factors = doc.get("factors", {})
+    factors = (
+        {n: len(v) if isinstance(v, list | dict) else 1 for n, v in raw_factors.items()}
+        if isinstance(raw_factors, dict)
+        else {}
+    )
+    deferred = deferred_names(list(factors))
+    deps = doc.get("dependency", {})
+    return UnresolvedConfig(
+        path=path,
+        inputs=list(inputs),
+        programs=list(programs),
+        factors=factors,
+        variables=[n for n in referenced if n not in deferred],
+        dependencies=list(deps) if isinstance(deps, dict) else [],
+    )
+
+
 class CannotAsk(Exception):  # noqa: N818 -- names the outcome, read as `except CannotAsk`
     """Raised by an `ask` callback that cannot reach anyone; says why."""
 

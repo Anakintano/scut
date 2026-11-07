@@ -1,7 +1,7 @@
 """Sphinx configuration for scut's documentation.
 
 reStructuredText only, deliberately: no Markdown plugin, so one markup is used
-throughout the site and the docstrings.  ``agent_help.md`` is the exception that
+throughout the site and the docstrings.  agent-help's Markdown chapters are the exception that
 proves it: it ships inside the package for agents, and is included here as a
 literal block, never parsed.
 """

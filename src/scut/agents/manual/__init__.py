@@ -17,7 +17,7 @@ situation it is for, so the index is generated from the chapters and cannot
 name one that does not exist.  ``tests/test_agent_help.py`` holds every part
 to a size budget, so the text cannot grow back unnoticed.
 
-**The project briefing** (`scut.briefing`) ends the onboarding page when run
+**The project briefing** (`scut.agents.briefing`) ends the onboarding page when run
 inside a checkout: the configs there, the campaigns built from them, and what
 needs attention.  It is computed, not stored, so it is never in the hash.
 

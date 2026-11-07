@@ -190,9 +190,9 @@ def _build(
     )
 
     version.update_latest_symlink(experiment_root, version_dir)
-    from scut import briefing
+    from scut import campaigns
 
-    briefing.record_campaign(tasks_path, Path(args.config))
+    campaigns.record(tasks_path, Path(args.config))
     if args.json:
         print(
             json.dumps(
@@ -417,7 +417,7 @@ def cmd_schedule_cancel(args: argparse.Namespace) -> int:
 
 
 def cmd_agent_help(args: argparse.Namespace) -> int:
-    from scut import agent_help
+    from scut.agents import manual as agent_help
 
     if args.install_skill:
         path = agent_help.install_skill()
@@ -429,7 +429,7 @@ def cmd_agent_help(args: argparse.Namespace) -> int:
     agent_help.warn_if_skill_stale()
     out: dict[str, Any] = {"scut_version": __version__}
     if args.topic == "brief":
-        from scut import briefing
+        from scut.agents import briefing
 
         found = briefing.brief(Path.cwd(), show_all=args.show_all)
         out["briefing"], text = found.to_json(), found.text()
@@ -445,7 +445,7 @@ def cmd_agent_help(args: argparse.Namespace) -> int:
         ]
         text = agent_help.onboarding()
         if not args.no_brief:
-            from scut import briefing
+            from scut.agents import briefing
 
             found = briefing.brief(Path.cwd())
             out["briefing"] = found.to_json()
@@ -515,7 +515,7 @@ def cmd_alerts_test(args: argparse.Namespace) -> int:
     if cfg is None or not any(True for _ in notify.channels(cfg)):
         raise Refusal(
             f"no push channels: {notify.config_path()} does not exist or sets up none",
-            "write it as the Alerts page of scut's docs (docs/alerts.rst) shows; without it, "
+            "write it as the Alerts page of scut's docs (docs/user/alerts.rst) shows; without it, "
             "alerts are only shown by the banner",
         )
     results = notify.try_all(cfg)
