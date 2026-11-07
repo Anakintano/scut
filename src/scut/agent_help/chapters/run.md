@@ -14,6 +14,11 @@ without runs them only through `scut submit --local`; `scut --help` says which t
 machine is. The other is refused, and the `remedy` says what to do. Do not look for a way around it: on a cluster, smoke-test by
 building over a tiny glob and submitting that, never with a local run on the login node.
 
+Show the user any warning `scut submit` logs about limits before going on, in particular
+one that an account runs few tasks at a time: a default account (DelftBlue's `innovation`
+runs 1 task at a time) makes a campaign crawl, and only the user can request a better one.
+Do not set `[slurm] qos` to a QOS that requires a reservation.
+
 On a cluster you are a guest on a shared machine whose staff watch how it is used:
 
 - Start nothing that keeps running on the login node: no servers, no `watch`, no

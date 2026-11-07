@@ -36,7 +36,9 @@ git = "${here}"
 [slurm]                                      # required even for local runs
 experiment_name = "solver-cmp"
 partition = "compute"
-account = "my-account"
+account = "my-account"                       # optional; omitted, Slurm charges the default
+constraint = "amd"                           # optional: sbatch --constraint (node features)
+qos = "normal"                               # optional: sbatch --qos
 
 [resource_limits]                            # per task
 time_limit_minutes = 40

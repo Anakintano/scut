@@ -25,8 +25,9 @@ tool expands and tracks them. It goes well beyond that:
 - **Dependencies.** The code and binaries a campaign runs are fingerprinted
   at build and checked before anything runs, and again by every run; a
   change halts the campaign instead of mixing two versions in one result.
-- **The cluster's own rules.** Quota read from Slurm, arrays cut to whole
-  per-input blocks, the node each run landed on (:doc:`slurm`).
+- **The cluster's own rules.** Quota read from Slurm's limit hierarchy,
+  arrays cut to whole per-input blocks, the hardware each run landed on
+  (:doc:`slurm`).
 
 And the parts that matter have tests.
 
@@ -75,11 +76,11 @@ Where they differ:
   command, with any parser of its output, which is what a campaign over a
   non-MiniZinc solver or a learned heuristic needs.
 - mzn-bench submits one array of every task. scut reads the submit quota from
-  Slurm, submits as many whole per-input blocks as fit,
+  the QOS that applies to you, submits as many whole per-input blocks as fit,
   and is run again for the rest.
 - On mixed hardware, mzn-bench's README advises "Do not mix CPU types in one
   experiment: they give different times", and suggests passing a
-  ``constraint`` to ``sbatch``.
+  ``constraint`` to ``sbatch``. scut takes the same ``constraint``.
 
 For a MiniZinc-only study whose array fits the quota, use mzn-bench.
 
@@ -324,7 +325,8 @@ Notes for the curious
   ``python3`` — deliberately not scut's venv and not your project's — so a batch job never has
   to have scut's environment active to run its own program. The interpreter and wrapper path
   actually used are recorded in ``tasks.json``.
-- ``scut submit`` **is re-runnable.** It reads your quota (:doc:`slurm`) and drains as much of the
+- ``scut submit`` **is re-runnable.** It reads your quota (the submit limit
+  that applies under Slurm's hierarchy, :doc:`slurm`) and drains as much of the
   backlog as fits, persisting after every batch. Run it again tomorrow for the rest.
 - **A failed run is** ``FAILED`` **in Slurm.** When a run exits nonzero, the task's Python
   function raises, so ``sacct`` (and ``scut nodes``) shows it as ``FAILED``, not ``COMPLETED``,

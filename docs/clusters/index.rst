@@ -38,7 +38,8 @@ marks what the documentation does not state, or states inconsistently.
 Is your cluster not here?
 =========================
 
-scut does not need a page to run on your cluster. A page is for the next person.
+scut does not need a page to run on your cluster: it reads its limits from
+Slurm itself. A page is for the next person.
 
 #. **Tell us.** Open an issue on
    `GitHub <https://github.com/k-sidorov/scut/issues/new>`__ titled
@@ -55,6 +56,9 @@ scut does not need a page to run on your cluster. A page is for the next person.
    - Add your cluster's ``-D`` values as a tab on :doc:`../variables`. If
      installing differs (a ``module load`` for Python, a small home
      directory), add a tab on :doc:`../install` too.
+   - If your cluster's limits made scut behave in a way the existing tests
+     do not cover, add its Slurm outputs as fixtures in ``tests/fixtures/qos``
+     (that directory's README says which query makes each file).
 
 When someone confirms a fact on the machine, replace "Unconfirmed" with
 "confirmed by <name>, <date>".

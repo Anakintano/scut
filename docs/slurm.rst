@@ -31,9 +31,10 @@ The mapping
        quota left is smaller than one block (then the batch is cut where the
        quota ends, rather than submitting nothing).
    * - a batch
-     - one ``sbatch --array``, of at most 1000 tasks.
+     - one ``sbatch --array``, of at most 1000 tasks, or the cluster's
+       ``MaxArraySize`` (from ``scontrol show config``) if that is smaller.
    * - the quota, and the budget of one ``scut submit``
-     - the first ``MaxSubmitPU`` any QOS sets (``sacctmgr show qos``), minus your jobs
+     - the submit limit that applies to your jobs (below), minus your jobs
        already pending or running, counted from ``squeue --me``, with a
        pending array remainder (``123_[40-999]``) counted by its range,
        since each array task counts as a job.
@@ -44,7 +45,9 @@ The mapping
      - ``partition`` → ``--partition``; ``experiment_name`` names each
        array ``--job-name=<experiment>-v<campaign>:<first>-<last>/<total>``
        (``lift-v3:1-1000/6000``), which ``squeue``, ``sacct`` and Slurm's mail
-       show; ``account`` → ``--account``.
+       show; when set, ``account`` → ``--account``, ``qos`` → ``--qos`` and
+       ``constraint`` → ``--constraint``. Without ``account``, Slurm charges
+       your default account, and scut reads that account's limits.
    * - task status ``submitted``
      - the array task is pending, running, or finished but not yet seen:
        a finished task moves to ``done`` or ``failed`` at the next ``scut
@@ -72,6 +75,51 @@ The mapping
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
        passes ``--mail-user`` (:doc:`alerts`).
+
+Which limit applies
+===================
+
+A Slurm cluster limits how many jobs you may have pending or running
+(``MaxSubmit``), how many may run at once (``MaxJobs``), and for how long
+each may run (``MaxWall``). Each of these can be set in several places, and
+Slurm takes it from the **first** of these that sets it (`Slurm: resource
+limits, "Hierarchy" <https://slurm.schedmd.com/resource_limits.html>`__):
+
+1. the partition's QOS, if the partition has one;
+2. the job's QOS (1 and 2 swap when the job's QOS has the flag
+   ``OverPartQOS``);
+3. your association with the account the job is charged to;
+4. the partition itself.
+
+A later level does not lower an earlier one: the limit is the first one
+found, not the smallest. The one exception is the partition's ``MaxTime``,
+which caps the wall time whatever the order, unless the job QOS has
+``PartitionTimeLimit``.
+
+The **job's QOS** is the one ``[slurm] qos`` names; else your association's
+default QOS; else the only QOS the account allows; else ``normal``, if
+allowed (what DelftBlue does). A QOS that requires a reservation is never
+assumed. If none of these settles it, scut uses the most conservative value
+among the QOS you may use, and ``scut submit -v`` says so.
+
+**Worked example, DelftBlue** (``research-eemcs-st``, partition
+``compute-p2``, 2026-11-03):
+
+- ``compute-p2`` has no partition QOS, so the job QOS comes first.
+- No account has a default QOS, and the account allows ``normal`` and
+  ``reservation``; ``reservation`` requires a reservation, so the job QOS is
+  ``normal``. Past jobs confirm it.
+- ``normal`` sets ``MaxSubmitPU`` 10000. The association sets ``MaxSubmit``
+  1000, but comes later: **the submit limit is 10000**, which is why
+  campaigns of more than 10000 tasks have been submitted there.
+- ``normal`` sets no ``MaxJobsPU`` and no ``MaxWall``, so those come from the
+  association: **64 running at once, 5 days per job**.
+- ``normal`` has ``DenyOnLimit``: a job asking for more than 5 days is
+  rejected at submission, rather than left pending.
+
+``scut submit -v`` logs the submit limit it used and the level it came from,
+and warns about running and wall-time limits that will slow or stop the
+campaign.
 
 What scut does not hide
 =======================

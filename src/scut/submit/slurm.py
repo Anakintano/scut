@@ -35,20 +35,28 @@ quietly corrupting a comparison:
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
-  run drains as much of the backlog as the quota allows.
+  run drains as much of the backlog as the quota allows.  It is the limit of
+  the first level of Slurm's hierarchy that defines it, as Slurm takes it
+  (`scut.limits`): the partition's QOS, the job's QOS, the account's
+  association.  The first QOS that sets one, which is all scut did before a
+  site with several QOS per user showed it to be a guess, remains the
+  fall-back where no association can be read.
 """
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import subprocess
-from dataclasses import fields
+from dataclasses import MISSING, fields
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
 from scut import alerts, halt
+from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
@@ -57,31 +65,67 @@ from scut.wrap import HALT_EXIT
 
 from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_one, task_lock
 
-CHUNK = 1000  # per-sbatch-array cap (MaxArraySize), not a per-run cap
+#: The most tasks scut puts in one array, and the cap where the cluster's
+#: ``MaxArraySize`` cannot be read; a smaller ``MaxArraySize`` lowers it.
+CHUNK = 1000
 FALLBACK_QUOTA = 500
 
 
-def get_submit_quota() -> int | None:
-    """``sacctmgr show qos format=MaxSubmitPU``, first non-blank value.
-
-    Fragile by construction (it breaks if a second QOS ever sets this field),
-    but this is the actual mechanism, and it matches what is observed working.
-    """
+def _query(argv: list[str]) -> str:
+    """One query's output; ``""`` if it failed (the rest of the hierarchy, or
+    the old first-QOS rule, still gives an answer)."""
     try:
-        r = subprocess.run(
-            ["sacctmgr", "show", "qos", "format=MaxSubmitPU", "--parsable2", "--noheader"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        for token in r.stdout.split():
-            try:
-                return int(token)
-            except ValueError:
-                continue
+        r = subprocess.run(argv, capture_output=True, text=True, check=False)
     except FileNotFoundError:
-        raise ScutError("sacctmgr not found; please check your Slurm configuration") from None
-    return None
+        raise ScutError(f"{argv[0]} not found; please check your Slurm configuration") from None
+    if r.returncode != 0:
+        logger.debug(f"{' '.join(argv)} exited {r.returncode}: {r.stderr.strip()}")
+        return ""
+    return r.stdout
+
+
+def array_cap() -> int:
+    """`CHUNK`, or the cluster's ``MaxArraySize`` if that is smaller: an array
+    larger than it is rejected by sbatch."""
+    size = limits_mod.parse_max_array_size(_query(limits_mod.CONFIG_QUERY))
+    return min(CHUNK, size) if size else CHUNK
+
+
+def read_limits(spec: SlurmSpec, account: str | None) -> limits_mod.Limits:
+    """The limits that apply to `spec`'s jobs, charged to `account`; see
+    `scut.limits`.  Four queries, each once."""
+    user = getpass.getuser()
+    partitions = limits_mod.parse_partitions(_query(limits_mod.partition_query(spec.partition)))
+    return limits_mod.resolve(
+        limits_mod.parse_qos(_query(limits_mod.QOS_QUERY)),
+        limits_mod.parse_associations(_query(limits_mod.assoc_query(user))),
+        limits_mod.parse_account_limits(_query(limits_mod.account_limits_query(user))),
+        next((p for p in partitions if p.name == spec.partition), None),
+        account=account,
+        configured_qos=spec.qos,
+    )
+
+
+def charged_account(spec: SlurmSpec) -> str | None:
+    """The account the jobs are charged to: the config's, else the user's
+    default, which Slurm uses then; None if neither can be read."""
+    if spec.account:
+        return spec.account
+    query = limits_mod.default_account_query(getpass.getuser())
+    return limits_mod.parse_default_account(_query(query))
+
+
+def get_submit_quota(spec: SlurmSpec, time_limit_minutes: int | None = None) -> int | None:
+    """How many jobs of `spec`'s may be pending or running; None if nothing
+    says.  Warns about limits that will slow or stop the campaign."""
+    account = charged_account(spec)
+    found = read_limits(spec, account)
+    if not spec.account:
+        logger.info(f"no [slurm] account: Slurm charges your default, {account or 'unknown'}")
+    for warning in limits_mod.warnings(found, account, time_limit_minutes):
+        logger.warning(warning)
+    logger.debug(f"quota: {found.submit.describe()} (job QOS: {found.job_qos.how})")
+    return found.submit.value
 
 
 def _array_task_count(job_id: str) -> int:
@@ -127,7 +171,8 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
     """
     where = data.get("source_config", str(tasks_path))
     slurm, limits = data["slurm"], data["resource_limits"]
-    missing = [f"[slurm].{f.name}" for f in fields(SlurmSpec) if f.name not in slurm] + [
+    required = [f for f in fields(SlurmSpec) if f.default is MISSING]
+    missing = [f"[slurm].{f.name}" for f in required if f.name not in slurm] + [
         f"[resource_limits].{f.name}" for f in fields(ResourceLimits) if f.name not in limits
     ]
     if missing:
@@ -135,11 +180,23 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
             f"{tasks_path} cannot be submitted to Slurm: {where} has no {', '.join(missing)}",
             f"add {'them' if len(missing) > 1 else 'it'} to {where} and run `scut build` again",
         )
+    # Optional, and newer than most campaigns.  A non-string would reach sbatch
+    # as Python's repr of it, so it is refused rather than passed on.
+    optional = {key: slurm.get(key) for key in ("account", "constraint", "qos")}
+    for key, value in optional.items():
+        if value is not None and not isinstance(value, str):
+            raise Refusal(
+                f"{where}: [slurm].{key} must be a string, as sbatch takes it",
+                f'e.g. {key} = "{"amd" if key == "constraint" else "normal"}", '
+                f"then run `scut build` again",
+            )
     return (
         SlurmSpec(
             experiment_name=slurm["experiment_name"],
             partition=slurm["partition"],
-            account=slurm["account"],
+            account=slurm.get("account"),
+            constraint=slurm.get("constraint"),
+            qos=slurm.get("qos"),
         ),
         ResourceLimits(
             time_limit_minutes=limits["time_limit_minutes"],
@@ -299,6 +356,34 @@ def submit(tasks_path: Path, *, limit: int | None = None) -> int:
         return _submit(tasks_path, limit=limit)
 
 
+def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) -> Any:
+    """A submitit executor carrying the campaign's sbatch options; each of
+    its batches is one ``sbatch --array``."""
+    import submitit
+
+    executor = submitit.AutoExecutor(folder=str(tasks_path.parent / "slurmlogs"))
+    # Only when set: a campaign without them gets the sbatch it always did,
+    # and one without an account is charged to the user's default.
+    if slurm_cfg.constraint is not None:
+        executor.update_parameters(slurm_constraint=slurm_cfg.constraint)
+    if slurm_cfg.qos is not None:
+        executor.update_parameters(slurm_qos=slurm_cfg.qos)
+    if slurm_cfg.account is not None:
+        executor.update_parameters(slurm_account=slurm_cfg.account)
+    executor.update_parameters(
+        slurm_partition=slurm_cfg.partition,
+        timeout_min=limits.time_limit_minutes,
+        cpus_per_task=limits.cpus,
+        slurm_additional_parameters={
+            "mem-per-cpu": str(limits.mem_per_cpu),
+            "ntasks": 1,
+            **mail_parameters(tasks_path),
+        },
+    )
+    # No name here: each array is named after its range of tasks (`array_name`).
+    return executor
+
+
 def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     data: TasksFile = json.loads(tasks_path.read_text())
     tasks = data["tasks"]
@@ -321,37 +406,25 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     halt.check(data, tasks_path)
     slurm_cfg, limits = slurm_spec(data, tasks_path)
 
-    quota = get_submit_quota()
+    quota = get_submit_quota(slurm_cfg, limits.time_limit_minutes)
     if quota is None:
         logger.warning(f"MaxSubmitJobsPU not found — using fallback of {FALLBACK_QUOTA}")
         quota = FALLBACK_QUOTA
     queued = current_submitted_count()
     budget = max(0, quota - queued)
+    cap = array_cap()
 
     # Older tasks.json files predate the field and get 1 (no alignment).
     group = max(1, int(data.get("variants_per_instance", 1)))
     logger.debug(
         f"pending={len(remaining)} queued/running={queued} "
-        f"budget={budget} chunk-cap={CHUNK} block={group}"
+        f"budget={budget} chunk-cap={cap} block={group}"
     )
 
     if budget == 0:
         logger.info("nothing submitted this run (no quota headroom)")
     else:
-        import submitit
-
-        executor = submitit.AutoExecutor(folder=str(tasks_path.parent / "slurmlogs"))
-        executor.update_parameters(
-            slurm_partition=slurm_cfg.partition,
-            slurm_account=slurm_cfg.account,
-            timeout_min=limits.time_limit_minutes,
-            cpus_per_task=limits.cpus,
-            slurm_additional_parameters={
-                "mem-per-cpu": str(limits.mem_per_cpu),
-                "ntasks": 1,
-                **mail_parameters(tasks_path),
-            },
-        )
+        executor = _executor(tasks_path, slurm_cfg, limits)
         position = {t["id"]: i for i, t in enumerate(tasks, 1)}
 
         checks = halt.node_checks(data, tasks_path)
@@ -359,7 +432,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         campaign = str(tasks_path.resolve())
         submitted = 0
         while remaining and budget > 0:
-            batch_size = min(CHUNK, budget, len(remaining))
+            batch_size = min(cap, budget, len(remaining))
             if batch_size < len(remaining):
                 # Only a partial batch can split a block; the final batch takes
                 # the rest.  If headroom is too small for even one whole block,

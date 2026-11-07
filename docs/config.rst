@@ -26,7 +26,9 @@ the wrapper, job arrays, or ``sbatch``:
    [slurm]
    experiment_name = "demo"
    partition = "compute"
-   account = "my-account"
+   account = "my-account"    # optional: without it, Slurm charges your default account
+   constraint = "amd"        # optional: sbatch --constraint, e.g. one CPU type on a mixed partition
+   qos = "normal"            # optional: sbatch --qos, where the default QOS is not the one to use
 
    [resource_limits]
    time_limit_minutes = 40

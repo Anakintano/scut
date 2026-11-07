@@ -78,7 +78,8 @@ Maximum wall time
    (`DB slurm`_, `DB accounts`_).
 
 ``MaxArraySize``
-   Not stated.
+   Not stated. scut reads it (``scontrol show config``) and caps its arrays
+   at it.
 
 Software
 ========

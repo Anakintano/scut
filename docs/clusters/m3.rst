@@ -35,7 +35,8 @@ CPU types within a partition
 
 Selecting a CPU type
    ``--constraint``, e.g. ``intel``. Intel-built binaries can fail on AMD
-   with "illegal instruction" (`M3 resources`_).
+   with "illegal instruction" (`M3 resources`_). In scut:
+   ``[slurm] constraint``.
 
 Hyper-threading
    Off on all nodes (`M3 resources`_).
@@ -48,11 +49,12 @@ How scut reads these is on :doc:`../slurm`.
 ``--account``
    **Unconfirmed** whether it is required. The account is the project (e.g.
    ``nq46``) (`M3 mon_qos`_); the sample batch script names none
-   (`M3 batch`_).
+   (`M3 batch`_). scut does not need one: without ``[slurm] account`` the
+   default account is charged.
 
 QOS
    About six per user. "You should never need to ask for a specific QoS"
-   (`M3 mon_qos`_).
+   (`M3 mon_qos`_). scut reads the quota from your default QOS.
 
 Account limits
    A sample ``normal`` QOS has ``MaxJobsPU`` 1000 and ``MaxTRESPU`` cpu=250
@@ -69,7 +71,8 @@ Maximum wall time
    current.
 
 ``MaxArraySize``
-   Not stated.
+   Not stated. scut reads it (``scontrol show config``) and caps its arrays
+   at it.
 
 Software
 ========
