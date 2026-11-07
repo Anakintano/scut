@@ -62,8 +62,8 @@ wins and is never remembered.
            -Dpartition=comp \
            -Daccount=nq46
 
-      If timings are compared and the partition has more than one CPU type
-      (``sinfo -N -p comp -o '%N %f'`` lists each node's features), add a ``constraint`` to ``[slurm]`` on this
+      If timings are compared and ``scut doctor`` shows more than one CPU
+      type in the partition, add a ``constraint`` to ``[slurm]`` on this
       cluster:
 
       .. code-block:: toml

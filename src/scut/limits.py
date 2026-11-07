@@ -13,10 +13,10 @@ order, unless the job QOS has ``PartitionTimeLimit``.
 Array tasks count one each toward these limits (job_array.html), which is why
 ``scut submit`` counts a pending array remainder as its whole range.
 
-Everything here is parsing and resolving; the commands are run by the caller
-(`scut.submit.slurm`), each once.  What cannot be known is said to be unknown,
-with the conservative choice made instead and named, so that ``scut submit
--v`` on a new site shows whether this reading fitted it.
+Everything here is parsing and resolving; the commands are run by the callers
+(`scut.submit.slurm`, `scut.doctor`), each once.  What cannot be known is said
+to be unknown, with the conservative choice made instead and named, so that a
+``scut doctor`` report from a new site shows whether this reading fitted it.
 """
 
 from __future__ import annotations
@@ -236,10 +236,10 @@ def job_qos(
     only allowed QOS, else ``normal`` if allowed; else unknown.
 
     Only `account`'s rows count: associations are per account, and two can
-    allow different QOS.  Without an account every row does.  The fall-back
-    to ``normal`` is not in Slurm's documentation; it is what DelftBlue does
-    (jobs with neither ``--qos`` nor a default QOS ran under ``normal``: sacct,
-    2026-11-03).
+    allow different QOS.  Without an account (`scut doctor` with one) every
+    row does.  The fall-back to ``normal`` is not in Slurm's documentation;
+    it is what DelftBlue does (jobs with neither ``--qos`` nor a default QOS
+    ran under ``normal``: sacct, 2026-11-03).
     """
     rows = [a for a in associations if account is None or a.account == account]
     allowed: list[str] = []

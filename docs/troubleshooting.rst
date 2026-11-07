@@ -2,9 +2,9 @@
 Troubleshooting
 ===============
 
-Every refusal prints what to do instead (``->``); with ``--json`` it is the
-``remedy`` field. ``-v`` makes any command log what it asked Slurm and what it
-concluded.
+Start with ``scut doctor``: most problems below show there as a ``warn`` or
+``unknown`` line. Every refusal also prints what to do instead (``->``); with
+``--json`` it is the ``remedy`` field.
 
 Anywhere
 ========
@@ -19,10 +19,10 @@ Anywhere
 
 ``scut submit`` submits nothing: "no quota headroom"
    Your queued and running jobs already fill the quota: the submit limit
-   that applies to your jobs (``scut submit -v`` logs it and where it comes
+   that applies to your jobs (``scut doctor`` shows it and where it comes
    from; :doc:`slurm`). Run ``scut submit`` again once some finish.
 
-"account ... runs 1 task at a time" (a warning at submit)
+"account ... runs 1 task at a time" (a warning at submit, or in ``scut doctor``)
    The account's association limits will make a large campaign slow. It
    still runs; request a project or research account and set ``[slurm]
    account`` to it.
@@ -36,7 +36,7 @@ Anywhere
    ``[slurm] qos`` names a QOS with ``RequiresReservation``; scut passes no
    ``--reservation``, so sbatch rejects the jobs. Remove the ``qos`` line.
 
-"submit quota ... (fallback)" or "the first QOS that sets one" in ``scut submit -v``
+"submit quota ... (fallback)" or "the first QOS that sets one" in ``scut doctor``
    scut could not tell which QOS your jobs run under. Name it in
    ``[slurm] qos`` and rebuild, so both sbatch and the quota use it.
 
@@ -88,6 +88,6 @@ A campaign is "halted"
          to ``/projects`` (:doc:`install`) and clean ``~/.cache``.
 
       sbatch rejects the job for its account or QOS
-         Check your associations (``sacctmgr show assoc user=$USER``) and set
-         ``[slurm] account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
+         Check ``scut doctor``'s associations table and set ``[slurm]
+         account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
 

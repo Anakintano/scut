@@ -5,6 +5,17 @@ A campaign, end to end
 The order below is the one to follow on any cluster. Each step reads what the
 previous one wrote; none of them leaves anything running on the login node.
 
+0. Check the machine
+====================
+
+.. code-block:: bash
+
+   scut doctor
+
+Read every ``warn`` and ``unknown`` line before going on. The usual ones: the
+wrapper's python3 is below 3.9 (load a module, :doc:`install`), or the quota
+was guessed from the first QOS (name yours with ``[slurm] qos``).
+
 1. Smoke test on a tiny glob
 ============================
 

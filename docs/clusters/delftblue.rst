@@ -36,6 +36,7 @@ How scut reads these is on :doc:`../slurm`. To see your own:
 
 .. code-block:: bash
 
+   scut doctor
    sacctmgr list user $USER withassoc format='user%-20,account%-45,maxjobs,maxsubmit,maxwall,maxtresperjob%-40'
 
 ``--account``
@@ -78,8 +79,7 @@ Maximum wall time
    (`DB slurm`_, `DB accounts`_).
 
 ``MaxArraySize``
-   Not stated. scut reads it (``scontrol show config``) and caps its arrays
-   at it.
+   Not stated. ``scut doctor`` shows it, and scut caps its arrays at it.
 
 Software
 ========

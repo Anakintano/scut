@@ -6,7 +6,7 @@ Monash University's cluster, run by the eResearch Centre. Documentation:
 https://docs.erc.monash.edu/Compute/HPC/M3/. Facts below are from that
 documentation, read on 2026-11-03. Nobody has checked them on the machine
 yet. **Unconfirmed** marks what the documentation does not state, or states
-inconsistently.
+inconsistently. ``scut doctor`` on the machine answers most of those.
 Variables for a config are on :doc:`../variables`.
 
 .. _M3 resources: https://docs.erc.monash.edu/Compute/HPC/M3/RunningJobsOnM3/SpecifyingResources/
@@ -30,8 +30,8 @@ CPU types within a partition
    **Unconfirmed.** M3 has both Intel and AMD nodes: a sample lists a
    ``comp`` node with ``amd,EPYC9534,r9`` and a ``peach`` node with
    ``cascadelake,r9,Xeon-Gold-5220R,intel`` (`M3 resources`_). The docs do
-   not show whether ``comp`` itself mixes vendors; ``sinfo -N -p comp -o
-   '%N %f'`` lists its nodes' features.
+   not show whether ``comp`` itself mixes vendors. ``scut doctor`` lists each
+   partition's node features.
 
 Selecting a CPU type
    ``--constraint``, e.g. ``intel``. Intel-built binaries can fail on AMD
@@ -50,7 +50,7 @@ How scut reads these is on :doc:`../slurm`.
    **Unconfirmed** whether it is required. The account is the project (e.g.
    ``nq46``) (`M3 mon_qos`_); the sample batch script names none
    (`M3 batch`_). scut does not need one: without ``[slurm] account`` the
-   default account is charged.
+   default account is charged, and ``scut doctor`` shows which it is.
 
 QOS
    About six per user. "You should never need to ask for a specific QoS"
@@ -71,8 +71,7 @@ Maximum wall time
    current.
 
 ``MaxArraySize``
-   Not stated. scut reads it (``scontrol show config``) and caps its arrays
-   at it.
+   Not stated. ``scut doctor`` shows it, and scut caps its arrays at it.
 
 Software
 ========

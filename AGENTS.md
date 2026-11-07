@@ -102,6 +102,7 @@ src/scut/
   host.py            Slurm machine or not, and what that allows
   products.py        declared products: `produced`, `scut collect`
   nodes.py           which node ran what, from sacct
+  doctor.py          `scut doctor`: what scut infers about this machine, read-only
   limits.py          which Slurm limit applies (QOS, association, partition) and why
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt

@@ -39,11 +39,27 @@ Is your cluster not here?
 =========================
 
 scut does not need a page to run on your cluster: it reads its limits from
-Slurm itself. A page is for the next person.
+Slurm itself, and ``scut doctor`` says what it found. A page is for the next
+person, and for the facts ``scut doctor`` cannot ask Slurm about (storage,
+login-node rules, mail).
 
-#. **Tell us.** Open an issue on
+#. **Install scut and run the doctor** (:doc:`../install`):
+
+   .. code-block:: bash
+
+      scut doctor                       # read it: anything "unknown" or "below 3.9"?
+      scut doctor --json > doctor.json
+
+   It only asks questions; it submits nothing and writes nothing but its
+   output. If it reports something you did not expect, see
+   :doc:`../troubleshooting`.
+
+#. **Send it.** The least you can do, and already useful: open an issue on
    `GitHub <https://github.com/k-sidorov/scut/issues/new>`__ titled
-   "Cluster: <name>", with a link to the cluster's user documentation.
+   "Cluster: <name>", with ``doctor.json`` attached and a link to the
+   cluster's user documentation. ``doctor.json`` names your user and account
+   and lists the cluster's partitions and QOS. If any of that may not be
+   shared, remove it first, or send the file privately.
 
 #. **Or write the page yourself**, in a pull request:
 
@@ -53,6 +69,7 @@ Slurm itself. A page is for the next person.
      **Unconfirmed** for what it says but nobody has checked.
    - Take each fact from the cluster's documentation, with a link and the
      date you read it, or from the machine, with your name and the date.
+     ``scut doctor`` answers most of the "Accounts, QOS and limits" section.
    - Add your cluster's ``-D`` values as a tab on :doc:`../variables`. If
      installing differs (a ``module load`` for Python, a small home
      directory), add a tab on :doc:`../install` too.

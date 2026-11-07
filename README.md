@@ -15,6 +15,7 @@ scut plan                            # 12 tasks; here is exactly what task 1 wil
 scut submit                          # into the queue, within quota
 scut status                          # how far along
 scut nodes                           # which node ran what, recovered from sacct
+scut doctor                          # what scut makes of this machine; run it first
 ```
 
 scut runs on Linux: a cluster's login node, or your own Linux machine for local runs. On
