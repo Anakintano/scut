@@ -18,7 +18,7 @@ shows the state:
        finished/                      on Slurm: tickets that tell which task finished last
        slurmlogs/
        schedules/<id>.log, <id>.json  local timed runs: their log and outcome (:doc:`local`)
-       nodes.tsv                      from `scut nodes`: each task's node, state, elapsed
+       nodes.tsv                      from `scut nodes`: each task's node, state, elapsed, features
        experiments/run/seed=1+solver=cbc/instances/setA/p1/
            stdout  stderr  argv.json  events/events-<ts>.jsonl  outcome.json
            env.txt                    only with output_envs = true
@@ -39,6 +39,15 @@ wrapper started), ``program_started_at_us``, ``program_exited_at_us`` and ``fini
 outcome was written).
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.
+
+``scut nodes`` adds each node's features (CPU vendor and model, on sites that label nodes)
+from one ``sinfo`` call, and warns when the campaign ran on more than one kind. It asks
+``sinfo`` only when it asked ``sacct``: a saved sacct (``--sacct-file``) may be another
+cluster's, so its features come from ``--sinfo-file``, a saved ``sinfo -N -h -o '%N|%f'``.
+
+A numbered campaign dir can be copied to another machine and read there: ``status``,
+``collect`` and ``nodes --sacct-file`` find the run dirs under wherever ``tasks.json`` now is
+(for campaigns built since ``tasks.json`` records ``campaign_dir``).
 
 Run directories are named by their factors and their input path, so you can find a cell by
 ``ls`` and a ``grep``, without decoding a positional index.

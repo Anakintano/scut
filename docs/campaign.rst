@@ -73,8 +73,10 @@ login node is exactly the kind of process that gets noticed.
 
    scut nodes             # -> experiments/latest/nodes.tsv
 
-``nodes.tsv`` has one row per task: node, Slurm state and elapsed time. The
-log says how many inputs ran all their arms on one node.
+``nodes.tsv`` has one row per task: node, Slurm state, elapsed time, and the
+node's features (CPU type, where the site labels it). The log says how many
+inputs ran all their arms on one node, and warns if the campaign ran on more
+than one kind of CPU (:doc:`timing`).
 
 6. Collect what the runs produced
 =================================

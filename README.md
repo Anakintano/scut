@@ -39,7 +39,8 @@ The documentation is a Sphinx site under [`docs/`](docs/index.rst); build it wit
 - **Running it**: [a campaign end to end](docs/campaign.rst); [running
   locally](docs/local.rst), now or at a set time; [alerts](docs/alerts.rst), and
   configuring mail, desktop, webhook or Slurm notifications in `alerts.toml`; [chaining
-  campaigns](docs/chaining.rst) (`collect`, `build --extend`);
+  campaigns](docs/chaining.rst) (`collect`, `build --extend`); [timing on mixed CPU
+  types](docs/timing.rst); [handing a campaign to someone else](docs/handoff.rst);
   [troubleshooting](docs/troubleshooting.rst).
 - **Reference**: [what ends up on disk](docs/on-disk.rst); [scut and
   Slurm](docs/slurm.rst); the CLI (generated from `scut --help`); [the design](docs/design.rst); the works the docs cite ([`docs/references.bib`](docs/references.bib)).

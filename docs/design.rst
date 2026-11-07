@@ -80,7 +80,10 @@ Where they differ:
   and is run again for the rest.
 - On mixed hardware, mzn-bench's README advises "Do not mix CPU types in one
   experiment: they give different times", and suggests passing a
-  ``constraint`` to ``sbatch``. scut takes the same ``constraint``.
+  ``constraint`` to ``sbatch``. scut takes the same ``constraint``, and also
+  records each node's features in ``scut nodes``, warning when a campaign ran
+  on more than one kind (:doc:`timing`), so that a mix is visible after the
+  fact.
 
 For a MiniZinc-only study whose array fits the quota, use mzn-bench.
 
@@ -262,7 +265,8 @@ Staging *outputs* there too, as copperbench does, would cost invariant 4: a
 run killed before its cleanup loses everything it wrote.
 
 Recording the node per run is not on this list: scut has it too. ``scut
-nodes`` reads from ``sacct`` which node each run was on.
+nodes`` reads from ``sacct`` which node each run was on, and from ``sinfo``
+that node's CPU features.
 
 **What would make it the better choice:** being more than a user of your cluster, such as a
 group-owned cluster, or admins willing to install the prolog and the resource layout.

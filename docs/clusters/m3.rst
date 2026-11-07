@@ -36,7 +36,7 @@ CPU types within a partition
 Selecting a CPU type
    ``--constraint``, e.g. ``intel``. Intel-built binaries can fail on AMD
    with "illegal instruction" (`M3 resources`_). In scut:
-   ``[slurm] constraint``.
+   ``[slurm] constraint`` (:doc:`../timing`).
 
 Hyper-threading
    Off on all nodes (`M3 resources`_).

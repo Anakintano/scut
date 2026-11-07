@@ -64,7 +64,8 @@ The mapping
        the one that submitted, and the wrapper checks declared files before
        the program starts and after it exits.
    * - ``scut nodes``
-     - ``sacct``'s ``JobID``, ``NodeList``, ``State`` and ``Elapsed``.
+     - ``sacct``'s ``JobID``, ``NodeList``, ``State`` and ``Elapsed``, and
+       each node's features from one ``sinfo -N`` call.
    * - "one way of running per machine"
      - ``sbatch`` on ``PATH``: with it, tasks go to Slurm only; without it,
        only to ``scut submit --local``.

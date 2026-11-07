@@ -48,6 +48,10 @@ A campaign is "halted"
    Still pending, or past the cluster's accounting retention. Run ``scut
    nodes`` soon after a campaign finishes.
 
+Node features are empty in ``nodes.tsv``
+   ``sinfo`` failed (see the warning), the site does not label nodes, or the
+   report was made from ``--sacct-file`` without ``--sinfo-file``.
+
 .. tab-set::
    :sync-group: cluster
 
@@ -81,7 +85,7 @@ A campaign is "halted"
       "Illegal instruction" in a run's ``stderr``
          The binary was built for another CPU than the node's (for example
          Intel-optimised code on an AMD node). Build on the target CPU type,
-         or pin one with ``[slurm] constraint``.
+         or pin one with ``[slurm] constraint`` (:doc:`timing`).
 
       Writes to home fail
          Over the 15 GB soft limit for more than a week. Move uv's directories
@@ -91,3 +95,6 @@ A campaign is "halted"
          Check ``scut doctor``'s associations table and set ``[slurm]
          account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
 
+      Results differ between inputs more than expected
+         Check the ``features`` column of ``nodes.tsv``: the inputs may have
+         run on different CPU types.

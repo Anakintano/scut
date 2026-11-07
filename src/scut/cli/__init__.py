@@ -183,6 +183,8 @@ def _build(
                 # two job arrays -- which would reintroduce the confound the ordering
                 # exists to remove.
                 "variants_per_instance": per_instance,
+                # As run_dir strings begin with it, so a copy can be re-rooted.
+                "campaign_dir": str(version_dir),
                 **wrapper,
                 "tasks": task_list,
             },
@@ -594,7 +596,10 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
 def cmd_nodes(args: argparse.Namespace) -> int:
     return nodes.collect(
-        _default_tasks_path(args.tasks_path), output=args.output, sacct_file=args.sacct_file
+        _default_tasks_path(args.tasks_path),
+        output=args.output,
+        sacct_file=args.sacct_file,
+        sinfo_file=args.sinfo_file,
     )
 
 
@@ -884,6 +889,13 @@ def _add_nodes_parser(sub: Subcommands) -> None:
         type=Path,
         default=None,
         help="read sacct output from a file instead of invoking it",
+    )
+    n.add_argument(
+        "--sinfo-file",
+        type=Path,
+        default=None,
+        help="read node features (`sinfo -N -h -o '%%N|%%f'`) from a file; "
+        "with --sacct-file, the only source of them",
     )
     n.set_defaults(func=cmd_nodes)
 

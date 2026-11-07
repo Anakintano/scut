@@ -64,7 +64,7 @@ wins and is never remembered.
 
       If timings are compared and ``scut doctor`` shows more than one CPU
       type in the partition, add a ``constraint`` to ``[slurm]`` on this
-      cluster:
+      cluster (see :doc:`timing`):
 
       .. code-block:: toml
 
