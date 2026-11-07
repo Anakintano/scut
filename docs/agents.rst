@@ -20,14 +20,13 @@ to 80 lines and each chapter to 150, so it cannot grow back unnoticed (#43).
 agent reaches for the right chapter before each step. When an upgrade changes
 the manual, scut reports the installed skill as stale.
 
-``scut build`` records each campaign it writes in
-``~/.local/state/scut/campaigns/`` (one small file per campaign), which is how
-the briefing finds campaigns that live outside the checkout.
+The briefing finds campaigns that live outside the checkout through the
+campaign registry (:doc:`user/campaigns`).
 
 The onboarding page
 ===================
 
-.. literalinclude:: ../src/scut/agent_help/onboarding.md
+.. literalinclude:: ../src/scut/agents/manual/onboarding.md
    :language: markdown
 
 The chapters
@@ -36,7 +35,7 @@ The chapters
 ``scut agent-help run``
 -----------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/run.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/run.md
    :language: markdown
    :lines: 8-
 
@@ -44,7 +43,7 @@ The chapters
 ``scut agent-help config``
 --------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/config.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/config.md
    :language: markdown
    :lines: 8-
 
@@ -52,7 +51,7 @@ The chapters
 ``scut agent-help dependencies``
 --------------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/dependencies.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/dependencies.md
    :language: markdown
    :lines: 8-
 
@@ -60,7 +59,7 @@ The chapters
 ``scut agent-help products``
 ----------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/products.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/products.md
    :language: markdown
    :lines: 8-
 
@@ -68,7 +67,7 @@ The chapters
 ``scut agent-help refusals``
 ----------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/refusals.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/refusals.md
    :language: markdown
    :lines: 8-
 
@@ -76,7 +75,7 @@ The chapters
 ``scut agent-help halts``
 -------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/halts.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/halts.md
    :language: markdown
    :lines: 8-
 
@@ -84,7 +83,7 @@ The chapters
 ``scut agent-help alerts``
 --------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/alerts.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/alerts.md
    :language: markdown
    :lines: 8-
 
@@ -92,6 +91,6 @@ The chapters
 ``scut agent-help files``
 -------------------------
 
-.. literalinclude:: ../src/scut/agent_help/chapters/files.md
+.. literalinclude:: ../src/scut/agents/manual/chapters/files.md
    :language: markdown
    :lines: 8-
