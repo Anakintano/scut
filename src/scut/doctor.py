@@ -264,16 +264,27 @@ def _limits_for(
 
 
 def _max_array_size(config: Output) -> Finding:
+    """The cluster's limits on array size, and what they leave of scut's
+    default; a campaign's ``[slurm] array_size`` is cut to them the same way."""
     if config.text is None:
         return Finding(
-            "MaxArraySize", "unknown", UNKNOWN, f"{config.why}; scut caps arrays at {CHUNK}"
+            "MaxArraySize", "unknown", UNKNOWN, f"{config.why}; scut's arrays are at most {CHUNK}"
         )
     size = limits.parse_max_array_size(config.text)
     if size is None:
         return Finding("MaxArraySize", "unknown", UNKNOWN, "not in `scontrol show config`")
-    if size < CHUNK:
-        return Finding("MaxArraySize", str(size), INFO, f"scut caps its arrays at {size}")
-    return Finding("MaxArraySize", str(size), OK, f"scut's arrays are at most {CHUNK}")
+    tasks = limits.parse_max_array_tasks(config.text)
+    shown = f"{size}" + (f", max_array_tasks {tasks}" if tasks is not None else "")
+    cut = limits.array_size(None, CHUNK, config.text)
+    if cut.value < CHUNK:
+        return Finding("MaxArraySize", shown, INFO, f"scut's arrays are at most {cut.value}")
+    return Finding(
+        "MaxArraySize",
+        shown,
+        OK,
+        f"scut's arrays are at most {CHUNK} by default; [slurm] array_size can raise that to "
+        f"{min(n for n in (size, tasks) if n is not None)}",
+    )
 
 
 def _default_account(user: str) -> Finding:

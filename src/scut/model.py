@@ -123,6 +123,8 @@ class SlurmTable(TypedDict, total=False):
     constraint: str
     #: ``sbatch --qos``, for a site where the default QOS is not the one to use.
     qos: str
+    #: Tasks per array, instead of scut's default (``submit.slurm.CHUNK``).
+    array_size: int
 
 
 class ResourceLimitsTable(TypedDict, total=False):
@@ -444,6 +446,9 @@ class SlurmSpec:
     #: Passed to sbatch only when set: campaigns without them submit as before.
     constraint: str | None = None
     qos: str | None = None
+    #: Tasks per array; None for scut's default.  The cluster's limits and the
+    #: quota can only lower it (`limits.array_size`).
+    array_size: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
