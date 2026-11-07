@@ -429,7 +429,7 @@ class Kind:
     #: Reads a stored ``detail`` object into this kind's detail type.
     parse: Callable[[dict[str, Any]], Detail]
     #: What an alert of this kind means, for someone who has not seen one before.
-    #: ``agent_help.md``'s table says exactly this; a test holds it to that.
+    #: The alerts chapter of agent-help tabulates exactly this; a test holds it to that.
     means: str
 
 

@@ -1,0 +1,43 @@
+====================
+What ends up on disk
+====================
+
+One numbered directory per campaign, and everything about it inside. The
+filesystem is scut's database (:ref:`invariant 3 <invariants>`), so ``ls``
+shows the state:
+
+.. code-block:: text
+
+   experiments/
+     latest -> 3
+     3/
+       tasks.json                     the whole campaign: every command, factor, status, job id
+       HALTED.json                    only while halted: which dependency changed, where, when
+       halts/<time>.json              earlier halts, archived when the campaign resumed
+       MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
+       finished/                      on Slurm: tickets that tell which task finished last
+       slurmlogs/
+       schedules/<id>.log, <id>.json  local timed runs: their log and outcome (:doc:`local`)
+       nodes.tsv                      from `scut nodes`: each task's node, state, elapsed
+       experiments/run/seed=1+solver=cbc/instances/setA/p1/
+           stdout  stderr  argv.json  events/events-<ts>.jsonl  outcome.json
+           env.txt                    only with output_envs = true
+
+Beside the config, ``.scut/variables.toml`` holds the values typed at a prompt
+(:doc:`config`). What scut keeps in your home directory (alert settings, the
+alert store, the campaign registry) is on :doc:`user/index`.
+
+``outcome.json`` is each run's sentinel. The wrapper deletes it (and the declared products)
+when the run starts, and writes it last and atomically once the run has exited: exit code,
+forwarded signal, each product's size and sha256, ``produced``, and the dependency hashes the
+run was checked against (or ``halted``, or ``dependency_changed``). A file left behind by a
+killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
+own. On Slurm, ``scut submit`` reads these back and moves finished tasks out of ``submitted``.
+It also has four times, as integer microseconds since the Unix epoch: ``started_at_us`` (the
+wrapper started), ``program_started_at_us``, ``program_exited_at_us`` and ``finished_at_us`` (the
+outcome was written).
+The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
+the dependencies before and after the run, and Slurm's elapsed time counts them too.
+
+Run directories are named by their factors and their input path, so you can find a cell by
+``ls`` and a ``grep``, without decoding a positional index.

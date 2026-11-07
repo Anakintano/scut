@@ -190,6 +190,9 @@ def _build(
     )
 
     version.update_latest_symlink(experiment_root, version_dir)
+    from scut import campaigns
+
+    campaigns.record(tasks_path, Path(args.config))
     if args.json:
         print(
             json.dumps(
@@ -414,7 +417,7 @@ def cmd_schedule_cancel(args: argparse.Namespace) -> int:
 
 
 def cmd_agent_help(args: argparse.Namespace) -> int:
-    from scut import agent_help
+    from scut.agents import manual as agent_help
 
     if args.install_skill:
         path = agent_help.install_skill()
@@ -424,10 +427,32 @@ def cmd_agent_help(args: argparse.Namespace) -> int:
             print(path)
         return 0
     agent_help.warn_if_skill_stale()
-    text = agent_help.text()
+    out: dict[str, Any] = {"scut_version": __version__}
+    if args.topic == "brief":
+        from scut.agents import briefing
+
+        found = briefing.brief(Path.cwd(), show_all=args.show_all)
+        out["briefing"], text = found.to_json(), found.text()
+    elif args.topic is not None:
+        found_chapter = agent_help.chapter(args.topic)
+        out["chapter"], text = found_chapter.id, found_chapter.body
+    elif args.show_all:
+        text = agent_help.text()
+    else:
+        out["chapters"] = [
+            {"id": c.id, "situation": c.situation, "summary": c.summary, "command": c.command}
+            for c in agent_help.chapters()
+        ]
+        text = agent_help.onboarding()
+        if not args.no_brief:
+            from scut.agents import briefing
+
+            found = briefing.brief(Path.cwd())
+            out["briefing"] = found.to_json()
+            text += "\n" + found.text()
     advice = agent_help.harness_advice()
     if args.json:
-        out: dict[str, str] = {"scut_version": __version__, "text": text}
+        out["text"] = text
         if advice:
             out["tell_the_user"] = advice
         print(json.dumps(out))
@@ -490,8 +515,8 @@ def cmd_alerts_test(args: argparse.Namespace) -> int:
     if cfg is None or not any(True for _ in notify.channels(cfg)):
         raise Refusal(
             f"no push channels: {notify.config_path()} does not exist or sets up none",
-            "write it as the README's section on alerts shows; without it, alerts are only "
-            "shown by the banner",
+            "write it as the Alerts page of scut's docs (docs/user/alerts.rst) shows; without it, "
+            "alerts are only shown by the banner",
         )
     results = notify.try_all(cfg)
     advice = notify.advice(cfg)
@@ -748,7 +773,21 @@ def _add_schedule_parser(sub: Subcommands) -> None:
 
 
 def _add_agent_help_parser(sub: Subcommands) -> None:
-    ah = sub.add_parser("agent-help", help="operating instructions for an AI agent driving scut")
+    ah = sub.add_parser(
+        "agent-help",
+        help="operating instructions for an AI agent driving scut",
+        description="With no TOPIC: the onboarding page, the index of chapters by "
+        "situation, and a briefing on this checkout. TOPIC is a chapter from the index, "
+        "or `brief` for the briefing alone.",
+    )
+    ah.add_argument("topic", nargs="?", metavar="TOPIC", help="a chapter, or `brief`")
+    ah.add_argument(
+        "--all",
+        dest="show_all",
+        action="store_true",
+        help="every chapter (no TOPIC); with `brief`, every entry",
+    )
+    ah.add_argument("--no-brief", action="store_true", help="leave the briefing out")
     ah.add_argument("--json", action="store_true")
     ah.add_argument(
         "--install-skill",
