@@ -10,8 +10,10 @@ alone); #43 has the reasoning.
 It only presents; the reading is the rest of scut's:
 
 * **Configs**: the checkout's ``*.toml`` files (``git ls-files``, or a walk
-  outside a repository) that `scut.config.read_unresolved` reads as a config,
-  with the variables each has remembered (`scut.variables`).
+  outside a repository) that `read_unresolved` reads as a config, with the
+  variables each has remembered (`scut.variables`).  That reader is the one
+  piece of parsing here: it uses `scut.config`'s lexing (comments,
+  placeholders) but stops before values, which nothing else in scut wants.
 * **Campaigns**: those in the registry (`scut.campaigns`) whose config is in
   this checkout, with their `scut.campaigns.CampaignState`.
 * **Attention**: unacknowledged alerts (`scut.alerts`) and halted campaigns.
@@ -26,7 +28,9 @@ would mean running git in every declared work tree on every briefing.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,19 +46,72 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".scut", "experimen
 
 
 @dataclass(frozen=True, slots=True)
+class UnresolvedConfig:
+    """A config as far as it can be read without any values: what it declares,
+    and which variables it still needs.  For the briefing only, never for
+    building: nothing is substituted or checked, which is why it lives here and
+    not in `scut.config`."""
+
+    path: Path
+    inputs: list[str]
+    programs: list[str]
+    #: Factor name -> how many levels it has.
+    factors: dict[str, int]
+    #: The ``${name}`` variables it references, in order, factors and per-task
+    #: placeholders excluded: what ``build`` would resolve or ask for.
+    variables: list[str]
+    dependencies: list[str]
+
+
+def read_unresolved(path: Path) -> UnresolvedConfig | None:
+    """`path` read as a scut config without filling it, or None if it is not
+    one (not TOML even with each ``${name}`` read as a value, or no ``[input]``
+    and ``[program]`` tables), or cannot be read."""
+
+    def neutral(m: re.Match[str]) -> str:
+        return "0" if m.group("braced") else m.group()
+
+    try:
+        text = config_mod.uncommented(path.read_text())
+        referenced = config_mod.referenced_names(text, path)
+        doc = tomllib.loads(config_mod.PLACEHOLDER.sub(neutral, text))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, config_mod.ScutError):
+        return None
+    inputs, programs = doc.get("input"), doc.get("program")
+    if not isinstance(inputs, dict) or not isinstance(programs, dict):
+        return None
+    raw_factors = doc.get("factors", {})
+    factors = (
+        {n: len(v) if isinstance(v, list | dict) else 1 for n, v in raw_factors.items()}
+        if isinstance(raw_factors, dict)
+        else {}
+    )
+    deferred = config_mod.deferred_names(list(factors))
+    deps = doc.get("dependency", {})
+    return UnresolvedConfig(
+        path=path,
+        inputs=list(inputs),
+        programs=list(programs),
+        factors=factors,
+        variables=[n for n in referenced if n not in deferred],
+        dependencies=list(deps) if isinstance(deps, dict) else [],
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class ConfigSummary:
     """One config in the checkout, for the briefing."""
 
     #: Relative to the checkout.
     path: str
-    config: config_mod.UnresolvedConfig
+    config: UnresolvedConfig
     #: Variables it references that have a remembered value here.
     stored: list[str]
     #: Variables it references that have none: ``build`` will ask, or needs ``-D``.
     missing: list[str]
 
     @classmethod
-    def of(cls, config: config_mod.UnresolvedConfig, root: Path) -> ConfigSummary:
+    def of(cls, config: UnresolvedConfig, root: Path) -> ConfigSummary:
         stored = variables_mod.load_stored(config.path)
         p = config.path
         return cls(
@@ -180,9 +237,7 @@ def brief(start: Path, *, show_all: bool = False) -> Briefing:
 
     root = checkout_root(start.resolve())
     configs = [
-        ConfigSummary.of(c, root)
-        for p in toml_files(root)
-        if (c := config_mod.read_unresolved(p)) is not None
+        ConfigSummary.of(c, root) for p in toml_files(root) if (c := read_unresolved(p)) is not None
     ]
     mine = [r for r in campaigns_mod.registered() if Path(r.config).is_relative_to(root)]
     unacked = alerts.unacknowledged()

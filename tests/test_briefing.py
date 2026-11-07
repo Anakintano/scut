@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scut import cli
 from scut.agents import briefing
 
@@ -85,3 +87,38 @@ def test_a_large_project_still_briefs_in_a_screen(tmp_path, monkeypatch):
     full = briefing.brief(root, show_all=True).text()
     assert "more" not in full
     assert full.count(".toml:") == 25
+
+
+# --------------------------------------------------------------------------
+# Reading a config without its values (the agent briefing's view of one)
+# --------------------------------------------------------------------------
+
+
+def test_a_config_is_read_without_its_values(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text(
+        "# a comment with ${not_a_variable}\n"
+        'experiment_root = "${scratch}/exp"\n'
+        '[input.cases]\narguments = ["x", "path|${data}/*.txt"]\n'
+        "[factors]\nseed = [1, 2, 3]\n"
+        "[factors.arm]\nbase = []\nlift = ['-n', '5']\n"
+        '[program.run]\ncommand = ["${here}/prog", "${seed}", "${arm}", "${input}"]\n'
+        '[dependency.prog]\nfile = "${here}/prog"\n'
+    )
+    found = briefing.read_unresolved(p)
+    assert found is not None
+    assert found.inputs == ["cases"]
+    assert found.programs == ["run"]
+    assert found.factors == {"seed": 3, "arm": 2}
+    assert found.variables == ["scratch", "data", "here"], "factors, ${input} and comments are not"
+    assert found.dependencies == ["prog"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['[project]\nname = "x"\n', "not toml at all [", 'x = "${"\n', "[program.a]\ncommand = []\n"],
+)
+def test_what_is_not_a_config_reads_as_none(tmp_path, text):
+    p = tmp_path / "c.toml"
+    p.write_text(text)
+    assert briefing.read_unresolved(p) is None
