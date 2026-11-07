@@ -18,8 +18,27 @@ Anywhere
    tiny glob and ``scut submit`` (:doc:`campaign`).
 
 ``scut submit`` submits nothing: "no quota headroom"
-   Your queued and running jobs already fill the quota (:doc:`slurm`). Run
-   ``scut submit`` again once some finish.
+   Your queued and running jobs already fill the quota: the submit limit
+   that applies to your jobs (``scut submit -v`` logs it and where it comes
+   from; :doc:`slurm`). Run ``scut submit`` again once some finish.
+
+"account ... runs 1 task at a time" (a warning at submit)
+   The account's association limits will make a large campaign slow. It
+   still runs; request a project or research account and set ``[slurm]
+   account`` to it.
+
+"account ... allows jobs of at most ..."
+   ``time_limit_minutes`` is longer than the wall limit that applies: with
+   ``DenyOnLimit`` sbatch rejects the jobs, otherwise they never start.
+   Lower it, or use an account that allows it.
+
+"QOS ... requires a reservation"
+   ``[slurm] qos`` names a QOS with ``RequiresReservation``; scut passes no
+   ``--reservation``, so sbatch rejects the jobs. Remove the ``qos`` line.
+
+"submit quota ... (fallback)" or "the first QOS that sets one" in ``scut submit -v``
+   scut could not tell which QOS your jobs run under. Name it in
+   ``[slurm] qos`` and rebuild, so both sbatch and the quota use it.
 
 A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
@@ -49,6 +68,10 @@ A campaign is "halted"
          "research-<faculty>-<department>"``; researchers request one through
          the Self Service Portal.
 
+      Can I use the ``reservation`` QOS?
+         Only inside a reservation DHPC has created for you: it has
+         ``RequiresReservation``, and scut passes no ``--reservation``.
+
       The queue is slow for hours
          Normal at busy times. ``scut submit`` again later; nothing is lost.
 
@@ -57,7 +80,8 @@ A campaign is "halted"
 
       "Illegal instruction" in a run's ``stderr``
          The binary was built for another CPU than the node's (for example
-         Intel-optimised code on an AMD node). Build on the target CPU type.
+         Intel-optimised code on an AMD node). Build on the target CPU type,
+         or pin one with ``[slurm] constraint``.
 
       Writes to home fail
          Over the 15 GB soft limit for more than a week. Move uv's directories
@@ -65,5 +89,5 @@ A campaign is "halted"
 
       sbatch rejects the job for its account or QOS
          Check your associations (``sacctmgr show assoc user=$USER``) and set
-         ``[slurm] account`` (your project, e.g. ``nq46``).
+         ``[slurm] account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
 

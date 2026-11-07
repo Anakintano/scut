@@ -62,6 +62,15 @@ wins and is never remembered.
            -Dpartition=comp \
            -Daccount=nq46
 
+      If timings are compared and the partition has more than one CPU type
+      (``sinfo -N -p comp -o '%N %f'`` lists each node's features), add a ``constraint`` to ``[slurm]`` on this
+      cluster:
+
+      .. code-block:: toml
+
+         [slurm]
+         constraint = "amd"
+
       ``/scratch2`` is not backed up; ``/projects`` is.
 
 ``tasks.json`` records each variable's value and where it came from
