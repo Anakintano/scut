@@ -67,6 +67,11 @@ from .common import LOCKED, check_wrapper_python, pending_tasks, persist, start_
 
 #: The most tasks scut puts in one array, and the cap where the cluster's
 #: ``MaxArraySize`` cannot be read; a smaller ``MaxArraySize`` lowers it.
+#: scut's default number of tasks per array, where ``[slurm] array_size`` sets
+#: none: a choice, not a Slurm limit (Slurm's default ``MaxArraySize`` is 1001).
+#: It sets how much one ``sbatch`` queues at once, and so how often
+#: ``array.finished`` alerts and Slurm's array mail arrive, and how much one
+#: ``scancel`` of an array takes.  The cluster's limits can only lower it.
 CHUNK = 1000
 FALLBACK_QUOTA = 500
 
@@ -84,11 +89,14 @@ def _query(argv: list[str]) -> str:
     return r.stdout
 
 
-def array_cap() -> int:
-    """`CHUNK`, or the cluster's ``MaxArraySize`` if that is smaller: an array
-    larger than it is rejected by sbatch."""
-    size = limits_mod.parse_max_array_size(_query(limits_mod.CONFIG_QUERY))
-    return min(CHUNK, size) if size else CHUNK
+def cluster_config() -> str:
+    """``scontrol show config``, for the limits on array size; ``""`` if it fails."""
+    return _query(limits_mod.CONFIG_QUERY)
+
+
+def array_cap(spec: SlurmSpec) -> limits_mod.ArraySize:
+    """The tasks per array for `spec`'s campaign (see `limits.array_size`)."""
+    return limits_mod.array_size(spec.array_size, CHUNK, cluster_config())
 
 
 def read_limits(spec: SlurmSpec, account: str | None) -> limits_mod.Limits:
@@ -182,6 +190,17 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
         )
     # Optional, and newer than most campaigns.  A non-string would reach sbatch
     # as Python's repr of it, so it is refused rather than passed on.
+    # From TOML: whatever was written there, typed or not.
+    raw: object = slurm.get("array_size")
+    size: int | None = None
+    if raw is not None:
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+            raise Refusal(
+                f"{where}: [slurm].array_size must be a positive whole number of tasks",
+                "e.g. array_size = 2000, or array_size = ${slurm_array_size} with -D "
+                "(no quotes), then run `scut build` again",
+            )
+        size = raw
     optional = {key: slurm.get(key) for key in ("account", "constraint", "qos")}
     for key, value in optional.items():
         if value is not None and not isinstance(value, str):
@@ -197,6 +216,7 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
             account=slurm.get("account"),
             constraint=slurm.get("constraint"),
             qos=slurm.get("qos"),
+            array_size=size,
         ),
         ResourceLimits(
             time_limit_minutes=limits["time_limit_minutes"],
@@ -412,13 +432,15 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         quota = FALLBACK_QUOTA
     queued = current_submitted_count()
     budget = max(0, quota - queued)
-    cap = array_cap()
+    cap = array_cap(slurm_cfg)
+    log = logger.debug if cap.set_by == "scut's default" else logger.info
+    log(f"arrays of at most {cap.value} tasks ({cap.set_by})")
 
     # Older tasks.json files predate the field and get 1 (no alignment).
     group = max(1, int(data.get("variants_per_instance", 1)))
     logger.debug(
         f"pending={len(remaining)} queued/running={queued} "
-        f"budget={budget} chunk-cap={cap} block={group}"
+        f"budget={budget} array-size={cap.value} block={group}"
     )
 
     if budget == 0:
@@ -432,7 +454,7 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         campaign = str(tasks_path.resolve())
         submitted = 0
         while remaining and budget > 0:
-            batch_size = min(cap, budget, len(remaining))
+            batch_size = min(cap.value, budget, len(remaining))
             if batch_size < len(remaining):
                 # Only a partial batch can split a block; the final batch takes
                 # the rest.  If headroom is too small for even one whole block,

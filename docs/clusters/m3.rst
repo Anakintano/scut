@@ -71,8 +71,8 @@ Maximum wall time
    current.
 
 ``MaxArraySize``
-   Not stated. scut reads it (``scontrol show config``) and caps its arrays
-   at it.
+   Not stated. scut reads it, and ``max_array_tasks``, from ``scontrol show
+   config``, and cuts its arrays to them.
 
 Software
 ========
@@ -119,6 +119,9 @@ Slurm mail
 
 Compute-node network
    **Unconfirmed.**
+
+Scheduler
+   **Unconfirmed**: ``scontrol show config`` lists ``SchedulerParameters``.
 
 Accounting tools
    ``sacct``, ``jobstats``, ``show_cluster``, ``mon_qos``, ``smux``

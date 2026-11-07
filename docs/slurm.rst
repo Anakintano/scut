@@ -31,8 +31,9 @@ The mapping
        quota left is smaller than one block (then the batch is cut where the
        quota ends, rather than submitting nothing).
    * - a batch
-     - one ``sbatch --array``, of at most 1000 tasks, or the cluster's
-       ``MaxArraySize`` (from ``scontrol show config``) if that is smaller.
+     - one ``sbatch --array`` of at most ``[slurm] array_size`` tasks
+       (scut's default: 1000), fewer where the cluster's limits or the quota
+       left are lower (:ref:`array-size`).
    * - the quota, and the budget of one ``scut submit``
      - the submit limit that applies to your jobs (below), minus your jobs
        already pending or running, counted from ``squeue --me``, with a
@@ -120,6 +121,37 @@ among the QOS you may use, and ``scut submit -v`` says so.
 ``scut submit -v`` logs the submit limit it used and the level it came from,
 and warns about running and wall-time limits that will slow or stop the
 campaign.
+
+.. _array-size:
+
+How large an array is
+=====================
+
+Each ``sbatch`` submits one array. Its size is the smallest of:
+
+1. ``[slurm] array_size`` in the config, or scut's default, 1000;
+2. the cluster's ``MaxArraySize`` (``scontrol show config``; Slurm's default
+   is 1001, as on DelftBlue), since an array's indices run from 0 to
+   ``MaxArraySize`` - 1;
+3. ``max_array_tasks`` in the cluster's ``SchedulerParameters``, where a site
+   sets a lower limit;
+4. the quota left (above), rounded down to whole inputs.
+
+The cluster's limits are hard: a larger ``array_size`` is cut to them, not
+refused. ``scut submit`` logs which of these decided, and ``scut plan`` shows
+how the pending tasks would be cut before anything is queued.
+
+1000 is scut's choice, not a Slurm limit, and a larger ``array_size`` is
+allowed. What a larger array costs:
+
+- ``array.finished`` alerts, with their failures per node, and Slurm's own
+  mail come once per array (:doc:`user/alerts`), so later, and for more tasks
+  at once.
+- ``scancel`` of an array cancels all of its tasks.
+
+To vary it between builds without editing the config, write
+``array_size = ${slurm_array_size}`` (no quotes: it is a number) and pass
+``-Dslurm_array_size=...``.
 
 What scut does not hide
 =======================

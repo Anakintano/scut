@@ -73,18 +73,63 @@ def parse_default_account(text: str) -> str | None:
     return _fields(first, 1)[0] or None
 
 
-#: The cluster's configuration; scut reads only ``MaxArraySize`` from it.
+#: The cluster's configuration; scut reads only the two limits on array size.
 CONFIG_QUERY = ["scontrol", "show", "config"]
 
 
-def parse_max_array_size(text: str) -> int | None:
-    """``MaxArraySize`` from `CONFIG_QUERY`'s ``Key = value`` lines.  An array
-    may have at most this many tasks: indices run 0..MaxArraySize-1."""
+def _config_value(text: str, name: str) -> str | None:
+    """The value of `name` in `CONFIG_QUERY`'s ``Key = value`` lines."""
     for line in text.splitlines():
         key, _, value = line.partition("=")
-        if key.strip() == "MaxArraySize":
+        if key.strip() == name:
+            return value.strip()
+    return None
+
+
+def parse_max_array_size(text: str) -> int | None:
+    """``MaxArraySize``: an array may have at most this many tasks, since its
+    indices run 0..MaxArraySize-1.  Slurm's default is 1001."""
+    value = _config_value(text, "MaxArraySize")
+    return _count(value) if value is not None else None
+
+
+def parse_max_array_tasks(text: str) -> int | None:
+    """``SchedulerParameters=max_array_tasks=N``: a site's lower limit on the
+    tasks in one array, below ``MaxArraySize``; None where it is not set."""
+    params = _config_value(text, "SchedulerParameters") or ""
+    for param in params.split(","):
+        name, _, value = param.partition("=")
+        if name.strip() == "max_array_tasks":
             return _count(value)
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class ArraySize:
+    """How many tasks scut puts in one array, and what decided it."""
+
+    value: int
+    #: For the log: "[slurm] array_size", "scut's default", or the cluster
+    #: limit that cut it ("MaxArraySize 1001").
+    set_by: str
+
+
+def array_size(configured: int | None, default: int, config_text: str) -> ArraySize:
+    """The campaign's ``[slurm] array_size``, else `default`, cut to the
+    cluster's limits: an array above either is rejected by sbatch, so it is
+    cut, never refused.  (The quota cuts each batch further, in ``submit``.)"""
+    size = (
+        ArraySize(configured, "[slurm] array_size")
+        if configured is not None
+        else ArraySize(default, "scut's default")
+    )
+    for name, limit in (
+        ("MaxArraySize", parse_max_array_size(config_text)),
+        ("max_array_tasks", parse_max_array_tasks(config_text)),
+    ):
+        if limit is not None and limit < size.value:
+            size = ArraySize(limit, f"the cluster's {name} {limit}, below {size.set_by}")
+    return size
 
 
 def partition_query(partition: str | None) -> list[str]:

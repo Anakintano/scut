@@ -26,8 +26,8 @@ clusters can be compared side by side:
 - **Storage**: home, project, scratch and per-job local disk; their sizes,
   backups, and whether compute nodes see them.
 - **Rules and behaviour**: what the login nodes may be used for, what
-  ``sbatch`` insists on, Slurm mail, network on compute nodes, accounting
-  tools.
+  ``sbatch`` insists on, Slurm mail, network on compute nodes, the
+  scheduler's settings, accounting tools.
 
 Each fact names its source: a documentation page with the date it was read,
 or the person who checked it on the machine, with the date. **Unconfirmed**

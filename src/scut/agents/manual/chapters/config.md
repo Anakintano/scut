@@ -39,6 +39,7 @@ partition = "compute"
 account = "my-account"                       # optional; omitted, Slurm charges the default
 constraint = "amd"                           # optional: sbatch --constraint (node features)
 qos = "normal"                               # optional: sbatch --qos
+array_size = 1000                            # optional: tasks per array; leave it unset
 
 [resource_limits]                            # per task
 time_limit_minutes = 40
@@ -92,6 +93,9 @@ mem_per_cpu = 4000
 - Factors combine in file order, **the last one varying fastest**: put the factor being
   compared last, so that its levels are adjacent in the array, share a submission, and run
   on the same nodes.
+- Leave `[slurm] array_size` unset unless the user asks for it: larger arrays mean later,
+  coarser `array.finished` alerts. The cluster's limits cut it anyway; `scut plan` shows the
+  arrays it makes.
 
 ## Checking it
 
