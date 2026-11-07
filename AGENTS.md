@@ -186,8 +186,9 @@ uv run scut …                    # the CLI from this checkout
   `# type: ignore` fails the build. Prefer fixing over suppressing; for types, narrow
   (`assert x is not None  # noqa: S101 -- narrowing`) rather than ignore.
 - **Types**: strict mypy over `src/`. `dict[str, Any]` appears only at the `tomllib`
-  boundary in `config.validate`; past it, use `model.Config`/`ProgramSpec`, and for
-  `tasks.json` the `Task`/`TasksFile` TypedDicts. Slurm settings are read through
+  boundaries: `config.validate`, and `agents.briefing.read_unresolved` (a config read
+  without its values, for the briefing only); past them, use `model.Config`/
+  `ProgramSpec`, and for `tasks.json` the `Task`/`TasksFile` TypedDicts. Slurm settings are read through
   `submit.slurm.slurm_spec`.
 - **`TypedDict` or dataclass**: a `TypedDict` only for a JSON document whose format is a
   contract (read by `wrap.py`, by other scut versions, by users' scripts) and whose fields
