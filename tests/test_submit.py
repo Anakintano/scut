@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import types
@@ -249,3 +251,94 @@ def test_a_bad_slurm_table_stops_the_submission(tmp_path, fake_submitit, text, c
     with pytest.raises(ScutError, match=re.escape(complaint)):
         slurm.submit(tasks)
     assert fake_submitit == []
+
+
+# --------------------------------------------------------------------------
+# Stopped between sbatch and tasks.json: the batch must not be submitted twice
+# --------------------------------------------------------------------------
+
+
+class Interrupted(Exception):  # noqa: N818 -- names the event, as the test reads it
+    pass
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGHUP, signal.SIGTERM])
+def test_a_signal_during_sbatch_waits_until_the_batch_is_recorded(
+    tmp_path, monkeypatch, fake_submitit, signum
+):
+    """Ctrl-C, a dropped ssh session or a kill, arriving just as sbatch has
+    accepted an array: the array is queued, so tasks.json must say so before
+    scut stops, or the next submit queues the same tasks again."""
+    tasks = _sleeper(tmp_path)
+    monkeypatch.setattr(slurm, "CHUNK", 2)
+
+    def stop(*_a):
+        raise Interrupted
+
+    previous = signal.signal(signum, stop)
+    original_batch = FakeExecutor.batch
+
+    @contextlib.contextmanager
+    def batch_then_signal(self):
+        with original_batch(self):
+            yield
+        os.kill(os.getpid(), signum)  # sbatch has returned: the array is queued
+
+    monkeypatch.setattr(FakeExecutor, "batch", batch_then_signal)
+    try:
+        with pytest.raises(Interrupted):
+            slurm.submit(tasks)
+    finally:
+        signal.signal(signum, previous)
+
+    assert len(fake_submitit) == 1, "stopped after the first array"
+    statuses = [(t["status"], t["slurm_job_id"]) for t in json.loads(tasks.read_text())["tasks"]]
+    assert statuses == [
+        ("submitted", "100_0"),
+        ("submitted", "100_1"),
+        ("pending", None),
+        ("pending", None),
+    ]
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == set(), "signals unblocked again"
+
+
+def test_a_failed_write_after_sbatch_is_kept_and_settled_by_the_next_submit(
+    tmp_path, monkeypatch, fake_submitit
+):
+    """tasks.json cannot be written (home over quota, an NFS error) after sbatch
+    accepted the array: its job ids go into a small file of their own, and the
+    next submit records them instead of submitting those tasks again."""
+    tasks = _sleeper(tmp_path)
+    monkeypatch.setattr(slurm, "CHUNK", 2)
+    from scut.submit.common import persist as real_persist
+
+    def full_disk(*_a):
+        raise OSError(122, "Disk quota exceeded")
+
+    monkeypatch.setattr(slurm, "persist", full_disk)
+    with pytest.raises(ScutError, match=r"job 100.*next `scut submit` records them"):
+        slurm.submit(tasks)
+    assert len(fake_submitit) == 1
+    assert {t["status"] for t in json.loads(tasks.read_text())["tasks"]} == {"pending"}
+    (kept,) = (tasks.parent / "unrecorded").iterdir()
+
+    monkeypatch.setattr(slurm, "persist", real_persist)
+    assert slurm.submit(tasks) == 0
+    recorded = [(t["status"], t["slurm_job_id"]) for t in json.loads(tasks.read_text())["tasks"]]
+    assert recorded[:2] == [("submitted", "100_0"), ("submitted", "100_1")]
+    assert [a["size"] for a in fake_submitit] == [2, 2], "only the other two were submitted"
+    assert not kept.exists()
+
+
+def test_when_nothing_can_be_written_the_error_names_the_jobs(tmp_path, monkeypatch, fake_submitit):
+    tasks = _sleeper(tmp_path)
+    monkeypatch.setattr(slurm, "CHUNK", 2)
+
+    def full_disk(*_a, **_k):
+        raise OSError(122, "Disk quota exceeded")
+
+    monkeypatch.setattr(slurm, "persist", full_disk)
+    monkeypatch.setattr(slurm, "write_json", full_disk)
+    with pytest.raises(ScutError, match=r"scancel 100") as e:
+        slurm.submit(tasks)
+    assert "100_0" in str(e.value)

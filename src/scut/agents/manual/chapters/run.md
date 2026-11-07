@@ -74,6 +74,10 @@ re-runs a `done` one.
 
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+- If `scut submit` stops with "sbatch accepted array ..., but ... could not be written",
+  tell the user. When the job ids were kept in `unrecorded/`, the next `scut submit`
+  records them; when they were not, do not run `scut submit` on that campaign again, and
+  leave cancelling the array to the user.
 - On Slurm, each job array is named `<experiment>-v<version>:<first>-<last>/<total>`: which
   campaign, and which 1-based range of its tasks. `squeue` and `sacct` show that name, and
   so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`
