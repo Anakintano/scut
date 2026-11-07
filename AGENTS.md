@@ -16,7 +16,7 @@ change must still be reviewable by **a student who knows Python but not this
 toolchain**. Prefer the plain construct to the clever one, and say *why* in a
 comment when the reason isn't visible in the code.
 
-The `README.md` explains the design for humans; read its "four things it
+`docs/design.rst` explains the design for humans; read its "four things it
 refuses to get wrong" before touching `tasks.py`, `submit/` or `wrap.py`.
 
 ## Where it has to work
@@ -71,14 +71,18 @@ So do not add "quick fixes" to make it import or start elsewhere: an
 `if sys.platform == "win32"` branch, a fallback for a missing `fcntl`, a
 skipped signal. Each would turn a clear refusal into a run that looks fine
 and breaks an invariant (a lock that does not lock, a kill with no grace).
-Windows users run scut under WSL2. macOS is planned as a whole feature (#38),
-not piecemeal. A change for another platform is a design change: stop and
-ask.
+The refusal is `scut.entry`, the `scut` command's entry point: it checks
+`sys.platform` before `scut.cli` (and so `fcntl`) is even imported, and sends
+Windows users to WSL2 and macOS users to #38. It is the one place a platform
+is named; keep it importable everywhere. macOS is planned as a whole feature
+(#38), not piecemeal. A change for another platform is a design change: stop
+and ask.
 
 ## Layout
 
 ```
 src/scut/
+  entry.py           the `scut` command: refuses anything but Linux, then runs cli
   cli/__init__.py    argparse, one cmd_* per verb; the only place errors become exit codes
   cli/prompt.py      asking for missing ${name} values at a terminal
   config.py          ${} substitution, validation: tomllib dict -> model.Config; ScutError, Refusal
@@ -103,12 +107,13 @@ src/scut/
   events.py          emit_event, for experiment programs to import
   agent_help.md      the manual for agents *using* scut
 tests/
-  test_invariants.py the README's four invariants, one test each (or more)
-  test_golden.py     a legacy config must expand exactly as the old scripts did
+  test_invariants.py the four invariants (docs/design.rst), one test each (or more)
+  test_golden.py     the old harness's config must expand exactly as its scripts did
   test_toolchain.py  checks on the repo itself: versioning, stdlib-only, host rules
   test_wrap_floor.py the wrapper under a real Python 3.9
   conftest.py        pins every test to "no Slurm on this machine"
-  fixtures/          sleeper (a test program), products, a legacy config
+  fixtures/          sleeper (a test program), products, the golden config
+docs/                the Sphinx site, reStructuredText only; conf.py pins the host
 docs/specs/          design specs; pedantic-toolchain.md explains the tooling
 ```
 
@@ -122,7 +127,7 @@ constraint is genuinely in the way, stop and ask.
 |---|---|---|
 | **Tasks are instance-major**, and Slurm chunks are whole per-input blocks | arms of a comparison must share an array and a node pool, or hardware confounds the result | `test_invariants.py` (ordering, chunking) |
 | **Run names are unique by construction** (glob-relative path); a collision is refused | naming by stem once overwrote results silently | `test_invariants.py` (names, collision) |
-| **A rerun never overwrites**: new numbered dir, `latest` repointed | the filesystem listing is the state | `test_invariants.py` (reruns) |
+| **The filesystem is the database, one file per fact**; a rerun never overwrites: new numbered dir, `latest` repointed | NFS makes create/link/rename atomic and nothing else; one corrupt file must not take the campaign with it | `test_invariants.py` (reruns) |
 | **A killed run keeps its data**: events flushed per line, signals forwarded, wrapper never outlives its program | the runs you most need are the ones killed at the wall clock | `test_invariants.py` (killed run, short run) |
 | **`wrap.py` and `parsers/` are stdlib-only and run on Python 3.9** | they run under the compute node's `python3`, without scut installed | `test_toolchain.py`, ruff `per-file-target-version`, `test_wrap_floor.py` |
 | **Nothing runs through a shell**: argv lists only | quoting bugs and injection; configs are token lists for this reason | ruff `S602`/`S604`/`S605`, no ignores |
@@ -140,7 +145,12 @@ Also keep in mind, though nothing checks them:
   acknowledges `info` ones), never a campaign's files.
 - **No new runtime dependencies without asking**, and no validation frameworks
   (pydantic, attrs, ...): dataclasses and `TypedDict` are the house style.
-- **Docs move with behaviour.** A change visible to users updates the README; a change
+- **Docs move with behaviour.** A change visible to users updates the `docs/` page it
+  belongs to (the config is `config.rst`, `dependencies.rst` and `parsers.rst`; the
+  README is only a landing page), and a new feature gets a page or a section. A claim
+  that rests on someone else's measurement or documentation cites it: an entry in
+  `docs/references.bib`, `:footcite:p:` where it is made, and `.. footbibliography::` at
+  the foot of the page. A change
   visible to agents operating scut updates `agent_help.md` (which also changes its hash,
   so installed skills report themselves stale; that is intended).
 
