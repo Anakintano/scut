@@ -40,5 +40,10 @@ outcome was written).
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.
 
+A run's ``stdout``, ``stderr`` and events file are written out line by line, as the
+program writes them, so a run killed with no chance to clean up (out of memory, or
+``SIGKILL`` at the end of Slurm's grace period) still has every line it printed. Its
+``outcome.json`` is missing, which is how you tell such a run apart.
+
 Run directories are named by their factors and their input path, so you can find a cell by
 ``ls`` and a ``grep``, without decoding a positional index.

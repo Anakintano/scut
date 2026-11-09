@@ -13,7 +13,7 @@ the same thing by hand, for debugging one cell.
 
 What it produces in the run directory:
 
-    stdout, stderr        the raw streams (with ``--redir``)
+    stdout, stderr        the raw streams (with ``--redir``), **flushed per line**
     events/events-<ts>.jsonl   one JSON object per event, **flushed per line**
     argv.json             exactly what was run
     env.txt               the environment (with ``--output-envs``)
@@ -21,6 +21,12 @@ What it produces in the run directory:
 
 The flush is not incidental: the runs you most want to inspect are the ones
 killed at the wall clock, and an unflushed buffer is exactly what you lose.
+That holds for all three files: a wrapper killed outright (SIGKILL after
+Slurm's KillWait, the OOM killer, srun ending the step) used to leave
+``stdout`` and ``stderr`` empty beside a full events file, and ``scut replay``
+reads exactly those two (#57).  For the same reason the program's pipes are
+read as the bytes arrive (`LineSplitter`), so no line waits in the wrapper's
+memory either.
 
 ``outcome.json`` is the run's sentinel.  It is removed when a run starts and
 written atomically once it has exited, so its presence means "this run
@@ -268,6 +274,7 @@ class Tee:
             self.terminal.flush()
             if self.file is not None:
                 self.file.write(line.encode())
+                self.file.flush()  # see the module docstring
             _call(parser, self.hook, ctx, line.rstrip("\n"))
 
 

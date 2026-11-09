@@ -371,6 +371,31 @@ def test_every_line_reaches_the_parser_while_the_program_runs(tmp_path):
     assert [e["text"] for e in events if e["type"] == "err"] == [f"err {i}" for i in range(20)]
 
 
+def test_killed_wrapper_keeps_its_streams(tmp_path):
+    """The run dir's ``stdout`` and ``stderr`` survive a SIGKILL of the wrapper.
+
+    They were block-buffered and written out only when the wrapper closed
+    them, so a wrapper killed outright (the OOM killer, SIGKILL after Slurm's
+    KillWait, srun ending the step) left them empty, while the events file,
+    flushed per line, kept everything (#57).  ``scut replay`` reads exactly
+    these two files, so nothing could be rebuilt from such a run.
+    """
+    run_dir = tmp_path / "run"
+    proc = start_talker(tmp_path, run_dir)
+    try:
+        # A line goes to the run dir before its event is emitted, so once all
+        # 40 events are in, both streams have been written.
+        wait_for_talker_events(run_dir)
+        proc.kill()
+        proc.wait(timeout=10)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+    assert (run_dir / "stdout").read_text().splitlines() == [f"out {i}" for i in range(20)]
+    assert (run_dir / "stderr").read_text().splitlines() == [f"err {i}" for i in range(20)]
+    assert not (run_dir / "outcome.json").exists()
+
+
 @pytest.mark.parametrize("chunk", [1, 2, 3, 7, 65536])
 def test_lines_are_cut_as_a_text_pipe_cut_them(monkeypatch, chunk):
     """`wrap.LineSplitter` gives the lines ``readline()`` on a text pipe gave,

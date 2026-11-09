@@ -10,9 +10,10 @@ summary: where each record of a campaign is on disk
 - Outcome of a schedule: `<version_dir>/schedules/<id>.json`
 - Its log: `<version_dir>/schedules/<id>.log`
 - Per-task state and timestamps: `tasks.json`
-- Per-run output: `run_dir/{stdout,stderr,events/}`. Each event carries `_ts_us`, when it
-  was emitted, and the stock parser's also `log_time_us`, when the program logged it: both
-  integer microseconds since the Unix epoch
+- Per-run output: `run_dir/{stdout,stderr,events/}`, written line by line, so a run killed
+  outright keeps what it printed (and has no `outcome.json`). Each event carries `_ts_us`,
+  when it was emitted, and the stock parser's also `log_time_us`, when the program logged
+  it: both integer microseconds since the Unix epoch
 - Per-run outcome (exit code, signal, products, `produced`, the dependency hashes it ran
   with, and `halted` or `dependency_changed`): `run_dir/outcome.json`. Its times, as integer
   microseconds since the Unix epoch: `started_at_us` (wrapper), `program_started_at_us`,
