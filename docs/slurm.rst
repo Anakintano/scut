@@ -80,34 +80,90 @@ The mapping
 At the time limit
 =================
 
-submitit asks Slurm to send ``SIGUSR2`` 90 seconds before a job's time limit
-(``--signal=USR2@90`` in every array scut submits). Slurm may send it up to 60
-seconds earlier than asked, and sends it to the job's steps, not to the batch
-shell :footcite:p:`slurm-sbatch`. The step is submitit's Python and what it
-started, scut's wrapper and your program, and scut assumes each of them may
-receive it.
+How a run ends
+--------------
 
-scut lets your run go on to the limit you asked for:
+A run that reaches its time limit ends the same way under Slurm and on your
+own machine: ``SIGTERM``, a grace period, then ``SIGKILL``.
 
-- ``run_one`` ignores the warning. submitit's own handler would take it for
-  the timeout of a job it cannot checkpoint and end the job, killing the run
-  90 to 150 seconds early with no ``outcome.json``.
-- The wrapper ignores it too, and starts your program with it ignored, so the
-  signal's default action (terminate) does not end either of them. A program
-  that wants the warning, to save a checkpoint say, installs its own handler for
-  ``SIGUSR2`` and still gets it. A shell script cannot: a signal ignored when a
-  shell starts cannot be trapped.
-- While your program runs, the wrapper records the warning as ``warned_by``
-  (12) in the events file and in ``outcome.json``.
+- Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, to the job's step,
+  and the grace period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`:
+  120 s on DelftBlue, 30 s by default; ``scontrol show config`` shows it.
+- Under ``scut submit --local``, it comes at ``--until`` or when you stop the
+  run, to the task's process group, and the grace period is 30 s (:doc:`local`).
 
-At the limit itself, Slurm sends ``SIGTERM`` to the step, the wrapper forwards it,
-and after ``KillWait`` seconds Slurm sends ``SIGKILL`` :footcite:p:`slurm-conf`.
-That is the time your program has to finish its last writes and the wrapper has
-to re-hash the dependencies and write ``outcome.json``; ``scontrol show config``
-shows it (120 s on DelftBlue). Such a run is ``failed``, with ``signal`` 15 in
-its outcome, and ``sacct`` says ``TIMEOUT``. If even ``SIGKILL`` comes first,
-the run dir's ``stdout``, ``stderr`` and events still hold every line written
-before it, since all three are flushed per line.
+Either way the wrapper forwards ``SIGTERM`` to your program, so it may get it
+twice, and must survive that. Once the program has exited, the wrapper still
+needs a few seconds of the grace period: it hashes the declared dependencies
+again and writes ``outcome.json``. The run is then ``failed``, with ``signal``
+15 in its outcome, and on Slurm ``sacct`` says ``TIMEOUT``. If even ``SIGKILL``
+comes first, the run dir's ``stdout``, ``stderr`` and events still hold every
+line written before it, since all three are flushed per line.
+
+**For anything you measure, give the program a time budget of its own**, below
+``time_limit_minutes`` (a solver's ``--timeout``, say), and treat the time limit
+as a safety net. A Slurm job's clock starts when the job does, and the program
+starts later by however long the job takes to get there: on DelftBlue, under a
+busy home directory, that was anywhere from one minute to over four within one
+campaign. A cutoff by the time limit therefore gives each task a different
+amount of time; the program's own budget gives each the same.
+
+Cleaning up before the end
+--------------------------
+
+A program that needs time to finish properly (to close a large archive, or
+post-process a partial result) does it on ``SIGTERM``, within the grace period.
+When the program cannot do that itself, a small script around it can:
+
+.. code-block:: bash
+
+   #!/bin/bash
+   # On SIGTERM: stop the solver so it closes its output, then post-process.
+   solver --out result.tar.gz "$@" &
+   pid=$!
+   trap 'kill -TERM "$pid"; wait "$pid"' TERM   # pass it on, let it finish
+   wait "$pid"
+   summarise result.tar.gz > summary.json
+
+Finish well within the grace period: 30 s is the safe assumption anywhere,
+since that is both Slurm's default and the local runner's. Under Slurm the
+solver gets ``SIGTERM`` directly as well. Such a run is still not ``produced``:
+it was cut off, whatever it saved.
+
+The ``SIGUSR2`` that comes first
+--------------------------------
+
+Every array scut submits also gets a warning before the limit: submitit asks
+Slurm for ``SIGUSR2`` 90 seconds before it (``--signal=USR2@90``). Slurm may send
+it up to 60 seconds earlier than asked, and sends it to the job's steps, not the
+batch shell :footcite:p:`slurm-sbatch`: to submitit's Python, scut's wrapper,
+and, it should be assumed, your program.
+
+**scut ignores it.** ``run_one`` ignores it, and the wrapper ignores it and
+starts your program with it ignored. While the program runs, the wrapper records
+it as ``warned_by`` (12) in the events file and in ``outcome.json``, and the run
+goes on to the limit. Before this, the signal ended runs 90 to 150 s early with
+nothing recorded: submitit's handler took it for the timeout of a job it cannot
+checkpoint and ended the job, and the signal's default action ends any process
+that does not handle it.
+
+Ignoring it, rather than passing it on to your program, is deliberate:
+
+- **It is not scut's to give.** Its timing is a submitit default, 90 s that can
+  be 150 s, the same for every program; a program cannot rely on how much
+  warning it gets.
+- **It may not arrive.** Which processes of a step get it depends on how the
+  cluster tracks them; and a job that gets it before submitit's Python has even
+  started dies of it, which scut can only prevent by keeping the signal from
+  the step altogether.
+- **The ending you can rely on already exists.** ``SIGTERM`` at the limit
+  reaches your program under Slurm and locally alike, with a grace period
+  (above); a warning that works under one runner only would be a second, weaker
+  contract.
+
+A warning sent by scut itself, at a time you choose before the deadline and in
+both runners, is a possible feature (`#66
+<https://github.com/k-sidorov/scut/issues/66>`_); say there if you need it.
 
 submitit can also requeue a job on that signal (its ``Checkpointable``). scut
 does not use it: scut's programs restart from scratch, so a requeued timeout

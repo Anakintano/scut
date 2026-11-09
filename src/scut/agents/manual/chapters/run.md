@@ -88,8 +88,10 @@ re-runs a `done` one.
   so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`
   in `sacct`.
 - A run runs to its full `time_limit_minutes`: Slurm's SIGUSR2 shortly before the limit
-  is ignored, and recorded as `warned_by` in its `outcome.json`. A run with `warned_by` and
-  `signal` 15 hit the time limit (`TIMEOUT` in `sacct`).
+  is ignored, and recorded as `warned_by` in its `outcome.json`. At the limit it gets
+  SIGTERM, then `KillWait` (120 s on DelftBlue) before SIGKILL; `warned_by` with `signal`
+  15 means it hit the limit (`TIMEOUT` in `sacct`). For measured work, suggest a time
+  budget in the program itself, below the limit.
 
 ## Cancelling
 

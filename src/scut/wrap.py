@@ -63,11 +63,13 @@ the time limit (``--signal=USR2@90``; Slurm may send it up to 60 s earlier),
 and Slurm sends it to every process of the job step: this wrapper and the
 program too.  Its default action is to terminate, so unhandled it ended the
 run minutes early with nothing recorded (#59).  So the wrapper ignores it from
-its first line, and starts the program with it ignored (a program that wants
-the warning installs its own handler, which still gets it).  While the
-program runs, the wrapper records it as ``warned_by`` (an event, and in
+its first line, and starts the program with it ignored.  While the program
+runs, the wrapper records it as ``warned_by`` (an event, and in
 ``outcome.json``); the run then goes on to the real limit, where the
-``SIGTERM`` it forwards ends it as a timeout.
+``SIGTERM`` it forwards ends it as a timeout.  It is not passed on: its timing
+is submitit's, it may not reach the step at all, and ``SIGTERM`` with a grace
+period is the ending both runners share (``docs/slurm.rst``; a notice of
+scut's own is #66).
 """
 
 from __future__ import annotations
