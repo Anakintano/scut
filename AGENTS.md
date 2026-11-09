@@ -254,6 +254,16 @@ uv run scut …                    # the CLI from this checkout
 - A new test module goes into the `[[tool.mypy.overrides]]` list in `pyproject.toml`.
 - To prove a check works, break the thing it guards once, watch it fail, and revert.
 
+## Rehearsing on a real cluster
+
+A PR that changes Slurm-specific behaviour comes with a rehearsal: a scut config
+and a check under `rehearsals/<slug>/` that a maintainer runs on DelftBlue.
+[CONTRIBUTING.md](CONTRIBUTING.md#rehearsals-on-a-real-cluster) says when one
+is needed, what it consists of, and how it is run without disturbing anyone's
+campaigns. As an agent, write it and try it locally as far as you can; never
+submit it yourself unless the user asks you to, and then follow "Running one"
+there exactly.
+
 ## Commits
 
 One logical change per commit, `scripts/check` green at each. The subject says
