@@ -7,7 +7,9 @@ template, so they are tested rather than commented.
 
 from __future__ import annotations
 
+import io
 import json
+import locale
 import os
 import signal
 import subprocess
@@ -289,6 +291,101 @@ def test_killed_run_keeps_its_events(tmp_path):
     lines = [json.loads(line) for line in files[0].read_text().splitlines() if line.strip()]
     ticks = [e for e in lines if e.get("type") == "tick"]
     assert len(ticks) == 3, f"events emitted before the signal were lost: {lines}"
+
+
+LINE_PARSER = """
+def on_stdout(ctx, line): ctx.emit({"type": "out", "text": line})
+def on_stderr(ctx, line): ctx.emit({"type": "err", "text": line})
+"""
+
+TALKER = """
+import sys, time
+for i in range(20):
+    print(f"out {i}", flush=True)
+    print(f"err {i}", file=sys.stderr, flush=True)
+time.sleep(60)
+"""
+
+
+def start_talker(tmp_path: Path, run_dir: Path) -> subprocess.Popen[bytes]:
+    """The wrapper, with a parser that emits an event per line, around a
+    program that writes 20 lines to each stream and then sleeps for a minute."""
+    (tmp_path / "parser.py").write_text(LINE_PARSER)
+    (tmp_path / "talker.py").write_text(TALKER)
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "scut.wrap",
+            "run",
+            "--parser",
+            str(tmp_path / "parser.py"),
+            "--redir",
+            "--run-dir",
+            str(run_dir),
+            "--",
+            sys.executable,
+            str(tmp_path / "talker.py"),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+        # Its own session, so that the talker can be killed with it by group,
+        # even once a SIGKILL of the wrapper has orphaned it.
+        start_new_session=True,
+    )
+
+
+def wait_for_talker_events(run_dir: Path) -> list[dict]:
+    """The talker's 40 line events, once all are in the events file."""
+    deadline = time.time() + 20
+    lines: list[dict] = []
+    while time.time() < deadline:
+        files = list((run_dir / "events").glob("*.jsonl")) if run_dir.exists() else []
+        if files:
+            lines = [json.loads(line) for line in files[0].read_text().splitlines()]
+            if len(lines) >= 40:
+                return lines
+        time.sleep(0.1)
+    pytest.fail(f"the wrapper passed on {len(lines)} of the talker's 40 lines: {lines}")
+
+
+def test_every_line_reaches_the_parser_while_the_program_runs(tmp_path):
+    """A line the program has written is parsed now, not when it next writes.
+
+    The wrapper read each pipe with ``readline()`` on a text stream, which
+    pulls in all the pipe holds and hands out one line; ``select()`` watches
+    the pipe, not that buffer, so the other lines waited for the program's next
+    write or its exit.  A program that printed and then computed quietly for
+    minutes had its lines in the wrapper's memory all that time, where a kill
+    of the wrapper lost them, events included (found with #57).
+    """
+    run_dir = tmp_path / "run"
+    proc = start_talker(tmp_path, run_dir)
+    try:
+        events = wait_for_talker_events(run_dir)
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+    assert [e["text"] for e in events if e["type"] == "out"] == [f"out {i}" for i in range(20)]
+    assert [e["text"] for e in events if e["type"] == "err"] == [f"err {i}" for i in range(20)]
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 3, 7, 65536])
+def test_lines_are_cut_as_a_text_pipe_cut_them(monkeypatch, chunk):
+    """`wrap.LineSplitter` gives the lines ``readline()`` on a text pipe gave,
+    however the bytes arrive: a lone ``\\r`` and ``\\r\\n`` end a line and
+    become ``\\n``, a character may be split between two reads, and the last
+    line may have no newline."""
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda _do_setlocale=True: "utf-8")
+    data = "plain\nprogress 1%\rprogress 2%\rdone\r\ncafé ✓\n\n\r\rlast".encode()
+    expected = list(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8"))
+    splitter = wrap.LineSplitter()
+    lines = []
+    for i in range(0, len(data), chunk):
+        lines += splitter.feed(data[i : i + chunk])
+    lines += splitter.feed(b"")
+    assert lines == expected
 
 
 # --------------------------------------------------------------------------

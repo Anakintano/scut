@@ -56,10 +56,13 @@ and has no network.
 from __future__ import annotations
 
 import argparse
+import codecs
 import contextlib
 import hashlib
 import importlib.util
+import io
 import json
+import locale
 import os
 import selectors
 import signal
@@ -211,6 +214,63 @@ def _call(parser: ModuleType | None, hook: str, *args: object) -> None:
         getattr(parser, hook)(*args)
 
 
+class LineSplitter:
+    """Cut what one pipe delivers into lines, as ``readline()`` on a text pipe would.
+
+    The wrapper used to call ``readline()`` on the pipe itself.  That reads all
+    the pipe holds into a buffer and returns one line; ``select()`` watches the
+    pipe, not the buffer, so the other lines waited there for the program's
+    next write or its exit, however long that took.  A kill of the wrapper in
+    that time lost them.  So the wrapper reads the pipe with ``os.read`` and
+    hands every complete line on at once.
+
+    The decoder is the one a text pipe uses: the locale's encoding, and
+    universal newlines (``\r\n`` and a lone ``\r`` end a line too, and become
+    ``\n``), so lines come out exactly as they did.
+    """
+
+    def __init__(self) -> None:
+        encoding = locale.getpreferredencoding(False)
+        self._decoder = io.IncrementalNewlineDecoder(
+            codecs.getincrementaldecoder(encoding)(), translate=True
+        )
+        # The start of a line whose end has not arrived yet.
+        self._partial = ""
+
+    def feed(self, data: bytes) -> list[str]:
+        """The lines `data` completes, each with its ``\n``.  Empty `data` is
+        the end of the pipe: the last line is then returned even without one."""
+        text = self._partial + self._decoder.decode(data, final=not data)
+        *lines, self._partial = text.split("\n")
+        complete = [line + "\n" for line in lines]
+        if not data and self._partial:
+            complete.append(self._partial)
+            self._partial = ""
+        return complete
+
+
+@dataclass(frozen=True)
+class Tee:
+    """Where one of the program's streams goes: the terminal, the run dir, the parser."""
+
+    lines: LineSplitter
+    #: The wrapper's own stdout or stderr: the Slurm log, or the terminal.
+    terminal: IO[str]
+    #: The run dir's ``stdout`` or ``stderr``, with ``--redir``.
+    file: IO[bytes] | None
+    #: The parser hook each line is passed to.
+    hook: str
+
+    def feed(self, data: bytes, ctx: Context, parser: ModuleType | None) -> None:
+        """Pass on every line `data` completes (`LineSplitter.feed`)."""
+        for line in self.lines.feed(data):
+            self.terminal.write(line)
+            self.terminal.flush()
+            if self.file is not None:
+                self.file.write(line.encode())
+            _call(parser, self.hook, ctx, line.rstrip("\n"))
+
+
 def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: bool) -> int:
     files = contextlib.ExitStack()
     stdout_f = stderr_f = None
@@ -218,7 +278,7 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         stdout_f = files.enter_context((ctx.run_dir / "stdout").open("wb"))
         stderr_f = files.enter_context((ctx.run_dir / "stderr").open("wb"))
 
-    proc: subprocess.Popen[str] | None = None
+    proc: subprocess.Popen[bytes] | None = None
     forwarded: dict[str, int] = {}
 
     def forward(signum: int, _frame: FrameType | None = None) -> None:
@@ -239,9 +299,8 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
             signal.signal(sig, forward)
 
     try:
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1, text=True
-        )
+        # Binary pipes, read with os.read: see `LineSplitter`.
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         _call(parser, "on_start", ctx)
 
         # Both are PIPEs, so neither is None; the assert is for the type
@@ -251,6 +310,10 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         out_stream, err_stream = proc.stdout, proc.stderr
         files.callback(out_stream.close)
         files.callback(err_stream.close)
+        tees = {
+            out_stream.fileno(): Tee(LineSplitter(), sys.stdout, stdout_f, "on_stdout"),
+            err_stream.fileno(): Tee(LineSplitter(), sys.stderr, stderr_f, "on_stderr"),
+        }
 
         sel = selectors.DefaultSelector()
         sel.register(out_stream, selectors.EVENT_READ)
@@ -267,24 +330,12 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         # below forwards the signal to a child that is already gone.
         while sel.get_map():
             for key, _ in sel.select():
-                # The registered object itself, typed: `key.fileobj` is not.
-                stream = out_stream if key.fileobj is out_stream else err_stream
-                line = stream.readline()
-                if not line:
-                    sel.unregister(stream)
-                    continue
-                if stream is out_stream:
-                    sys.stdout.write(line)
-                    sys.stdout.flush()
-                    if stdout_f:
-                        stdout_f.write(line.encode())
-                    _call(parser, "on_stdout", ctx, line.rstrip("\n"))
-                else:
-                    sys.stderr.write(line)
-                    sys.stderr.flush()
-                    if stderr_f:
-                        stderr_f.write(line.encode())
-                    _call(parser, "on_stderr", ctx, line.rstrip("\n"))
+                # Whatever the pipe holds, up to 64 KiB (the pipe's default
+                # capacity on Linux); b"" means the program closed it.
+                data = os.read(key.fd, 65536)
+                if not data:
+                    sel.unregister(key.fileobj)
+                tees[key.fd].feed(data, ctx, parser)
 
         # Both pipes are at EOF, so the child has closed them; `wait()` reaps it
         # (and still waits, correctly, if a grandchild held the pipes open).
