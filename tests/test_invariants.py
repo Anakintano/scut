@@ -7,6 +7,7 @@ template, so they are tested rather than commented.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import locale
@@ -394,6 +395,71 @@ def test_killed_wrapper_keeps_its_streams(tmp_path):
     assert (run_dir / "stdout").read_text().splitlines() == [f"out {i}" for i in range(20)]
     assert (run_dir / "stderr").read_text().splitlines() == [f"err {i}" for i in range(20)]
     assert not (run_dir / "outcome.json").exists()
+
+
+WAITER = """
+import sys, time
+from pathlib import Path
+print("ready", flush=True)
+while not Path(sys.argv[1]).exists():
+    time.sleep(0.05)
+print("done", flush=True)
+"""
+
+
+def test_time_limit_warning_does_not_end_the_run(tmp_path):
+    """Slurm's SIGUSR2 ahead of the time limit reaches every process of the
+    step; the run records it and goes on (#59).
+
+    Unhandled, its default action ended the wrapper and the program minutes
+    before the limit, with no ``outcome.json``.  The signal goes to the whole
+    process group here, as Slurm sends it to the whole step.
+    """
+    (tmp_path / "waiter.py").write_text(WAITER)
+    run_dir, go = tmp_path / "run", tmp_path / "go"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "scut.wrap",
+            "run",
+            "--redir",
+            "--run-dir",
+            str(run_dir),
+            "--",
+            sys.executable,
+            str(tmp_path / "waiter.py"),
+            str(go),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")},
+        start_new_session=True,
+    )
+    try:
+        # "ready" in the run dir means the read loop runs, so the wrapper
+        # listens for the warning by now.
+        deadline = time.time() + 20
+        while not (run_dir / "stdout").exists() or not (run_dir / "stdout").read_text():
+            assert time.time() < deadline, "the program never started"
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGUSR2)
+        time.sleep(0.2)
+        go.touch()
+        assert proc.wait(timeout=20) == 0
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+
+    assert (run_dir / "stdout").read_text() == "ready\ndone\n"
+    outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert outcome["produced"] is True
+    assert outcome["signal"] is None
+    assert outcome["warned_by"] == signal.SIGUSR2
+    assert {"type": "meta", "warned_by": signal.SIGUSR2} in [
+        {k: v for k, v in e.items() if k != "_ts_us"} for e in read_events(run_dir)
+    ]
 
 
 @pytest.mark.parametrize("chunk", [1, 2, 3, 7, 65536])

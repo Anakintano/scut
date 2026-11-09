@@ -82,6 +82,20 @@ Maximum wall time
    config``; Konstantin, 2026-11-07): scut's default of 1000 tasks per array
    fits.
 
+End of a job
+============
+
+What Slurm does at a job's time limit (:doc:`../slurm`, "At the time limit"),
+from ``scontrol show config`` (Konstantin, 2026-11-09):
+
+- ``KillWait`` 120 s: from ``SIGTERM`` at the limit to ``SIGKILL``, Slurm's
+  default being 30 s :footcite:p:`slurm-conf`;
+- ``OverTimeLimit`` 0: no minutes past ``--time``;
+- ``ProctrackType`` ``proctrack/cgroup``: a step's processes are tracked by
+  cgroup, so none escapes the kill;
+- ``JobRequeue`` 1, but ``PreemptType`` unset and ``PreemptMode`` ``OFF``: no
+  job is preempted.
+
 Software
 ========
 
@@ -135,3 +149,7 @@ Scheduler
 
 Accounting tools
    ``sacct``.
+
+.. rubric:: Sources
+
+.. footbibliography::

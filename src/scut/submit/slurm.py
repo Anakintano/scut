@@ -44,6 +44,11 @@ quietly corrupting a comparison:
   alerts, which the user's ``[mail]`` channel sends at once.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
+* **A run goes on to its time limit.**  submitit's ``SIGUSR2`` ahead of the
+  limit is ignored in `run_one` (and recorded by the wrapper): submitit's own
+  handler would end the job there, minutes early, with the run unrecorded
+  (#59).  At the limit, Slurm's ``SIGTERM`` ends the run through the wrapper,
+  which has ``KillWait`` to write its outcome, and ``sacct`` says ``TIMEOUT``.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.  It is the limit of
@@ -75,7 +80,7 @@ from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT
+from scut.wrap import HALT_EXIT, TIME_LIMIT_WARNING
 
 from .common import (
     LOCKED,
@@ -395,6 +400,14 @@ def run_one(
     has finished and written its ``outcome.json`` by then, which stays the
     record of what happened.
     """
+    # Not left to submitit: its handler takes the warning for a timeout of a
+    # job that cannot be checkpointed and raises, which ends the job and so
+    # the run, 90-150 s before the limit (#59).  Ignored rather than handled,
+    # because a handler that logs could deadlock on the logger's lock; the
+    # wrapper inherits it ignored, which also covers its interpreter's
+    # start-up, and records it itself once the program runs.  Never restored:
+    # a warning after the run would still fail a finished job.
+    signal.signal(TIME_LIMIT_WARNING, signal.SIG_IGN)
     tasks = Path(ref["tasks_path"]) if ref is not None else None
     task_id = ref["task_id"] if ref is not None else None
     if tasks is not None and scut_sha256 is not None:

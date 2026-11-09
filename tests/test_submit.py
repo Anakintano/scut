@@ -103,6 +103,26 @@ def test_run_one_returns_on_success_and_raises_on_failure(tmp_path):
     assert e.value.exit_code == 3
 
 
+def test_run_one_goes_on_through_the_time_limit_warning(tmp_path, monkeypatch):
+    """SIGUSR2 ahead of the limit does not end the job (#59).
+
+    submitit's handler for it raises in `run_one`'s wait when the job cannot
+    be checkpointed, which ended the job, and the run, minutes early.  The
+    stand-in below raises the same way; the program sends the signal to its
+    parent, the process `run_one` runs in.
+    """
+
+    def submitit_handler(signum, frame):
+        raise RuntimeError("Job not requeued because: timed-out and not checkpointable.")
+
+    previous = signal.signal(signal.SIGUSR2, submitit_handler)
+    try:
+        prog = "import os, signal, time; os.kill(os.getppid(), signal.SIGUSR2); time.sleep(0.2)"
+        assert slurm.run_one([sys.executable, "-c", prog], str(tmp_path / "run")) == 0
+    finally:
+        signal.signal(signal.SIGUSR2, previous)
+
+
 def test_run_failed_survives_pickling():
     """submitit pickles the exception back to the submitting side."""
     import pickle

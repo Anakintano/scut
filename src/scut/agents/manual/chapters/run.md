@@ -87,6 +87,9 @@ re-runs a `done` one.
   campaign, and which 1-based range of its tasks. `squeue` and `sacct` show that name, and
   so does the subject of Slurm's mail for the array. A run that exited nonzero is `FAILED`
   in `sacct`.
+- A run runs to its full `time_limit_minutes`: Slurm's SIGUSR2 shortly before the limit
+  is ignored, and recorded as `warned_by` in its `outcome.json`. A run with `warned_by` and
+  `signal` 15 hit the time limit (`TIMEOUT` in `sacct`).
 
 ## Cancelling
 

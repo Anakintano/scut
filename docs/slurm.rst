@@ -59,7 +59,7 @@ The mapping
        when the program exits non-zero, or the run halts, ``run_one`` raises,
        so Slurm records the array task ``FAILED`` (and its failure mail can
        fire); the wall limit is ``TIMEOUT``, after the wrapper has forwarded
-       the signal and written its outcome.
+       the signal and written its outcome (see "At the time limit" below).
    * - halts (``scut.halt``)
      - checked on the node: ``run_one`` compares the scut it imported with
        the one that submitted, and the wrapper checks declared files before
@@ -76,6 +76,44 @@ The mapping
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
        passes ``--mail-user`` (:doc:`user/alerts`).
+
+At the time limit
+=================
+
+submitit asks Slurm to send ``SIGUSR2`` 90 seconds before a job's time limit
+(``--signal=USR2@90`` in every array scut submits). Slurm may send it up to 60
+seconds earlier than asked, and sends it to the job's steps, not to the batch
+shell :footcite:p:`slurm-sbatch`. The step is submitit's Python and what it
+started, scut's wrapper and your program, and scut assumes each of them may
+receive it.
+
+scut lets your run go on to the limit you asked for:
+
+- ``run_one`` ignores the warning. submitit's own handler would take it for
+  the timeout of a job it cannot checkpoint and end the job, killing the run
+  90 to 150 seconds early with no ``outcome.json``.
+- The wrapper ignores it too, and starts your program with it ignored, so the
+  signal's default action (terminate) does not end either of them. A program
+  that wants the warning, to save a checkpoint say, installs its own handler for
+  ``SIGUSR2`` and still gets it. A shell script cannot: a signal ignored when a
+  shell starts cannot be trapped.
+- While your program runs, the wrapper records the warning as ``warned_by``
+  (12) in the events file and in ``outcome.json``.
+
+At the limit itself, Slurm sends ``SIGTERM`` to the step, the wrapper forwards it,
+and after ``KillWait`` seconds Slurm sends ``SIGKILL`` :footcite:p:`slurm-conf`.
+That is the time your program has to finish its last writes and the wrapper has
+to re-hash the dependencies and write ``outcome.json``; ``scontrol show config``
+shows it (120 s on DelftBlue). Such a run is ``failed``, with ``signal`` 15 in
+its outcome, and ``sacct`` says ``TIMEOUT``. If even ``SIGKILL`` comes first,
+the run dir's ``stdout``, ``stderr`` and events still hold every line written
+before it, since all three are flushed per line.
+
+submitit can also requeue a job on that signal (its ``Checkpointable``). scut
+does not use it: scut's programs restart from scratch, so a requeued timeout
+times out again, and a requeue reruns a task in its old run dir behind scut's
+back. A failed task is rerun by the next ``scut submit`` instead, in a new
+directory.
 
 Which limit applies
 ===================
@@ -165,3 +203,7 @@ output. scut does not choose the partition or account for you, does not
 retry failed tasks by itself (``scut submit`` resubmits what is ``pending``),
 and passes nothing to sbatch that the config does not say, beyond
 ``--ntasks=1``.
+
+.. rubric:: Sources
+
+.. footbibliography::
