@@ -256,46 +256,13 @@ uv run scut …                    # the CLI from this checkout
 
 ## Rehearsing on a real cluster
 
-The suite fakes Slurm (see above), so it cannot catch what only a real cluster
-does: which processes a signal reaches, what `sacct` reports, how long KillWait
-is. So a PR that changes **Slurm-specific behaviour** carries a *rehearsal*: a
-procedure a maintainer runs on DelftBlue, in the PR description under
-"Rehearsal on DelftBlue". Slurm-specific behaviour means: a fix for a bug only
-seen under Slurm, a feature that only means something there, or any change to
-what runs on a compute node under sbatch (`submit/slurm.py`, `run_one`, the
-wrapper's signal handling, `limits.py`, `nodes.py`). #61 and #62 are examples.
-
-A rehearsal is:
-
-- **Minimal.** scut, `bash` and coreutils; no data, no packages, nothing
-  beyond the `python3` the wrapper needs. One task, or as few as show the
-  behaviour; 1 CPU, about 100 MB, and the shortest time limit that shows it
-  (short jobs are backfilled sooner). The input can be the config itself.
-- **Unattended.** The queue can take hours, so no step waits for the job to
-  start or times anything by hand. The job triggers what is tested itself (the
-  program kills its own wrapper, sleeps past its limit), and every check reads
-  files and `sacct` once the job has left the queue.
-- **Two-sided.** It says what to expect with the change *and* without it (on
-  master), so a pass cannot be a no-op.
-- **Isolated** from other rehearsals and from the user's real work:
-  - one directory per PR, `~/scut-rehearsals/<PR>/`, holding the config, the
-    campaign and the venv, and `experiment_name = "rehearsal-<PR>"`;
-  - **its own scut**, in a venv in that directory, installed from the PR's
-    head commit, never `uv tool install`. A queued job checks the scut and
-    the wrapper that submitted it, so replacing the user's scut halts every
-    campaign they have queued (`halt.py`), and reinstalling into a venv whose
-    job is queued halts the rehearsal. A comparison with master gets a second
-    venv and its own copy of the config;
-  - its own alerts and campaign registry: `export XDG_STATE_HOME="$R/state"
-    XDG_CONFIG_HOME="$R/config"` in the shell that builds and submits. sbatch
-    passes them on to the job, so nothing reaches the user's banner or their
-    `[mail]`;
-  - cancelled only by job id, never by user or by name pattern.
-- **Tried locally first**, as far as it can be (`scut submit --local`, or
-  the wrapper run directly), and the PR says what that showed.
-
-The maintainer posts the result (the `sacct` line and the checked files) on the
-PR, and removes `~/scut-rehearsals/<PR>/` once nothing of it is queued.
+A PR that changes Slurm-specific behaviour comes with a rehearsal: a scut config
+and a check under `rehearsals/<slug>/` that a maintainer runs on DelftBlue.
+[CONTRIBUTING.md](CONTRIBUTING.md#rehearsals-on-a-real-cluster) says when one
+is needed, what it consists of, and how it is run without disturbing anyone's
+campaigns. As an agent, write it and try it locally as far as you can; never
+submit it yourself unless the user asks you to, and then follow "Running one"
+there exactly.
 
 ## Commits
 
