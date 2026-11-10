@@ -308,9 +308,10 @@ pinned by a test in ``tests/test_invariants.py``:
    With one file per fact, it costs one run's record, and the rest of the campaign
    survives it. The test pins the most visible case: a rerun never overwrites a previous
    one.
-4. **A killed run keeps its data.** The event file is line-buffered and flushed per event,
-   and the wrapper forwards ``SIGTERM``/``SIGXCPU`` to your program rather than dying and
-   leaving it orphaned — because the runs you most want to inspect are the ones that hit the
+4. **A killed run keeps its data.** The wrapper hands each line of your program's output
+   on as soon as it arrives, the run dir's ``stdout``, ``stderr`` and event file are
+   flushed per line, and the wrapper forwards ``SIGTERM``/``SIGXCPU`` to your program
+   rather than dying and leaving it orphaned — because the runs you most want to inspect are the ones that hit the
    wall clock. Relatedly, **the wrapper never outlives its program**: its read loop used to
    be able to reach a ``select()`` with both pipes already closed, which blocks in
    ``epoll_wait`` for ever. A task that hit it spent its entire allocation doing nothing,
