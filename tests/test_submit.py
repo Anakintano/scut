@@ -533,10 +533,10 @@ def _sleeper(tmp_path) -> Path:
 
 
 def _alerts_toml(text: str) -> None:
-    from scut import notify
+    from scut.alerts import settings
 
-    notify.config_path().parent.mkdir(parents=True, exist_ok=True)
-    notify.config_path().write_text(text)
+    settings.config_path().parent.mkdir(parents=True, exist_ok=True)
+    settings.config_path().write_text(text)
 
 
 def test_arrays_are_named_after_the_campaign_and_their_range(tmp_path, monkeypatch, fake_submitit):

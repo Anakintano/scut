@@ -565,12 +565,12 @@ def mail_parameters(tasks_path: Path) -> dict[str, str]:
     """
     if alerts.is_muted(tasks_path):
         return {}
-    from scut import notify
+    from scut.alerts import settings
 
-    cfg = notify.load()
+    cfg = settings.load()
     if cfg is None or cfg.slurm_mail is None:
         return {}
-    return {"mail-type": notify.SLURM_MAIL_TYPES[cfg.slurm_mail]}
+    return {"mail-type": settings.SLURM_MAIL_TYPES[cfg.slurm_mail]}
 
 
 def submit(tasks_path: Path, *, limit: int | None = None) -> int:

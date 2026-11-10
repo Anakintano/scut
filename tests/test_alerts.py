@@ -14,7 +14,9 @@ from test_schedule import FakeSystemd, build_sleeper
 
 from scut import alerts, cli, clock, systemd
 from scut.agents import manual as agent_help
-from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity
+from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity, messages
+from scut.alerts.markup import Paragraph
+from scut.alerts.writers import Html, PlainText
 from scut.config import Refusal
 from scut.submit import local, outcome, slurm
 from scut.wrap import OUTCOME_FILE
@@ -121,6 +123,43 @@ def test_every_kind_renders_a_subject_even_from_an_empty_detail(kind):
     assert _alert(kind, {}).subject.startswith("lift#3: ")
 
 
+@pytest.mark.parametrize("campaign", [LIFT, None])
+@pytest.mark.parametrize("kind", alerts.CATALOGUE)
+def test_every_kind_renders_a_mail_even_from_an_empty_detail(kind, campaign):
+    """A mail is rendered by whichever scut retries the push, from any scut's record."""
+    document = messages.mail(_alert(kind, {}, campaign))
+    assert PlainText()(document).count("scut alerts ack 000000000000") == 1
+    lead = document.blocks[0]
+    assert isinstance(lead, Paragraph)
+    assert lead.accent, "the lead is set apart"
+    assert ("tasks.json" in PlainText().block(lead)) == (campaign is not None)
+    assert "<html>" in Html(accent="#000")(document)
+
+
+def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
+    halt = {
+        "at": "2026-11-06T10:00:00+01:00",
+        "node": "cmp1",
+        "task": "a",
+        "run_dir": "/runs/a",
+        "when": "start",
+        "changed": [{"dependency": "solver", "path": "/s", "expected": "e" * 64, "found": None}],
+    }
+    plain = PlainText()(messages.mail(_alert("schedule.halted", {"id": "s1", "halt": halt})))
+    assert plain.startswith(
+        "Error about your campaign `/x/3/tasks.json` after the timed run `s1` was halted: "
+        "solver changed\n"
+    )
+    assert (
+        "Node `cmp1` found it before running task `a`, on Nov 6, 2026 at 10:00:00 (UTC+01)."
+        in plain
+    )
+    assert (
+        f"- Dependency: `solver`, path: `/s`, expected sha256: `{'e' * 12}`, found: nothing there"
+        in plain
+    )
+
+
 @pytest.mark.parametrize(
     ("kind", "detail"),
     [
@@ -135,6 +174,9 @@ def test_every_kind_renders_a_subject_even_from_an_empty_detail(kind):
                 "span": [1, 2],
                 "failed_by_host": {"cmp1": 1},
                 "failed_run_dirs": ["/runs/a"],
+                "failed_runs": [
+                    {"position": 1, "program": "p", "factors": {"x": 1}, "input": "/in/a"}
+                ],
                 "look": "scut status x",
             },
         ),
