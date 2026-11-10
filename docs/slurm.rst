@@ -143,27 +143,29 @@ it was cut off, whatever it saved.
 The ``SIGUSR2`` that comes first
 --------------------------------
 
-Every array scut submits also gets a warning before the limit: submitit asks
-Slurm for ``SIGUSR2`` 90 seconds before it (``--signal=USR2@90``). Slurm may send
-it up to 60 seconds earlier than asked, and sends it to the job's steps, not the
-batch shell :footcite:p:`slurm-sbatch`: to submitit's Python, scut's wrapper,
-and, it should be assumed, your program.
+submitit asks Slurm for a warning before the limit: ``SIGUSR2``, 90 seconds
+before it (``--signal=USR2@90``), which Slurm may send up to 60 seconds
+earlier than asked, to the job's step :footcite:p:`slurm-sbatch`. submitit's
+handler for it took it for the timeout of a job it cannot checkpoint, and
+ended the job there, 90 to 150 s early, with nothing recorded; a job that got
+it before submitit's Python had even started died of it.
 
-**scut ignores it.** ``run_one`` ignores it, and the wrapper ignores it and
-starts your program with it ignored. While the program runs, the wrapper records
-it as ``warned_by`` (12) in the events file and in ``outcome.json``, and the run
-goes on to the limit. Before this, the signal ended runs 90 to 150 s early with
-nothing recorded: submitit's handler took it for the timeout of a job it cannot
-checkpoint and ended the job, and the signal's default action ends any process
-that does not handle it.
+**scut keeps it from your run.** It asks for the signal to go to the batch
+shell only (``--signal=B:USR2@90``), and the batch script ignores it
+(``trap '' USR2``) before it starts ``srun``; on DelftBlue, no process of the
+job step then gets anything (:doc:`clusters/delftblue`). ``run_one`` replaces
+submitit's handler as well, with one that does nothing, in case the signal
+reaches it anyway. Your program starts with ``SIGUSR2`` at its default, as it
+would without scut, and the run goes on to its limit.
 
-Ignoring it, rather than passing it on to your program, is deliberate:
+Keeping it from your program, rather than passing it on, is deliberate:
 
 - **It is not scut's to give.** Its timing is a submitit default, 90 s that can
   be 150 s, the same for every program; a program cannot rely on how much
   warning it gets.
-- **It may not arrive.** Which processes of a step get it depends on how the
-  cluster tracks them; and a job that gets it before submitit's Python has even
+- **It may not arrive.** Which processes of a step get it depends on the
+  cluster: on DelftBlue, only the process ``srun`` started, and even that one
+  did not always get it. And a job that gets it before submitit's Python has
   started dies of it, which scut can only prevent by keeping the signal from
   the step altogether.
 - **The ending you can rely on already exists.** ``SIGTERM`` at the limit

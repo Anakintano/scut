@@ -123,6 +123,40 @@ def test_run_one_goes_on_through_the_time_limit_warning(tmp_path, monkeypatch):
         signal.signal(signal.SIGUSR2, previous)
 
 
+def test_run_one_starts_the_run_with_sigusr2_at_its_default(tmp_path):
+    """`run_one` replaces submitit's handler with one that does nothing, not
+    with SIG_IGN, which the wrapper and the program would inherit: a shell
+    script cannot even trap a signal it started with ignored."""
+    prog = "import signal, sys; sys.exit(signal.getsignal(signal.SIGUSR2) is not signal.SIG_DFL)"
+    previous = signal.getsignal(signal.SIGUSR2)
+    try:
+        assert slurm.run_one([sys.executable, "-c", prog], str(tmp_path / "run")) == 0
+    finally:
+        signal.signal(signal.SIGUSR2, previous)
+
+
+def test_the_batch_shell_alone_gets_sigusr2_and_ignores_it(tmp_path, fake_submitit):
+    """submitit's ``--signal=USR2@90`` went to the job step, where it ended
+    runs minutes early or killed them outright (#59).  The batch script scut
+    submits sends it to the batch shell, which ignores it before ``srun``."""
+    from submitit.slurm.slurm import _make_sbatch_string
+
+    assert slurm.submit(_sleeper(tmp_path)) == 0
+    [array] = fake_submitit
+    script = _make_sbatch_string(
+        command="python3 -m submitit.core._submit",
+        folder=tmp_path / "slurmlogs",
+        setup=array["slurm_setup"],
+        additional_parameters=array["slurm_additional_parameters"],
+    )
+    lines = script.splitlines()
+    assert [line for line in lines if line.startswith("#SBATCH --signal")] == [
+        "#SBATCH --signal=B:USR2@90"
+    ]
+    srun = next(i for i, line in enumerate(lines) if line.startswith("srun "))
+    assert lines.index("trap '' USR2") < srun
+
+
 #: A program that stands for scut's wrapper and what it starts: a child in its
 #: process group that waits for SIGTERM, and a parent that, once the child is
 #: ready, sends SIGTERM to `run_one`'s process, as Slurm does at the time limit.

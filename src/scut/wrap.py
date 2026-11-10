@@ -57,19 +57,6 @@ file replaced on another host within about five seconds, so one mismatch is
 taken at its word rather than confirmed by a second.  ``git`` and ``command``
 dependencies are not checked here: a node may have neither git nor the tools,
 and has no network.
-
-**The time-limit warning.**  submitit asks Slurm for ``SIGUSR2`` 90 s before
-the time limit (``--signal=USR2@90``; Slurm may send it up to 60 s earlier),
-and Slurm sends it to every process of the job step: this wrapper and the
-program too.  Its default action is to terminate, so unhandled it ended the
-run minutes early with nothing recorded (#59).  So the wrapper ignores it from
-its first line, and starts the program with it ignored.  While the program
-runs, the wrapper records it as ``warned_by`` (an event, and in
-``outcome.json``); the run then goes on to the real limit, where the
-``SIGTERM`` it forwards ends it as a timeout.  It is not passed on: its timing
-is submitit's, it may not reach the step at all, and ``SIGTERM`` with a grace
-period is the ending both runners share (``docs/slurm.rst``; a notice of
-scut's own is #66).
 """
 
 from __future__ import annotations
@@ -104,8 +91,6 @@ HALT_FILE = "HALTED.json"
 #: an outcome that says ``halted`` or ``dependency_changed``, since a program
 #: may exit 75 by itself.
 HALT_EXIT = 75
-#: What Slurm sends ahead of the time limit; see "The time-limit warning" above.
-TIME_LIMIT_WARNING = signal.SIGUSR2
 
 
 @dataclass(frozen=True)
@@ -149,7 +134,6 @@ class Context:
         # the module would leak from one run into the next.
         self.state: Any = None
         self.killed_by: int | None = None  # the signal forwarded to the child, if any
-        self.warned_by: int | None = None  # TIME_LIMIT_WARNING, if it came while the child ran
         # When `run_live` started the program and got it back, in microseconds
         # (see `now_us`), for ``outcome.json``; None until it does.
         self.program_started_at_us: int | None = None
@@ -317,22 +301,14 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         if proc is not None and proc.poll() is None:
             proc.send_signal(signum)
 
-    def warn(signum: int, _frame: FrameType | None = None) -> None:
-        """Record the time-limit warning, and go on: see the module docstring."""
-        ctx.warned_by = signum
-        ctx.emit({"type": "meta", "warned_by": signum})
-
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGXCPU):
         # Not all platforms have SIGXCPU.
         with contextlib.suppress(ValueError, AttributeError, OSError):
             signal.signal(sig, forward)
 
     try:
-        # Binary pipes, read with os.read: see `LineSplitter`.  The program
-        # inherits TIME_LIMIT_WARNING ignored, as `main` set it; only then
-        # does the wrapper itself start listening for it.
+        # Binary pipes, read with os.read: see `LineSplitter`.
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        signal.signal(TIME_LIMIT_WARNING, warn)
         _call(parser, "on_start", ctx)
 
         # Both are PIPEs, so neither is None; the assert is for the type
@@ -383,9 +359,6 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
         )
         return code
     finally:
-        # Ignored again before `main` closes the events file that `warn`
-        # writes to: a warning after the program has exited changes nothing.
-        signal.signal(TIME_LIMIT_WARNING, signal.SIG_IGN)
         files.close()
 
 
@@ -546,8 +519,7 @@ def write_outcome(
     program started and exited.  Slurm's elapsed time covers the wrapper, and
     the wrapper hashes every expected file before and after the program; these
     keep that time apart from the program's, which is what an experiment
-    measures.  All four times are integer microseconds (see `now_us`).  It
-    also says whether the program was warned of the time limit (``warned_by``).
+    measures.  All four times are integer microseconds (see `now_us`).
     """
     finished_us = now_us()
     found: dict[str, dict[str, Any] | None] = {}
@@ -571,8 +543,6 @@ def write_outcome(
     if program is not None:
         outcome["program_started_at_us"] = program.program_started_at_us
         outcome["program_exited_at_us"] = program.program_exited_at_us
-        if program.warned_by is not None:
-            outcome["warned_by"] = program.warned_by
     dependencies = {e.name: {"path": e.path, "sha256": e.sha256} for e in checked}
     if dependencies:
         outcome["dependencies"] = dependencies
@@ -641,9 +611,6 @@ def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
 
     if args.mode == "run":
-        # First, so that a warning during the hashing below does not end the
-        # run either: see "The time-limit warning" above.
-        signal.signal(TIME_LIMIT_WARNING, signal.SIG_IGN)
         cmd = args.cmd
         if cmd and cmd[0] == "--":  # `-- cmd ...` is how scut submit passes it
             cmd = cmd[1:]
