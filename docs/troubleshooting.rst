@@ -44,13 +44,6 @@ A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
    ``scut alerts`` and ``scut agent-help halts``.
 
-Runs that hit the time limit on Slurm have no ``outcome.json`` and stay ``submitted``
-   ``sacct`` says ``TIMEOUT``, but the run dir has no ``outcome.json``, and
-   the submitit log (``slurmlogs/<job>_<task>_log.err``) says "Bypassing
-   signal SIGTERM". Older versions of scut did not pass Slurm's ``SIGTERM``
-   on to the run, so ``SIGKILL`` ended it unrecorded. Upgrade scut and rebuild
-   (:doc:`slurm`, "At the time limit").
-
 ``scut nodes``: "N task(s) had no sacct row"
    Still pending, or past the cluster's accounting retention. Run ``scut
    nodes`` soon after a campaign finishes.

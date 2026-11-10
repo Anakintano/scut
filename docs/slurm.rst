@@ -95,10 +95,6 @@ that. Once the program has exited, the wrapper writes ``outcome.json``, with
 ``signal`` 15, well within ``KillWait``, and ``sacct`` says ``TIMEOUT``.
 ``scancel`` most likely reaches the run the same way.
 
-Before this, the wrapper and your program were never told: ``SIGKILL`` ended
-them once ``KillWait`` was up, with no ``outcome.json``, and the task stayed
-``submitted``.
-
 Which limit applies
 ===================
 
