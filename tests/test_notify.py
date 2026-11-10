@@ -665,16 +665,12 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
         "\n"
         "Failures per node:\n"
         "\n"
-        "| Node     | Number of failures |\n"
-        "|----------|--------------------|\n"
-        "| `cmp299` | 2                  |\n"
+        "- Node: `cmp299`, number of failures: 2\n"
         "\n"
         "Failed runs:\n"
         "\n"
-        "| Factor `x` | Factor `big` | Input   |\n"
-        "|------------|--------------|---------|\n"
-        "| `y`        | `true`       | `/in/a` |\n"
-        "| `10`       |              | `/in/b` |\n"
+        "- Factor `x`: `y`, factor `big`: `true`, input: `/in/a`\n"
+        "- Factor `x`: `10`, input: `/in/b`\n"
         "\n"
         "To investigate the failures, run `scut status /x/3/tasks.json`.\n"
         "\n"
@@ -690,7 +686,7 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
 def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():
     """Records before `failed_runs` have only the run dirs; a retry still shows them."""
     plain = PlainText()(messages.mail(_array_alert()))
-    assert "| `/runs/b`     |" in plain
+    assert "- Run directory: `/runs/a`\n- Run directory: `/runs/b`\n" in plain
     assert "These are the first" not in plain
     many = _array_alert()
     assert isinstance(many.detail, alerts.ArrayFinished)

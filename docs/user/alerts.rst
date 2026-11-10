@@ -123,8 +123,9 @@ you share with coauthors, and each machine (your laptop, the cluster) has its ow
   short lines; a mail opens with a sentence on what happened to which campaign, puts what
   failed in tables (failures per node, and each failed run's factors and input), and ends
   with when and where the alert was issued and the command that acknowledges it. With
-  ``format = "text"`` the tables are Markdown-style, lined up for a fixed-width font;
-  ``"html"`` sends the same as real tables, with that text as the plain alternative.
+  ``format = "text"`` each table is a list, one row per line (``- Node: `cmp1`, number of
+  failures: 2``), so that it reads the same in any font; ``"html"`` sends real tables,
+  with that text as the plain alternative.
 
 Keeping the secrets secret
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

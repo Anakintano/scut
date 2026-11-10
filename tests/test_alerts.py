@@ -153,7 +153,10 @@ def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
         "Node `cmp1` found it before running task `a`, on Nov 6, 2026 at 10:00:00 (UTC+01)."
         in plain
     )
-    assert f"| `solver`   | `/s` | `{'e' * 12}`  | nothing there |" in plain
+    assert (
+        f"- Dependency: `solver`, path: `/s`, expected sha256: `{'e' * 12}`, found: nothing there"
+        in plain
+    )
 
 
 @pytest.mark.parametrize(
