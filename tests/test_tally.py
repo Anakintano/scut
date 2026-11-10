@@ -18,8 +18,8 @@ import pytest
 from loguru import logger
 from test_schedule import build_sleeper
 
-from scut import alerts, notify, tally
-from scut.alerts import ArrayFinished, Severity
+from scut import alerts, tally
+from scut.alerts import ArrayFinished, Severity, settings
 from scut.config import ScutError
 from scut.model import TaskRef, TasksFile
 from scut.submit import slurm
@@ -235,9 +235,9 @@ def test_no_campaign_finished_while_tasks_are_pending(campaign, monkeypatch):
 
 def test_the_array_mail_goes_out_from_the_node(campaign, monkeypatch):
     tasks, data = campaign
-    notify.config_path().parent.mkdir(parents=True)
-    notify.config_path().write_text('[mail]\nto = "me@example.org"\nmin_severity = "info"\n')
-    monkeypatch.setattr("scut.notify.shutil.which", lambda _: "/bin/mail")
+    settings.config_path().parent.mkdir(parents=True)
+    settings.config_path().write_text('[mail]\nto = "me@example.org"\nmin_severity = "info"\n')
+    monkeypatch.setattr("scut.alerts.channels.shutil.which", lambda _: "/bin/mail")
     mails: list[list[str]] = []
     real_run = subprocess.run
 
@@ -247,7 +247,7 @@ def test_the_array_mail_goes_out_from_the_node(campaign, monkeypatch):
             return subprocess.CompletedProcess(argv, 0, "", "")
         return real_run(argv, **kw)
 
-    monkeypatch.setattr("scut.notify.subprocess.run", fake_run)
+    monkeypatch.setattr("scut.alerts.channels.subprocess.run", fake_run)
     run_task(monkeypatch, tasks, data, 1, "900", 1)
     assert mails == [
         [

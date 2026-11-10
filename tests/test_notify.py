@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from email.header import decode_header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,7 +24,8 @@ from pathlib import Path
 import pytest
 from test_schedule import build_sleeper
 
-from scut import alerts, cli, clock, host, notify
+from scut import alerts, cli, clock, host
+from scut.alerts import channels, delivery, messages, settings
 from scut.config import ScutError
 from scut.model import HaltRecord
 
@@ -33,7 +34,7 @@ LOST = "timed run lost, started and never recorded an end"
 
 
 def write_config(text: str) -> Path:
-    path = notify.config_path()
+    path = settings.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
@@ -63,7 +64,7 @@ def pushed(out: Path) -> list[dict]:
 
 
 def test_no_config_file_means_no_push():
-    assert notify.load() is None
+    assert settings.load() is None
     a = alerts.emit("schedule.lost", key="k")
     assert a is not None
     assert not a.delivered
@@ -86,9 +87,9 @@ argv = ["/bin/true"]
 min_severity = "info"
 """
     )
-    cfg = notify.load()
+    cfg = settings.load()
     assert cfg is not None
-    assert [name for name, _ in notify.channels(cfg)] == [
+    assert [name for name, _ in settings.channels(cfg)] == [
         "desktop",
         "mail",
         "webhook:1",
@@ -120,7 +121,7 @@ min_severity = "info"
 def test_a_bad_config_names_the_file_and_the_key(text, complaint):
     path = write_config(text)
     with pytest.raises(ScutError) as e:
-        notify.load()
+        settings.load()
     assert str(path) in str(e.value)
     assert complaint in str(e.value)
 
@@ -132,10 +133,10 @@ def test_a_webhook_url_can_be_kept_in_a_file_beside_the_config():
     secret.write_text("https://hooks.example.org/T0/B0/xyz\n")
     secret.chmod(0o600)
     path.chmod(0o644)  # no secret in it, so readable is fine
-    cfg = notify.load()
+    cfg = settings.load()
     assert cfg is not None
     assert cfg.webhooks[0].url == "https://hooks.example.org/T0/B0/xyz"
-    assert notify.exposures(cfg) == []
+    assert settings.exposures(cfg) == []
 
 
 def test_a_file_holding_a_url_that_others_can_read_is_named(tmp_path):
@@ -145,12 +146,12 @@ def test_a_file_holding_a_url_that_others_can_read_is_named(tmp_path):
     (tmp_path / "hook").write_text("https://x/z")
     (tmp_path / "hook").chmod(0o640)
     path.chmod(0o600)
-    cfg = notify.load()
+    cfg = settings.load()
     assert cfg is not None
-    assert notify.exposures(cfg) == [tmp_path / "hook"]
+    assert settings.exposures(cfg) == [tmp_path / "hook"]
     path.chmod(0o604)
-    assert notify.exposures(cfg) == sorted([tmp_path / "hook", path])
-    assert "chmod 600" in notify.advice(cfg)[0]
+    assert settings.exposures(cfg) == sorted([tmp_path / "hook", path])
+    assert "chmod 600" in settings.advice(cfg)[0]
 
 
 @pytest.mark.parametrize(
@@ -169,13 +170,13 @@ def test_a_file_holding_a_url_that_others_can_read_is_named(tmp_path):
 def test_bad_secrets_and_mail_options_are_refused(text, complaint):
     write_config(text)
     with pytest.raises(ScutError, match=complaint):
-        notify.load()
+        settings.load()
 
 
 def test_a_bad_config_is_a_warning_and_the_alert_is_still_recorded(monkeypatch):
     write_config("[pager]\n")
     warnings: list[str] = []
-    monkeypatch.setattr("scut.alerts.logger.warning", warnings.append)
+    monkeypatch.setattr("scut.alerts.delivery.logger.warning", warnings.append)
     assert alerts.emit("schedule.lost", key="k") is not None
     assert any("alerts are not pushed" in w for w in warnings)
 
@@ -199,7 +200,7 @@ def test_only_alerts_at_or_above_min_severity_are_pushed(tmp_path):
 
 
 def test_a_slow_command_is_cut_off_at_its_timeout(tmp_path, monkeypatch):
-    monkeypatch.setattr(notify, "COMMAND_TIMEOUT", 0.5)
+    monkeypatch.setattr(channels, "COMMAND_TIMEOUT", 0.5)
     write_config(f'[[command]]\nargv = ["{sys.executable}", "-c", "import time; time.sleep(30)"]\n')
     t0 = time.monotonic()
     a = alerts.emit("schedule.lost", key="k")
@@ -301,7 +302,7 @@ def test_a_webhook_error_is_recorded_without_the_url(server):
 def test_a_slow_webhook_is_cut_off_at_its_timeout(server, monkeypatch):
     url, got = server
     got.delay = 3
-    monkeypatch.setattr(notify, "WEBHOOK_TIMEOUT", 0.5)
+    monkeypatch.setattr(channels, "WEBHOOK_TIMEOUT", 0.5)
     write_config(f'[[webhook]]\nurl = "{url}/t"\n')
     t0 = time.monotonic()
     a = alerts.emit("schedule.lost", key="k")
@@ -323,12 +324,12 @@ def fake_run(monkeypatch):
         calls.append((argv, kwargs.get("input", "")))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr("scut.notify.subprocess.run", run)
+    monkeypatch.setattr("scut.alerts.channels.subprocess.run", run)
     return calls
 
 
 def test_mail_runs_mail_with_the_subject_and_the_body_on_stdin(monkeypatch, fake_run):
-    monkeypatch.setattr("scut.notify.shutil.which", lambda _: "/bin/mail")
+    monkeypatch.setattr("scut.alerts.channels.shutil.which", lambda _: "/bin/mail")
     write_config('[mail]\nto = "me@example.org"\n')
     a = alerts.emit("schedule.lost", key="k")
     assert a is not None
@@ -338,7 +339,7 @@ def test_mail_runs_mail_with_the_subject_and_the_body_on_stdin(monkeypatch, fake
 
 
 def test_mail_without_a_mailer_is_a_failed_delivery(monkeypatch, fake_run):
-    monkeypatch.setattr("scut.notify.shutil.which", lambda _: None)
+    monkeypatch.setattr("scut.alerts.channels.shutil.which", lambda _: None)
     write_config('[mail]\nto = "me@example.org"\n')
     a = alerts.emit("schedule.lost", key="k")
     assert a is not None
@@ -369,7 +370,7 @@ def test_desktop_on_a_slurm_host_is_pushed_to_as_configured(monkeypatch, fake_ru
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/forwarded")
     write_config("[desktop]\n")
     warnings: list[str] = []
-    monkeypatch.setattr("scut.alerts.logger.warning", warnings.append)
+    monkeypatch.setattr("scut.alerts.delivery.logger.warning", warnings.append)
     alerts.emit("schedule.lost", key="k")
     alerts.retry_pushes()
     assert len(fake_run) == 1
@@ -386,7 +387,7 @@ def test_alerts_test_mentions_desktop_on_a_slurm_host(monkeypatch, fake_run, cap
 
 
 def test_mail_with_emoji_starts_the_subject_with_the_severity(monkeypatch, fake_run):
-    monkeypatch.setattr("scut.notify.shutil.which", lambda _: "/bin/mail")
+    monkeypatch.setattr("scut.alerts.channels.shutil.which", lambda _: "/bin/mail")
     write_config('[mail]\nto = "me@example.org"\nemoji = true\n')
     alerts.emit("schedule.lost", key="k")
     [(argv, _)] = fake_run
@@ -395,7 +396,7 @@ def test_mail_with_emoji_starts_the_subject_with_the_severity(monkeypatch, fake_
 
 def test_mail_as_html_goes_through_sendmail_with_a_plain_alternative(monkeypatch, fake_run):
     monkeypatch.setattr(
-        "scut.notify.shutil.which",
+        "scut.alerts.channels.shutil.which",
         lambda name: "/usr/sbin/sendmail" if name == "sendmail" else None,
     )
     write_config('[mail]\nto = "me@example.org"\nformat = "html"\n')
@@ -414,8 +415,8 @@ def test_mail_as_html_goes_through_sendmail_with_a_plain_alternative(monkeypatch
 
 
 def test_mail_as_html_without_sendmail_says_to_use_text(monkeypatch, fake_run):
-    monkeypatch.setattr("scut.notify.shutil.which", lambda _: None)
-    monkeypatch.setattr("scut.notify.SENDMAIL_PLACES", ())
+    monkeypatch.setattr("scut.alerts.channels.shutil.which", lambda _: None)
+    monkeypatch.setattr("scut.alerts.channels.SENDMAIL_PLACES", ())
     write_config('[mail]\nto = "me@example.org"\nformat = "html"\n')
     a = alerts.emit("schedule.lost", key="k")
     assert a is not None
@@ -434,7 +435,7 @@ def test_html_mail_escapes_what_it_shows():
         detail=alerts.UnknownDetail({"note": "<script>"}),
         unknown={"subject": "a & b"},
     )
-    html = notify.mail_body(a).html("#000")
+    html = messages.mail_body(a).html("#000")
     assert "&lt;script&gt;" in html
     assert "a &amp; b" in html
     assert "<script>" not in html
@@ -470,7 +471,7 @@ def test_after_a_day_retrying_stops_and_the_record_says_so(tmp_path):
     write_config(f"[[command]]\nargv = {recorder(out, fail_unless=ready)}\n")
     alerts.emit("schedule.lost", key="k")
     ready.touch()
-    later = clock.now() + notify.GIVE_UP_AFTER + timedelta(minutes=1)
+    later = clock.now() + delivery.GIVE_UP_AFTER + timedelta(minutes=1)
     alerts.retry_pushes(later)
     alerts.retry_pushes(later + timedelta(hours=1))
     assert pushed(out) == []
@@ -483,7 +484,7 @@ def test_a_later_command_retries_through_the_banner(tmp_path, monkeypatch):
     write_config(f"[[command]]\nargv = {recorder(out, fail_unless=ready)}\n")
     alerts.emit("schedule.lost", key="k")
     ready.touch()
-    monkeypatch.setattr(notify, "RETRY_EVERY", timedelta(0))
+    monkeypatch.setattr(delivery, "RETRY_EVERY", timedelta(0))
     tasks = build_sleeper(tmp_path)
     assert cli.main(["status", str(tasks)]) == 0
     assert len(pushed(out)) == 1
@@ -495,7 +496,7 @@ def test_an_acknowledged_alert_is_not_retried(tmp_path, monkeypatch):
     alerts.emit("schedule.lost", key="k")
     alerts.ack([], every=True)
     ready.touch()
-    monkeypatch.setattr(notify, "RETRY_EVERY", timedelta(0))
+    monkeypatch.setattr(delivery, "RETRY_EVERY", timedelta(0))
     alerts.retry_pushes()
     assert pushed(out) == []
 
@@ -638,7 +639,7 @@ def _array_alert(**detail) -> alerts.Alert:
 
 
 def test_an_array_finished_body_lists_failures_per_node_and_the_runs():
-    lines = notify.body(_array_alert()).splitlines()
+    lines = messages.body(_array_alert()).splitlines()
     assert lines[1:8] == [
         "campaign: /x/3/tasks.json",
         "array job: 900, 2 tasks",
@@ -657,7 +658,7 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
             alerts.FailedRun(2, "p", {"x": 10}, "/in/b"),
         ]
     )
-    assert notify.mail_body(a, emoji=True).plain() == (
+    assert messages.mail_body(a, emoji=True).plain() == (
         "\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Warning about your campaign "
         "`/x/3/tasks.json` after finishing Slurm array 900 (2 tasks)\n"
         "\n"
@@ -679,20 +680,20 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
         "This alert was issued on Nov 11, 2026 at 08:07:58 (UTC+01) on `cmp230`. "
         "To acknowledge it, run `scut alerts ack 2d59a8c30e67`.\n"
     )
-    html = notify.mail_body(a).html("#ed6c02")
+    html = messages.mail_body(a).html("#ed6c02")
     assert "<th" in html
     assert ">/in/b</code></td>" in html
 
 
 def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():
     """Records before `failed_runs` have only the run dirs; a retry still shows them."""
-    plain = notify.mail_body(_array_alert()).plain()
+    plain = messages.mail_body(_array_alert()).plain()
     assert "| `/runs/b`     |" in plain
     assert "These are the first" not in plain
     many = _array_alert()
     assert isinstance(many.detail, alerts.ArrayFinished)
     many = dataclasses.replace(many, detail=dataclasses.replace(many.detail, failed=25))
-    assert "These are the first 2 of 25 failed runs." in notify.mail_body(many).plain()
+    assert "These are the first 2 of 25 failed runs." in messages.mail_body(many).plain()
 
 
 @pytest.mark.parametrize(
@@ -705,7 +706,7 @@ def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():
     ],
 )
 def test_a_mail_says_when_in_words_with_the_offset_of_the_machine(stamp, shown):
-    assert alerts.when_issued(stamp) == shown
+    assert clock.in_words(datetime.fromisoformat(stamp)) == shown
 
 
 def test_the_detail_of_a_kind_this_scut_does_not_know_is_shown_field_by_field():
@@ -722,5 +723,5 @@ def test_the_detail_of_a_kind_this_scut_does_not_know_is_shown_field_by_field():
     }
     a = alerts.Alert.from_json(record)
     assert a.subject == "lift#3: exploded"
-    assert notify.body(a).splitlines()[1:3] == ['where: "cmp1"', "pieces: [1, 2]"]
+    assert messages.body(a).splitlines()[1:3] == ['where: "cmp1"', "pieces: [1, 2]"]
     assert a.to_json() == record
