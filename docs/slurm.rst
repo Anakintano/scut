@@ -59,7 +59,7 @@ The mapping
        when the program exits non-zero, or the run halts, ``run_one`` raises,
        so Slurm records the array task ``FAILED`` (and its failure mail can
        fire); the wall limit is ``TIMEOUT``, after the wrapper has forwarded
-       the signal and written its outcome.
+       the signal and written its outcome (see "At the time limit" below).
    * - halts (``scut.halt``)
      - checked on the node: ``run_one`` compares the scut it imported with
        the one that submitted, and the wrapper checks declared files before
@@ -76,6 +76,28 @@ The mapping
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
        passes ``--mail-user`` (:doc:`user/alerts`).
+
+At the time limit
+=================
+
+At ``time_limit_minutes``, Slurm sends ``SIGTERM``, waits for the cluster's
+``KillWait`` (``scontrol show config`` shows it; 120 s on DelftBlue), then
+sends ``SIGKILL``.
+
+On DelftBlue, it sends ``SIGTERM`` only to the process ``srun`` started, and
+to none of that process's children (:doc:`clusters/delftblue`). Under scut,
+that process is submitit's Python, running ``run_one``, and submitit's own
+handler for ``SIGTERM`` only logs it. So ``run_one`` starts the wrapper in a
+process group of its own, and passes ``SIGTERM`` on to that group, as the
+local runner does with each task's group (:doc:`local`). The wrapper forwards
+it to your program as well, so the program may get it twice and must survive
+that. Once the program has exited, the wrapper writes ``outcome.json``, with
+``signal`` 15, well within ``KillWait``, and ``sacct`` says ``TIMEOUT``.
+``scancel`` most likely reaches the run the same way.
+
+Before this, the wrapper and your program were never told: ``SIGKILL`` ended
+them once ``KillWait`` was up, with no ``outcome.json``, and the task stayed
+``submitted``.
 
 Which limit applies
 ===================

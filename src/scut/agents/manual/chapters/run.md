@@ -79,6 +79,8 @@ re-runs a `done` one.
 
 - On Slurm, `scut submit` moves finished tasks from `submitted` to `done`/`failed` using
   their `outcome.json`. A task whose wrapper was SIGKILLed has none and stays `submitted`.
+- At its time limit a run gets SIGTERM, then `KillWait` (120 s on DelftBlue) before
+  SIGKILL; its `outcome.json` says `signal` 15, and `sacct` says `TIMEOUT`.
 - If `scut submit` stops with "sbatch accepted array ..., but ... could not be written",
   tell the user. When the job ids were kept in `unrecorded/`, the next `scut submit`
   records them; when they were not, do not run `scut submit` on that campaign again, and
