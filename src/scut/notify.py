@@ -13,7 +13,7 @@ min_severity = "warning"          # the default on every channel but [slurm]; "i
 [mail]                            # the `mail` command; works on DelftBlue's nodes
 to = "me@example.org"
 format = "text"                   # or "html" (through sendmail)
-emoji = false                     # true starts the subject with ✅, ⚠️ or ❌
+emoji = false                     # true starts the subject and the body with ✅, ⚠️ or ❌
 
 [[webhook]]
 url = "https://ntfy.sh/<an-unguessable-topic>"
@@ -71,15 +71,15 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from email.header import Header
 from email.message import EmailMessage
-from html import escape
 from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
 
 from . import clock
-from .alerts import Alert, DeliveryFailure, Severity, UnknownDetail
+from .alerts import Alert, DeliveryFailure, Severity, UnknownDetail, when_issued
 from .config import ScutError
+from .mailbody import Code, Mail, Text
 
 DEFAULT_SEVERITY = Severity.WARNING
 WEBHOOK_FORMATS = ("ntfy", "json", "text")
@@ -101,7 +101,9 @@ SEVERITY_EMOJI = {
     "warning": "\N{WARNING SIGN}\N{VARIATION SELECTOR-16}",
     "error": "\N{CROSS MARK}",
 }
-#: The colour of the bar beside an HTML mail's subject.
+#: How a mail's opening sentence starts: "Warning about your campaign ...".
+SEVERITY_WORD = {"info": "News", "warning": "Warning", "error": "Error"}
+#: The colour of the bar beside an HTML mail's opening sentence.
 SEVERITY_COLOUR = {"info": "#2e7d32", "warning": "#ed6c02", "error": "#d32f2f"}
 #: Where sendmail lives when it is not on PATH, which for /usr/sbin is usual.
 SENDMAIL_PLACES = ("/usr/sbin/sendmail", "/usr/lib/sendmail")
@@ -134,14 +136,17 @@ class MailChannel:
     #: "text" goes through ``mail``; "html" needs ``sendmail``, since ``mail``
     #: implementations disagree on how (and whether) to set a Content-Type.
     format: MailFormat
-    #: Whether the subject starts with the severity's emoji.  Off by default:
-    #: some readers find them noise in a mailbox, or their client shows boxes.
+    #: Whether the subject and the body start with the severity's emoji.  Off by
+    #: default: some readers find them noise in a mailbox, or their client shows boxes.
     emoji: bool
 
     def subject(self, alert: Alert) -> str:
         if not self.emoji:
             return alert.subject
         return f"{SEVERITY_EMOJI[alert.severity.label]} {alert.subject}"
+
+    def body(self, alert: Alert) -> Mail:
+        return mail_body(alert, emoji=self.emoji)
 
     def send(self, alert: Alert) -> None:
         if self.format == "html":
@@ -150,7 +155,7 @@ class MailChannel:
         mailer = shutil.which("mail")
         if mailer is None:
             raise DeliveryError("mail: no `mail` command on this machine")
-        _run([mailer, "-s", self.subject(alert), self.to], "mail", body(alert) + "\n")
+        _run([mailer, "-s", self.subject(alert), self.to], "mail", self.body(alert).plain())
 
     def _send_html(self, alert: Alert) -> None:
         sendmail = _sendmail()
@@ -164,8 +169,9 @@ class MailChannel:
         msg["Subject"] = self.subject(alert)
         # Plain text first, HTML as the alternative a capable client prefers
         # (RFC 2046, 5.1.4: the last part is the preferred one).
-        msg.set_content(body(alert) + "\n")
-        msg.add_alternative(html_body(alert), subtype="html")
+        mail = self.body(alert)
+        msg.set_content(mail.plain())
+        msg.add_alternative(mail.html(SEVERITY_COLOUR[alert.severity.label]), subtype="html")
         # -t: recipients from the headers; -i: a line with a lone "." is not the end.
         _run([sendmail, "-t", "-i"], "mail", msg.as_string())
 
@@ -405,25 +411,33 @@ def channels(cfg: AlertsConfig) -> Iterator[tuple[str, Channel]]:
 
 
 def body(alert: Alert) -> str:
-    """A few plain lines: what, where, what the kind's detail says (its
-    `lines`), and how to look and to clear it."""
+    """A few plain lines, for a desktop notification or a webhook: what, where,
+    what the kind's detail says (its `lines`), and how to look and to clear it."""
     return "\n".join([_noticed(alert), *_facts(alert), _ack(alert)])
 
 
-def html_body(alert: Alert) -> str:
-    """The same as `body`, for a mail client that shows HTML.
-
-    Inline styles only: mail clients drop ``<style>`` blocks and external sheets."""
-    colour = SEVERITY_COLOUR[alert.severity.label]
-    facts = "".join(f"<li>{escape(fact)}</li>" for fact in _facts(alert))
-    return (
-        '<html><body style="font-family: sans-serif">'
-        f'<p style="border-left: 4px solid {colour}; padding-left: 8px">'
-        f"<b>{escape(alert.subject)}</b><br>{escape(_noticed(alert))}</p>"
-        f"<ul>{facts}</ul>"
-        f"<p>To clear it: <code>{escape(_ack(alert))}</code></p>"
-        "</body></html>\n"
+def mail_body(alert: Alert, *, emoji: bool = False) -> Mail:
+    """What a mail says: a sentence on what happened to which campaign, the
+    detail's `report` (tables of what failed where), and when it was issued
+    and how to acknowledge it.  A mail has the room that `body` lacks."""
+    start = f"{SEVERITY_EMOJI[alert.severity.label]} " if emoji else ""
+    start += SEVERITY_WORD[alert.severity.label]
+    occasion = alert.detail.occasion()
+    if occasion is None:  # a kind this scut does not know: its subject says what it is
+        opening = Text.of(f"{start} from scut: {alert.subject}")
+    elif alert.campaign:
+        where = Code(alert.campaign.tasks_path)
+        opening = Text.of(f"{start} about your campaign ", where, " ", *occasion.parts)
+    else:
+        opening = Text.of(f"{start} from scut ", *occasion.parts)
+    footer = Text.of(
+        f"This alert was issued on {when_issued(alert.at)} on ",
+        Code(alert.host),
+        ". To acknowledge it, run ",
+        Code(_ack(alert)),
+        ".",
     )
+    return Mail(opening, (*alert.detail.report(alert.campaign), footer))
 
 
 def _noticed(alert: Alert) -> str:

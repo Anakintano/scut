@@ -91,7 +91,7 @@ you share with coauthors, and each machine (your laptop, the cluster) has its ow
    [mail]                             # through the `mail` command; on DelftBlue, /bin/mail
    to = "you@tudelft.nl"
    format = "text"                    # or "html" (sent through sendmail)
-   emoji = false                      # true starts the subject with ✅, ⚠️ or ❌
+   emoji = false                      # true starts the subject and the body with ✅, ⚠️ or ❌
 
    [[webhook]]                        # ntfy: install the app, subscribe to a topic nobody
    url = "https://ntfy.sh/scut-7f3a9c2e41"   # can guess; the topic name is the password
@@ -119,6 +119,12 @@ you share with coauthors, and each machine (your laptop, the cluster) has its ow
 - On a cluster, compute nodes usually have no network, so webhooks only go out from the
   login node, when a scut command runs there. ``[mail]`` works from the nodes too.
   ``[desktop]`` only works on a cluster if you forward notifications over ssh; ``scut alerts test`` mentions it, and otherwise scut leaves it to you.
+- **A mail says more than a notification.** A desktop notification or a webhook gets a few
+  short lines; a mail opens with a sentence on what happened to which campaign, puts what
+  failed in tables (failures per node, and each failed run's factors and input), and ends
+  with when and where the alert was issued and the command that acknowledges it. With
+  ``format = "text"`` the tables are Markdown-style, lined up for a fixed-width font;
+  ``"html"`` sends the same as real tables, with that text as the plain alternative.
 
 Keeping the secrets secret
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -185,7 +191,7 @@ works from a node and arrives from your own address. So with ``[mail]`` in
 ``~/.config/scut/alerts.toml`` (on the cluster), the nodes tell you themselves:
 
 - ``array.finished``: the last task of each array mails how many of its tasks failed,
-  **per node**, and which run directories to look in. Failures piling up on one node are a
+  **per node**, and which runs failed: their factors and inputs. Failures piling up on one node are a
   broken node, which no single failed run shows.
 - ``campaign.finished``: the last task of the whole campaign mails the final counts.
 

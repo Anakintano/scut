@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_schedule import FakeSystemd, build_sleeper
 
-from scut import alerts, cli, clock, systemd
+from scut import alerts, cli, clock, notify, systemd
 from scut.agents import manual as agent_help
 from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity
 from scut.config import Refusal
@@ -121,6 +121,37 @@ def test_every_kind_renders_a_subject_even_from_an_empty_detail(kind):
     assert _alert(kind, {}).subject.startswith("lift#3: ")
 
 
+@pytest.mark.parametrize("campaign", [LIFT, None])
+@pytest.mark.parametrize("kind", alerts.CATALOGUE)
+def test_every_kind_renders_a_mail_even_from_an_empty_detail(kind, campaign):
+    """A mail is rendered by whichever scut retries the push, from any scut's record."""
+    mail = notify.mail_body(_alert(kind, {}, campaign))
+    assert mail.plain().count("scut alerts ack 000000000000") == 1
+    assert ("tasks.json" in mail.opening.plain()) == (campaign is not None)
+    assert "<html>" in mail.html("#000")
+
+
+def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
+    halt = {
+        "at": "2026-11-06T10:00:00+01:00",
+        "node": "cmp1",
+        "task": "a",
+        "run_dir": "/runs/a",
+        "when": "start",
+        "changed": [{"dependency": "solver", "path": "/s", "expected": "e" * 64, "found": None}],
+    }
+    plain = notify.mail_body(_alert("schedule.halted", {"id": "s1", "halt": halt})).plain()
+    assert plain.startswith(
+        "Error about your campaign `/x/3/tasks.json` after the timed run `s1` was halted: "
+        "solver changed\n"
+    )
+    assert (
+        "Node `cmp1` found it before running task `a`, on Nov 6, 2026 at 10:00:00 (UTC+01)."
+        in plain
+    )
+    assert f"| `solver`   | `/s` | `{'e' * 12}`  | nothing there |" in plain
+
+
 @pytest.mark.parametrize(
     ("kind", "detail"),
     [
@@ -135,6 +166,9 @@ def test_every_kind_renders_a_subject_even_from_an_empty_detail(kind):
                 "span": [1, 2],
                 "failed_by_host": {"cmp1": 1},
                 "failed_run_dirs": ["/runs/a"],
+                "failed_runs": [
+                    {"position": 1, "program": "p", "factors": {"x": 1}, "input": "/in/a"}
+                ],
                 "look": "scut status x",
             },
         ),

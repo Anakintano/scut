@@ -189,6 +189,10 @@ def test_the_last_task_of_each_array_reports_it_and_the_last_of_all_the_campaign
     assert second.what() == "tasks 3-4 of 4 finished, 1 failed"
     assert second.failed_by_host == {socket.gethostname(): 1}
     assert second.failed_run_dirs == [data["tasks"][3]["run_dir"]]
+    failed = data["tasks"][3]
+    assert second.failed_runs == [
+        alerts.FailedRun(4, failed["program"], failed["factors"], failed["file"])
+    ], "a mail names the factors and the input of what failed"
     assert max(a.severity for a in alerts.load_all() if a.kind == "array.finished") == (
         Severity.WARNING
     )

@@ -94,6 +94,7 @@ src/scut/
   halt.py            HALTED.json: what each run checks, the scut fingerprint, resuming
   alerts.py          the per-user alert store, the catalogue, the banner
   notify.py          ~/.config/scut/alerts.toml and pushing: desktop, mail, webhook, command
+  mailbody.py        what an alert mail says, as paragraphs and tables: plain text and HTML
   tally.py           numbered tickets on a shared filesystem: which node's task finished last
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling

@@ -7,6 +7,7 @@ faked through ``subprocess.run``.
 
 from __future__ import annotations
 
+import dataclasses
 import email
 import email.policy
 import json
@@ -409,7 +410,7 @@ def test_mail_as_html_goes_through_sendmail_with_a_plain_alternative(monkeypatch
     assert msg.get_content_type() == "multipart/alternative"
     plain, html = (part.get_content() for part in msg.iter_parts())
     assert f"scut alerts ack {a.id[:12]}" in plain
-    assert f"<code>scut alerts ack {a.id[:12]}</code>" in html
+    assert f">scut alerts ack {a.id[:12]}</code>" in html
 
 
 def test_mail_as_html_without_sendmail_says_to_use_text(monkeypatch, fake_run):
@@ -433,9 +434,10 @@ def test_html_mail_escapes_what_it_shows():
         detail=alerts.UnknownDetail({"note": "<script>"}),
         unknown={"subject": "a & b"},
     )
-    html = notify.html_body(a)
+    html = notify.mail_body(a).html("#000")
     assert "&lt;script&gt;" in html
     assert "a &amp; b" in html
+    assert "<script>" not in html
 
 
 # --------------------------------------------------------------------------
@@ -613,14 +615,14 @@ def _halt_record(at: str = "2026-11-06T10:00:00+01:00") -> HaltRecord:
 # --------------------------------------------------------------------------
 
 
-def test_an_array_finished_body_lists_failures_per_node_and_the_runs():
-    a = alerts.Alert(
-        id="0" * 64,
+def _array_alert(**detail) -> alerts.Alert:
+    return alerts.Alert(
+        id="2d59a8c30e67" + "0" * 52,
         key="k",
         kind="array.finished",
         severity=alerts.Severity.WARNING,
-        at="2026-11-06T10:00:00+01:00",
-        host="cmp7",
+        at="2026-11-11T08:07:58+01:00",
+        host="cmp230",
         detail=alerts.ArrayFinished(
             array_job_id="900",
             tasks=2,
@@ -629,10 +631,16 @@ def test_an_array_finished_body_lists_failures_per_node_and_the_runs():
             span=(1, 2),
             failed_by_host={"cmp299": 2},
             failed_run_dirs=["/runs/a", "/runs/b"],
+            **detail,
         ),
+        campaign=alerts.CampaignRef("/x/3/tasks.json", "lift", "3"),
     )
-    lines = notify.body(a).splitlines()
-    assert lines[1:7] == [
+
+
+def test_an_array_finished_body_lists_failures_per_node_and_the_runs():
+    lines = notify.body(_array_alert()).splitlines()
+    assert lines[1:8] == [
+        "campaign: /x/3/tasks.json",
         "array job: 900, 2 tasks",
         "failed, per node:",
         "  cmp299: 2",
@@ -640,6 +648,64 @@ def test_an_array_finished_body_lists_failures_per_node_and_the_runs():
         "  /runs/a",
         "  /runs/b",
     ]
+
+
+def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
+    a = _array_alert(
+        failed_runs=[
+            alerts.FailedRun(1, "p", {"x": "y", "big": True}, "/in/a"),
+            alerts.FailedRun(2, "p", {"x": 10}, "/in/b"),
+        ]
+    )
+    assert notify.mail_body(a, emoji=True).plain() == (
+        "\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Warning about your campaign "
+        "`/x/3/tasks.json` after finishing Slurm array 900 (2 tasks)\n"
+        "\n"
+        "Failures per node:\n"
+        "\n"
+        "| Node     | Number of failures |\n"
+        "|----------|--------------------|\n"
+        "| `cmp299` | 2                  |\n"
+        "\n"
+        "Failed runs:\n"
+        "\n"
+        "| Factor `x` | Factor `big` | Input   |\n"
+        "|------------|--------------|---------|\n"
+        "| `y`        | `true`       | `/in/a` |\n"
+        "| `10`       |              | `/in/b` |\n"
+        "\n"
+        "To investigate the failures, run `scut status /x/3/tasks.json`.\n"
+        "\n"
+        "This alert was issued on Nov 11, 2026 at 08:07:58 (UTC+01) on `cmp230`. "
+        "To acknowledge it, run `scut alerts ack 2d59a8c30e67`.\n"
+    )
+    html = notify.mail_body(a).html("#ed6c02")
+    assert "<th" in html
+    assert ">/in/b</code></td>" in html
+
+
+def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():
+    """Records before `failed_runs` have only the run dirs; a retry still shows them."""
+    plain = notify.mail_body(_array_alert()).plain()
+    assert "| `/runs/b`     |" in plain
+    assert "These are the first" not in plain
+    many = _array_alert()
+    assert isinstance(many.detail, alerts.ArrayFinished)
+    many = dataclasses.replace(many, detail=dataclasses.replace(many.detail, failed=25))
+    assert "These are the first 2 of 25 failed runs." in notify.mail_body(many).plain()
+
+
+@pytest.mark.parametrize(
+    ("stamp", "shown"),
+    [
+        ("2026-11-11T08:07:58+01:00", "Nov 11, 2026 at 08:07:58 (UTC+01)"),
+        ("2026-01-02T23:00:00+00:00", "Jan 2, 2026 at 23:00:00 (UTC)"),
+        ("2026-07-02T09:30:00+05:30", "Jul 2, 2026 at 09:30:00 (UTC+05:30)"),
+        ("2026-07-02T09:30:00-03:00", "Jul 2, 2026 at 09:30:00 (UTC-03)"),
+    ],
+)
+def test_a_mail_says_when_in_words_with_the_offset_of_the_machine(stamp, shown):
+    assert alerts.when_issued(stamp) == shown
 
 
 def test_the_detail_of_a_kind_this_scut_does_not_know_is_shown_field_by_field():

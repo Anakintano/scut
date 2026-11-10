@@ -52,7 +52,8 @@ from loguru import logger
 
 from . import clock
 from .config import Refusal, ScutError
-from .model import HaltRecord, TasksFile
+from .mailbody import Block, Code, Table, Text
+from .model import FactorValue, HaltPoint, HaltRecord, TasksFile
 
 if TYPE_CHECKING:
     from .notify import AlertsConfig
@@ -97,10 +98,12 @@ class CampaignRef:
 # what each kind says: its detail, typed, and how that reads
 # --------------------------------------------------------------------------
 #
-# Each kind's detail is a frozen dataclass with the same three methods:
+# Each kind's detail is a frozen dataclass with the same five methods:
 # `what` (the ``<what>`` in the subject ``<experiment>#<version>: <what>``),
-# `lines` (the body of a push), and `to_json` (the stored ``detail`` object,
-# which agents read, so its format is a contract).  Code that shows an alert
+# `lines` (the body of a short push: desktop, webhooks), `occasion` and
+# `report` (the opening sentence and the rest of a mail, as `scut.mailbody`
+# blocks), and `to_json` (the stored ``detail`` object, which agents read, so
+# its format is a contract).  Code that shows an alert
 # calls those methods and never looks inside the JSON: what a field means is
 # said once, by the class that has it.
 #
@@ -148,6 +151,67 @@ def _changed(halt: HaltRecord | None) -> str:
     return f"{', '.join(names) or 'a dependency'} changed"
 
 
+def _halt_report(halt: HaltRecord | None) -> list[Block]:
+    """A halt record for a mail: where it was found, and a table of what changed."""
+    if halt is None:
+        return []
+    when = "before running" if halt.when is HaltPoint.START else "after running"
+    task = ["task ", Code(halt.task)] if halt.task else [Code(str(halt.run_dir))]
+    found = Text.of(
+        "Node ",
+        Code(halt.node),
+        f" found it {when} ",
+        *task,
+        f", on {when_issued(halt.at.isoformat())}.",
+    )
+    rows = tuple(
+        (
+            Text.of(Code(c.dependency)),
+            Text.of(Code(str(c.path))),
+            Text.of(Code(c.expected[:12])),
+            Text.of(Code(c.found[:12]) if c.found else "nothing there"),
+        )
+        for c in halt.changed
+    )
+    header = tuple(Text.of(h) for h in ("Dependency", "Path", "Expected sha256", "Found"))
+    return [found, Table(header, rows)] if rows else [found]
+
+
+def _look(campaign: CampaignRef | None, why: str) -> list[Block]:
+    """``To <why>, run `scut status <tasks.json>`.``, when there is a campaign to name."""
+    if campaign is None:
+        return []
+    return [Text.of(f"To {why}, run ", Code(f"scut status {campaign.tasks_path}"), ".")]
+
+
+def _value(value: FactorValue) -> str:
+    """A factor's value as the config has it: ``true``, not ``True``."""
+    return json.dumps(value) if isinstance(value, bool) else str(value)
+
+
+#: The month names for `when_issued`, not ``%b``: that one follows the locale.
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def when_issued(stamp: str) -> str:
+    """An ISO timestamp for a sentence: ``Nov 11, 2026 at 08:07:58 (UTC+01)``.
+
+    The offset is kept, not converted: the node's clock is what its logs show."""
+    at = datetime.fromisoformat(stamp)
+    offset = at.utcoffset()
+    zone = ""
+    if offset is not None:
+        minutes = int(offset.total_seconds()) // 60
+        sign = "-" if minutes < 0 else "+"
+        hours, rest = divmod(abs(minutes), 60)
+        zone = (
+            " (UTC)"
+            if minutes == 0
+            else f" (UTC{sign}{hours:02d}" + (f":{rest:02d})" if rest else ")")
+        )
+    return f"{_MONTHS[at.month - 1]} {at.day}, {at.year} at {at:%H:%M:%S}{zone}"
+
+
 @dataclass(frozen=True, slots=True)
 class CampaignFinished:
     """``campaign.finished``: the campaign's final counts."""
@@ -174,6 +238,25 @@ class CampaignFinished:
             out.append(f"done but not produced: {self.not_produced}")
         return out
 
+    def occasion(self) -> Text:
+        return Text.of("now that it has finished: nothing in it is pending or submitted any more")
+
+    def report(self, campaign: CampaignRef | None) -> list[Block]:
+        total = "?" if self.tasks is None else str(self.tasks)
+        rows = tuple((Text.of(Code(s)), Text.of(str(n))) for s, n in sorted(self.counts.items()))
+        out: list[Block] = [Text.of(f"Its {total} tasks ended as follows:")]
+        if rows:
+            out.append(Table((Text.of("Status"), Text.of("Tasks")), rows))
+        if self.not_produced:
+            out.append(
+                Text.of(
+                    f"{self.not_produced} of the tasks that are ",
+                    Code("done"),
+                    " are missing products they declare.",
+                )
+            )
+        return out + _look(campaign, "look at it")
+
     def to_json(self) -> dict[str, Any]:
         out = {**self.unknown, "counts": self.counts, "not_produced": self.not_produced}
         if self.tasks is not None:
@@ -187,6 +270,45 @@ class CampaignFinished:
             tasks=_int(record, "tasks"),
             not_produced=_int(record, "not_produced") or 0,
             unknown=_unknown(record, ("counts", "tasks", "not_produced")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class FailedRun:
+    """One failed run of an array, as its task in ``tasks.json`` describes it."""
+
+    #: The task's 1-based position in ``tasks.json``.
+    position: int
+    program: str
+    #: The factor combination, name -> value.
+    factors: dict[str, FactorValue]
+    #: The input file (the task's ``file``).
+    input: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "position": self.position,
+            "program": self.program,
+            "factors": self.factors,
+            "input": self.input,
+        }
+
+    @classmethod
+    def from_json(cls, record: object) -> FailedRun | None:
+        """None for a record this scut cannot read; the run is still in ``failed_run_dirs``."""
+        if not isinstance(record, dict):
+            return None
+        factors = record.get("factors")
+        position = _int(record, "position")
+        if position is None or not isinstance(factors, dict):
+            return None
+        return cls(
+            position=position,
+            program=_str(record, "program") or "?",
+            factors={
+                str(k): v for k, v in factors.items() if isinstance(v, str | int | float | bool)
+            },
+            input=_str(record, "input") or "?",
         )
 
 
@@ -207,6 +329,9 @@ class ArrayFinished:
     failed_by_host: dict[str, int] = dataclasses.field(default_factory=dict)
     #: The run dirs of the first failed runs (at most `ARRAY_FAILED_DIRS`).
     failed_run_dirs: list[str] = dataclasses.field(default_factory=list)
+    #: The same runs' tasks, for a mail to say which factors and inputs failed;
+    #: empty when tasks.json could not be read, and in records before it existed.
+    failed_runs: list[FailedRun] = dataclasses.field(default_factory=list)
     #: Tickets that could not be read (their tasks are counted, not described).
     unreadable: int = 0
     #: The commands to look further.
@@ -234,6 +359,41 @@ class ArrayFinished:
             out.append(f"look: {self.look}")
         return out
 
+    def occasion(self) -> Text:
+        tasks = "? tasks" if self.tasks is None else f"{self.tasks} task" + "s" * (self.tasks != 1)
+        return Text.of(f"after finishing Slurm array {self.array_job_id or '?'} ({tasks})")
+
+    def report(self, campaign: CampaignRef | None) -> list[Block]:
+        out: list[Block] = []
+        if self.failed_by_host:
+            out.append(Text.of("Failures per node:"))
+            out.append(
+                Table(
+                    (Text.of("Node"), Text.of("Number of failures")),
+                    tuple(
+                        (Text.of(Code(h)), Text.of(str(n))) for h, n in self.failed_by_host.items()
+                    ),
+                )
+            )
+        if self.failed_runs:
+            out += [Text.of("Failed runs:"), _failed_runs_table(self.failed_runs)]
+        elif self.failed_run_dirs:
+            rows = tuple((Text.of(Code(d)),) for d in self.failed_run_dirs)
+            out += [Text.of("Failed runs:"), Table((Text.of("Run directory"),), rows)]
+        shown = len(self.failed_runs or self.failed_run_dirs)
+        if self.failed and self.failed > shown:
+            out.append(Text.of(f"These are the first {shown} of {self.failed} failed runs."))
+        if self.unreadable:
+            out.append(
+                Text.of(f"{self.unreadable} of the tasks left a ticket that could not be read.")
+            )
+        if campaign is not None:
+            why = "investigate the failures" if self.failed or self.unreadable else "look at it"
+            out += _look(campaign, why)
+        elif self.look:
+            out.append(Text.of("To look further, run ", Code(self.look), "."))
+        return out
+
     def to_json(self) -> dict[str, Any]:
         out = {
             **self.unknown,
@@ -249,6 +409,8 @@ class ArrayFinished:
             out["failed_by_host"] = self.failed_by_host
         if self.failed_run_dirs:
             out["failed_run_dirs"] = self.failed_run_dirs
+        if self.failed_runs:
+            out["failed_runs"] = [r.to_json() for r in self.failed_runs]
         if self.unreadable:
             out["unreadable"] = self.unreadable
         if self.look:
@@ -259,6 +421,8 @@ class ArrayFinished:
     def from_json(cls, record: dict[str, Any]) -> ArrayFinished:
         span = record.get("span")
         dirs = record.get("failed_run_dirs")
+        runs = record.get("failed_runs")
+        read = [FailedRun.from_json(r) for r in runs] if isinstance(runs, list) else []
         return cls(
             array_job_id=_str(record, "array_job_id"),
             tasks=_int(record, "tasks"),
@@ -267,10 +431,27 @@ class ArrayFinished:
             span=(span[0], span[1]) if isinstance(span, list) and len(span) == 2 else None,
             failed_by_host=_counts(record.get("failed_by_host")),
             failed_run_dirs=[str(d) for d in dirs] if isinstance(dirs, list) else [],
+            failed_runs=[r for r in read if r is not None],
             unreadable=_int(record, "unreadable") or 0,
             look=_str(record, "look"),
             unknown=_unknown(record, [f.name for f in dataclasses.fields(cls)]),
         )
+
+
+def _failed_runs_table(runs: list[FailedRun]) -> Table:
+    """One row per failed run: its program (if they differ), its factors, its input."""
+    names = list(dict.fromkeys(name for r in runs for name in r.factors))
+    programs = len({r.program for r in runs}) > 1
+    header = [Text.of("Program")] if programs else []
+    header += [Text.of("Factor ", Code(n)) for n in names]
+    header.append(Text.of("Input"))
+    rows = []
+    for r in runs:
+        row = [Text.of(Code(r.program))] if programs else []
+        row += [Text.of(Code(_value(r.factors[n])) if n in r.factors else "") for n in names]
+        row.append(Text.of(Code(r.input)))
+        rows.append(tuple(row))
+    return Table(tuple(header), tuple(rows))
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +468,12 @@ class CampaignHalted:
 
     def lines(self) -> list[str]:
         return self.record.describe().splitlines() if self.record else []
+
+    def occasion(self) -> Text:
+        return Text.of(f"after it halted: {_changed(self.record)}")
+
+    def report(self, campaign: CampaignRef | None) -> list[Block]:
+        return [*_halt_report(self.record), *_look(campaign, "see what to do next")]
 
     def to_json(self) -> dict[str, Any]:
         return self.record.to_json() if self.record else self.unknown
@@ -355,6 +542,40 @@ class ScheduleEnded:
             out += self.halt.describe().splitlines()
         return out
 
+    def occasion(self) -> Text:
+        run = Text.of("the timed run ", Code(self.id)) if self.id else Text.of("a timed run")
+        match self.outcome:
+            case "done":
+                how = "after", "finished"
+            case "failed" if self.error:
+                how = "after", "refused to start"
+            case "failed":
+                how = "after", "failed"
+            case "interrupted":
+                how = "after", f"was interrupted ({self.stop_reason or '?'})"
+            case "halted":
+                how = "after", f"was halted: {_changed(self.halt)}"
+            case "missed":
+                how = "because", "never started in time"
+            case "lost":
+                how = "because", "started and never recorded an end"
+            case _:
+                how = "after", f"ended ({self.outcome})"
+        return Text.of(f"{how[0]} ", *run.parts, f" {how[1]}")
+
+    def report(self, campaign: CampaignRef | None) -> list[Block]:
+        out: list[Block] = []
+        if self.error:
+            out.append(Text.of(f"It refused to start: {self.error}"))
+        if self.ran is not None:
+            out.append(
+                Text.of(f"It started {self.ran} tasks, and {_or_unknown(self.failed)} failed.")
+            )
+        if self.pending_left is not None:
+            out.append(Text.of(f"{self.pending_left} tasks are pending afterwards."))
+        out += _halt_report(self.halt)
+        return out + _look(campaign, "look at the campaign")
+
     def to_json(self) -> dict[str, Any]:
         fields = {
             "id": self.id,
@@ -402,6 +623,17 @@ class UnknownDetail:
 
     def lines(self) -> list[str]:
         return [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in self.record.items()]
+
+    def occasion(self) -> None:
+        """None: the opening is the alert's subject, which a newer scut wrote."""
+        return
+
+    def report(self, campaign: CampaignRef | None) -> list[Block]:
+        rows = tuple(
+            (Text.of(Code(k)), Text.of(Code(json.dumps(v, ensure_ascii=False))))
+            for k, v in self.record.items()
+        )
+        return [Table((Text.of("Field"), Text.of("Value")), rows)] if rows else []
 
     def to_json(self) -> dict[str, Any]:
         return self.record
@@ -1025,9 +1257,10 @@ def array_finished(
     failed = [r for r in known if r.exit_code != 0]
     positions = [r.position for r in known]
     try:
-        campaign: CampaignRef | None = campaign_ref(tasks_path)
+        data: TasksFile | None = json.loads(tasks_path.read_text())
+        campaign: CampaignRef | None = campaign_ref(tasks_path, data)
     except (OSError, json.JSONDecodeError, KeyError):
-        campaign = None
+        data, campaign = None, None
     return emit(
         "array.finished",
         key=f"array.finished:{tasks_path.resolve()}:{array_job_id}",
@@ -1039,9 +1272,27 @@ def array_finished(
             span=(min(positions), max(positions)) if positions else None,
             failed_by_host=failures_by_host(known),
             failed_run_dirs=[r.run_dir for r in failed[:ARRAY_FAILED_DIRS]],
+            failed_runs=_failed_runs(data, failed[:ARRAY_FAILED_DIRS]),
             unreadable=len(runs) - len(known),
             look=f"scut status {tasks_path}; scut nodes {tasks_path}",
         ),
         campaign=campaign,
         severity=Severity.WARNING if failed or len(known) < len(runs) else Severity.INFO,
     )
+
+
+def _failed_runs(data: TasksFile | None, failed: list[FinishedRun]) -> list[FailedRun]:
+    """The tasks of `failed` runs, from tasks.json; a position it lacks is left out."""
+    if data is None:
+        return []
+    tasks = data["tasks"]
+    return [
+        FailedRun(
+            position=r.position,
+            program=tasks[r.position - 1]["program"],
+            factors=tasks[r.position - 1]["factors"],
+            input=tasks[r.position - 1]["file"],
+        )
+        for r in failed
+        if 0 < r.position <= len(tasks)
+    ]
