@@ -110,6 +110,12 @@ with each kind of ``--signal``):
   process's place, did catch ``SIGUSR2``: why the two differ is not known.
 - With ``--signal=B:USR2@60``, the batch shell got ``SIGUSR2``, and no process
   of the step got anything.
+- With scut passing that ``SIGTERM`` on to its wrapper (#68), the run is told
+  and writes its ``outcome.json``, with ``signal`` 15, within seconds, well
+  inside ``KillWait``: so for a ``SIGTERM`` sent to the process srun started,
+  and for ``scancel`` (Konstantin, 2026-11-11, #68's rehearsal). sacct says
+  ``FAILED`` for the first, since the run exits nonzero, and ``CANCELLED`` for
+  the second.
 - The processes of a step start with ``SIGPIPE`` ignored. Programs started by
   scut's wrapper get it back at its default, which Python's ``subprocess``
   restores.

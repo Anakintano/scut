@@ -457,10 +457,11 @@ def _ignore_signal(_signum: int, _frame: object) -> None:
 def _run_wrapper(argv: list[str], run_dir: str) -> int:
     """Start the run's wrapper, pass SIGTERM on to it, and wait for it.
 
-    At the time limit (and, presumably, on ``scancel``) Slurm sends SIGTERM
-    only to the process srun started, which is this one: on DelftBlue no
-    other process of the step got it, the same process group included
-    (measured 2026-11-10).  submitit's handler for it only logs it.  Left at
+    At the time limit Slurm sends SIGTERM only to the process srun started,
+    which is this one: on DelftBlue no other process of the step got it, the
+    same process group included (measured 2026-11-10).  With this handler, a
+    run cancelled by ``scancel`` keeps its outcome too (#68's rehearsal,
+    2026-11-11).  submitit's handler for it only logs it.  Left at
     that, the wrapper was never told, and it and the program were killed by
     SIGKILL once ``KillWait`` was up, with no ``outcome.json``.
 

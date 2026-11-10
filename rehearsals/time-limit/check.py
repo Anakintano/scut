@@ -10,12 +10,22 @@ left the queue.  It passes when:
   reach the job step;
 - the batch script asked for ``--signal=B:USR2@90``, and no submitit log in
   ``slurmlogs/`` mentions SIGUSR2;
-- with a sacct file, the job is ``TIMEOUT``.
+- with a sacct file, the job is ``TIMEOUT``, and ran at least its time limit
+  (``Elapsed``).
 
 On master, the run has no ``outcome.json``: it ends 90 to 150 s before the
 limit, ``FAILED``, with "Caught signal SIGUSR2" and "Job not requeued
-because: timed-out and not checkpointable" in its submitit log (#59), or,
-had it got there, would be killed at the limit without being told.
+because: timed-out and not checkpointable" in its submitit log (#59).
+That was measured before #68; with it, submitit's handler still raises in
+`run_one` and ends the job step, so no SIGTERM is passed on, and the wrapper
+is expected to be killed with the step, unrecorded.  Should it write an
+``outcome.json`` all the same, ``FAILED`` and the short ``Elapsed`` still
+fail the check.
+
+A run that is told by SIGTERM but not at the limit (by ``scancel``, or a
+SIGTERM to the process srun started) ends ``CANCELLED`` or ``FAILED``, with
+an ``outcome.json``, in seconds: #68's rehearsal, DelftBlue, 2026-11-11.  So
+``TIMEOUT`` and ``Elapsed`` are what say the signal came at the limit.
 
 Stdlib-only and Python 3.9, like the wrapper.
 """
@@ -29,9 +39,20 @@ from pathlib import Path
 SIGUSR2_BIT = 1 << (12 - 1)  # SigIgn's bit for signal 12
 
 
+def seconds(elapsed: str) -> int:
+    """sacct's ``Elapsed``, ``[D-][HH:]MM:SS``, in seconds."""
+    days, _, clock = elapsed.rpartition("-")
+    total = 0
+    for part in clock.split(":"):
+        total = total * 60 + int(part)
+    return total + int(days or 0) * 86400
+
+
 def main(argv: list[str]) -> int:
     campaign = Path(argv[1])
-    [task] = json.loads((campaign / "tasks.json").read_text())["tasks"]
+    tasks_file = json.loads((campaign / "tasks.json").read_text())
+    [task] = tasks_file["tasks"]
+    limit_s = 60 * tasks_file["resource_limits"]["time_limit_minutes"]
     run_dir = Path(task["run_dir"])
     problems = []
     found = []
@@ -65,10 +86,13 @@ def main(argv: list[str]) -> int:
 
     if len(argv) > 2:
         rows = [r.split("|") for r in Path(argv[2]).read_text().splitlines()[1:] if r]
-        states = [r[1] for r in rows if len(r) > 1]
-        found.append("sacct " + ", ".join(states))
-        if states != ["TIMEOUT"]:
+        # JobID|State|ExitCode|DerivedExitCode|Elapsed, as in the PR's command.
+        rows = [r for r in rows if len(r) > 4]
+        found.append("sacct " + ", ".join(f"{r[1]} after {r[4]}" for r in rows))
+        if [r[1] for r in rows] != ["TIMEOUT"]:
             problems.append("sacct does not say TIMEOUT")
+        elif seconds(rows[0][4]) < limit_s:
+            problems.append(f"the job ran {rows[0][4]}, less than its {limit_s} s limit")
 
     verdict = "PASS" if not problems else "FAIL (" + "; ".join(problems) + ")"
     print(verdict + ": " + "; ".join(found))
