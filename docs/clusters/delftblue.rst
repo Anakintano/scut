@@ -82,6 +82,25 @@ Maximum wall time
    config``; Konstantin, 2026-11-07): scut's default of 1000 tasks per array
    fits.
 
+End of a job
+============
+
+What Slurm does at a job's time limit (:doc:`../slurm`, "At the time
+limit"):
+
+- ``KillWait`` is 120 s: from ``SIGTERM`` at the limit to ``SIGKILL``
+  (``scontrol show config``; Konstantin, 2026-11-09).
+- ``ProctrackType`` is ``proctrack/cgroup``, so no process of a job escapes
+  ``SIGKILL``.
+- **Only the process srun started gets** ``SIGTERM``, twice, and a
+  ``SIGCONT``. Its children got nothing, whether in its process group or in
+  a session of their own, and ran on until ``SIGKILL``: the step ended
+  ``KillWait`` after the limit (a probe job of bash processes that trap and
+  log every signal, run twice; Konstantin, 2026-11-10).
+- Processes of a job step start with ``SIGPIPE`` ignored (the same probe).
+  Programs started by scut's wrapper get it back at its default, which
+  Python's ``subprocess`` restores.
+
 Software
 ========
 
