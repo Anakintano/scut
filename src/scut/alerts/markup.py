@@ -7,22 +7,38 @@ next set apart as code.  So what a mail says is built once, as a `Document`
 and written out by a writer (`scut.alerts.writers`): plain text for
 ``format = "text"`` and the plain part of an HTML mail, HTML for the rest.
 This is pandoc's arrangement in miniature: the tree says what each piece *is*
-(a lead, a paragraph, a table, a bit of code) and never how it looks, so a
+(a paragraph, a table, a bit of code) and never how it looks, so a
 writer is free to show a table as a table or as a list, and a new format is a
 new writer, not a change to every kind.
 
-The tree:
+The tree, as in HTML:
 
 * a `Document` is a sequence of blocks;
-* a block is a `Lead` (the sentence that opens the mail), a `Paragraph`, or
-  a `Table` (a header row, then rows of cells);
-* a paragraph, a lead and a table cell each hold a `Text`: plain words and
-  `Code` in turn.
+* a block is a `Paragraph` or a `Table` (a header row of `Cell` s, then rows
+  of them); a paragraph with `accent` (a mail's lead) is one a writer sets
+  apart, which makes the field a one-line stylesheet: the tree says *which*,
+  the writer says *how*;
+* a paragraph and a cell each hold spans, and a `Span` is `Plain` words,
+  `Strong` ones (the lead's opening, a heading in all but name), or `Code`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class Plain:
+    """Words, shown as they are."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Strong:
+    """Words that matter more than those around them: bold, where a format has it."""
+
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,46 +48,41 @@ class Code:
     text: str
 
 
-@dataclass(frozen=True, slots=True)
-class Text:
-    """A run of words and `Code`, in reading order."""
-
-    parts: tuple[str | Code, ...]
-
-    @classmethod
-    def of(cls, *parts: str | Code) -> Text:
-        return cls(parts)
-
-
-@dataclass(frozen=True, slots=True)
-class Lead:
-    """The sentence that opens a mail: what happened, to which campaign."""
-
-    text: Text
-
-    @classmethod
-    def of(cls, *parts: str | Code) -> Lead:
-        return cls(Text(parts))
+Span = Plain | Strong | Code
 
 
 @dataclass(frozen=True, slots=True)
 class Paragraph:
-    text: Text
+    spans: tuple[Span, ...]
+    #: Set apart from the rest, as a mail's lead is; how is the writer's
+    #: (`writers.Html` puts a bar of its accent colour beside it).
+    accent: bool = False
 
     @classmethod
-    def of(cls, *parts: str | Code) -> Paragraph:
-        return cls(Text(parts))
+    def of(cls, *spans: Span, accent: bool = False) -> Paragraph:
+        return cls(spans, accent)
+
+
+@dataclass(frozen=True, slots=True)
+class Cell:
+    """One cell of a `Table`; may be empty (no spans)."""
+
+    spans: tuple[Span, ...]
+
+    @classmethod
+    def of(cls, *spans: Span) -> Cell:
+        return cls(spans)
 
 
 @dataclass(frozen=True, slots=True)
 class Table:
     """A header row, then rows; every row has as many cells as the header."""
 
-    header: tuple[Text, ...]
-    rows: tuple[tuple[Text, ...], ...]
+    header: tuple[Cell, ...]
+    rows: tuple[tuple[Cell, ...], ...]
 
 
-Block = Lead | Paragraph | Table
+Block = Paragraph | Table
 
 
 @dataclass(frozen=True, slots=True)

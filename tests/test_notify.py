@@ -26,6 +26,7 @@ from test_schedule import build_sleeper
 
 from scut import alerts, cli, clock, host
 from scut.alerts import channels, delivery, messages, settings
+from scut.alerts.markup import Document, Paragraph, Plain, Strong
 from scut.alerts.writers import Html, PlainText
 from scut.config import ScutError
 from scut.model import HaltRecord
@@ -680,7 +681,26 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
     html = Html(accent="#ed6c02")(messages.mail(a))
     assert "<th" in html
     assert html.count("#ed6c02") == 1, "the lead's bar, and nothing else"
+    assert html.count("<strong>") == 1
+    assert "<strong>Warning about your campaign</strong> <code" in html
     assert ">/in/b</code></td>" in html
+
+
+def test_writers_set_apart_the_accented_paragraph_and_bold_only_in_html():
+    """Which paragraph is set apart is the tree's to say, not its position's."""
+    document = Document(
+        (
+            Paragraph.of(Plain("first")),
+            Paragraph.of(Strong("Warning"), Plain(" <second>"), accent=True),
+        )
+    )
+    assert PlainText()(document) == "first\n\nWarning <second>\n"
+    html = Html(accent="#123456")(document)
+    assert "<p>first</p>" in html
+    assert (
+        '<p style="border-left: 4px solid #123456; padding-left: 8px">'
+        "<strong>Warning</strong> &lt;second&gt;</p>"
+    ) in html
 
 
 def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():

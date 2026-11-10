@@ -26,7 +26,7 @@ from typing import Any
 from scut import clock
 from scut.model import FactorValue, HaltPoint, HaltRecord
 
-from .markup import Block, Code, Paragraph, Table, Text
+from .markup import Block, Cell, Code, Paragraph, Plain, Span, Table
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,24 +82,24 @@ def _halt_report(halt: HaltRecord | None) -> list[Block]:
     if halt is None:
         return []
     when = "before running" if halt.when is HaltPoint.START else "after running"
-    task = ["task ", Code(halt.task)] if halt.task else [Code(str(halt.run_dir))]
+    task = (Plain("task "), Code(halt.task)) if halt.task else (Code(str(halt.run_dir)),)
     found = Paragraph.of(
-        "Node ",
+        Plain("Node "),
         Code(halt.node),
-        f" found it {when} ",
+        Plain(f" found it {when} "),
         *task,
-        f", on {clock.in_words(halt.at)}.",
+        Plain(f", on {clock.in_words(halt.at)}."),
     )
     rows = tuple(
         (
-            Text.of(Code(c.dependency)),
-            Text.of(Code(str(c.path))),
-            Text.of(Code(c.expected[:12])),
-            Text.of(Code(c.found[:12]) if c.found else "nothing there"),
+            Cell.of(Code(c.dependency)),
+            Cell.of(Code(str(c.path))),
+            Cell.of(Code(c.expected[:12])),
+            Cell.of(Code(c.found[:12]) if c.found else Plain("nothing there")),
         )
         for c in halt.changed
     )
-    header = tuple(Text.of(h) for h in ("Dependency", "Path", "Expected sha256", "Found"))
+    header = tuple(Cell.of(Plain(h)) for h in ("Dependency", "Path", "Expected sha256", "Found"))
     return [found, Table(header, rows)] if rows else [found]
 
 
@@ -107,7 +107,11 @@ def _look(campaign: CampaignRef | None, why: str) -> list[Block]:
     """``To <why>, run `scut status <tasks.json>`.``, when there is a campaign to name."""
     if campaign is None:
         return []
-    return [Paragraph.of(f"To {why}, run ", Code(f"scut status {campaign.tasks_path}"), ".")]
+    return [
+        Paragraph.of(
+            Plain(f"To {why}, run "), Code(f"scut status {campaign.tasks_path}"), Plain(".")
+        )
+    ]
 
 
 def _value(value: FactorValue) -> str:
@@ -141,21 +145,23 @@ class CampaignFinished:
             out.append(f"done but not produced: {self.not_produced}")
         return out
 
-    def occasion(self) -> Text:
-        return Text.of("now that it has finished: nothing in it is pending or submitted any more")
+    def occasion(self) -> tuple[Span, ...]:
+        return (Plain("now that it has finished: nothing in it is pending or submitted any more"),)
 
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         total = "?" if self.tasks is None else str(self.tasks)
-        rows = tuple((Text.of(Code(s)), Text.of(str(n))) for s, n in sorted(self.counts.items()))
-        out: list[Block] = [Paragraph.of(f"Its {total} tasks ended as follows:")]
+        rows = tuple(
+            (Cell.of(Code(s)), Cell.of(Plain(str(n)))) for s, n in sorted(self.counts.items())
+        )
+        out: list[Block] = [Paragraph.of(Plain(f"Its {total} tasks ended as follows:"))]
         if rows:
-            out.append(Table((Text.of("Status"), Text.of("Tasks")), rows))
+            out.append(Table((Cell.of(Plain("Status")), Cell.of(Plain("Tasks"))), rows))
         if self.not_produced:
             out.append(
                 Paragraph.of(
-                    f"{self.not_produced} of the tasks that are ",
+                    Plain(f"{self.not_produced} of the tasks that are "),
                     Code("done"),
-                    " are missing products they declare.",
+                    Plain(" are missing products they declare."),
                 )
             )
         return out + _look(campaign, "look at it")
@@ -262,41 +268,47 @@ class ArrayFinished:
             out.append(f"look: {self.look}")
         return out
 
-    def occasion(self) -> Text:
+    def occasion(self) -> tuple[Span, ...]:
         tasks = "? tasks" if self.tasks is None else f"{self.tasks} task" + "s" * (self.tasks != 1)
-        return Text.of(f"after finishing Slurm array {self.array_job_id or '?'} ({tasks})")
+        return (Plain(f"after finishing Slurm array {self.array_job_id or '?'} ({tasks})"),)
 
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         out: list[Block] = []
         if self.failed_by_host:
-            out.append(Paragraph.of("Failures per node:"))
+            out.append(Paragraph.of(Plain("Failures per node:")))
             out.append(
                 Table(
-                    (Text.of("Node"), Text.of("Number of failures")),
+                    (Cell.of(Plain("Node")), Cell.of(Plain("Number of failures"))),
                     tuple(
-                        (Text.of(Code(h)), Text.of(str(n))) for h, n in self.failed_by_host.items()
+                        (Cell.of(Code(h)), Cell.of(Plain(str(n))))
+                        for h, n in self.failed_by_host.items()
                     ),
                 )
             )
         if self.failed_runs:
-            out += [Paragraph.of("Failed runs:"), _failed_runs_table(self.failed_runs)]
+            out += [Paragraph.of(Plain("Failed runs:")), _failed_runs_table(self.failed_runs)]
         elif self.failed_run_dirs:
-            rows = tuple((Text.of(Code(d)),) for d in self.failed_run_dirs)
-            out += [Paragraph.of("Failed runs:"), Table((Text.of("Run directory"),), rows)]
+            rows = tuple((Cell.of(Code(d)),) for d in self.failed_run_dirs)
+            out += [
+                Paragraph.of(Plain("Failed runs:")),
+                Table((Cell.of(Plain("Run directory")),), rows),
+            ]
         shown = len(self.failed_runs or self.failed_run_dirs)
         if self.failed and self.failed > shown:
-            out.append(Paragraph.of(f"These are the first {shown} of {self.failed} failed runs."))
+            out.append(
+                Paragraph.of(Plain(f"These are the first {shown} of {self.failed} failed runs."))
+            )
         if self.unreadable:
             out.append(
                 Paragraph.of(
-                    f"{self.unreadable} of the tasks left a ticket that could not be read."
+                    Plain(f"{self.unreadable} of the tasks left a ticket that could not be read.")
                 )
             )
         if campaign is not None:
             why = "investigate the failures" if self.failed or self.unreadable else "look at it"
             out += _look(campaign, why)
         elif self.look:
-            out.append(Paragraph.of("To look further, run ", Code(self.look), "."))
+            out.append(Paragraph.of(Plain("To look further, run "), Code(self.look), Plain(".")))
         return out
 
     def to_json(self) -> dict[str, Any]:
@@ -347,14 +359,14 @@ def _failed_runs_table(runs: list[FailedRun]) -> Table:
     """One row per failed run: its program (if they differ), its factors, its input."""
     names = list(dict.fromkeys(name for r in runs for name in r.factors))
     programs = len({r.program for r in runs}) > 1
-    header = [Text.of("Program")] if programs else []
-    header += [Text.of("Factor ", Code(n)) for n in names]
-    header.append(Text.of("Input"))
+    header = [Cell.of(Plain("Program"))] if programs else []
+    header += [Cell.of(Plain("Factor "), Code(n)) for n in names]
+    header.append(Cell.of(Plain("Input")))
     rows = []
     for r in runs:
-        row = [Text.of(Code(r.program))] if programs else []
-        row += [Text.of(Code(_value(r.factors[n])) if n in r.factors else "") for n in names]
-        row.append(Text.of(Code(r.input)))
+        row = [Cell.of(Code(r.program))] if programs else []
+        row += [Cell.of(Code(_value(r.factors[n]))) if n in r.factors else Cell.of() for n in names]
+        row.append(Cell.of(Code(r.input)))
         rows.append(tuple(row))
     return Table(tuple(header), tuple(rows))
 
@@ -374,8 +386,8 @@ class CampaignHalted:
     def lines(self) -> list[str]:
         return self.record.describe().splitlines() if self.record else []
 
-    def occasion(self) -> Text:
-        return Text.of(f"after it halted: {_changed(self.record)}")
+    def occasion(self) -> tuple[Span, ...]:
+        return (Plain(f"after it halted: {_changed(self.record)}"),)
 
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         return [*_halt_report(self.record), *_look(campaign, "see what to do next")]
@@ -447,8 +459,8 @@ class ScheduleEnded:
             out += self.halt.describe().splitlines()
         return out
 
-    def occasion(self) -> Text:
-        run = Text.of("the timed run ", Code(self.id)) if self.id else Text.of("a timed run")
+    def occasion(self) -> tuple[Span, ...]:
+        run = (Plain("the timed run "), Code(self.id)) if self.id else (Plain("a timed run"),)
         match self.outcome:
             case "done":
                 how = "after", "finished"
@@ -466,18 +478,20 @@ class ScheduleEnded:
                 how = "because", "started and never recorded an end"
             case _:
                 how = "after", f"ended ({self.outcome})"
-        return Text.of(f"{how[0]} ", *run.parts, f" {how[1]}")
+        return (Plain(f"{how[0]} "), *run, Plain(f" {how[1]}"))
 
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         out: list[Block] = []
         if self.error:
-            out.append(Paragraph.of(f"It refused to start: {self.error}"))
+            out.append(Paragraph.of(Plain(f"It refused to start: {self.error}")))
         if self.ran is not None:
             out.append(
-                Paragraph.of(f"It started {self.ran} tasks, and {_or_unknown(self.failed)} failed.")
+                Paragraph.of(
+                    Plain(f"It started {self.ran} tasks, and {_or_unknown(self.failed)} failed.")
+                )
             )
         if self.pending_left is not None:
-            out.append(Paragraph.of(f"{self.pending_left} tasks are pending afterwards."))
+            out.append(Paragraph.of(Plain(f"{self.pending_left} tasks are pending afterwards.")))
         out += _halt_report(self.halt)
         return out + _look(campaign, "look at the campaign")
 
@@ -535,10 +549,10 @@ class UnknownDetail:
 
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         rows = tuple(
-            (Text.of(Code(k)), Text.of(Code(json.dumps(v, ensure_ascii=False))))
+            (Cell.of(Code(k)), Cell.of(Code(json.dumps(v, ensure_ascii=False))))
             for k, v in self.record.items()
         )
-        return [Table((Text.of("Field"), Text.of("Value")), rows)] if rows else []
+        return [Table((Cell.of(Plain("Field")), Cell.of(Plain("Value"))), rows)] if rows else []
 
     def to_json(self) -> dict[str, Any]:
         return self.record

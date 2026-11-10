@@ -6,7 +6,7 @@ from datetime import datetime
 
 from scut import clock
 
-from .markup import Code, Document, Lead, Paragraph
+from .markup import Code, Document, Paragraph, Plain, Strong
 from .record import Alert
 
 #: The same three ntfy shows for its tags (white_check_mark, warning, x).
@@ -34,19 +34,28 @@ def mail(alert: Alert, *, emoji: bool = False) -> Document:
     start = f"{SEVERITY_EMOJI[alert.severity.label]} " if emoji else ""
     start += SEVERITY_WORD[alert.severity.label]
     occasion = alert.detail.occasion()
+    # The lead's opening words are bold: they say what kind of news this is,
+    # a heading in all but name.
     if occasion is None:  # a kind this scut does not know: its subject says what it is
-        lead = Lead.of(f"{start} from scut: {alert.subject}")
+        lead = Paragraph.of(Strong(f"{start} from scut"), Plain(f": {alert.subject}"), accent=True)
     elif alert.campaign:
         where = Code(alert.campaign.tasks_path)
-        lead = Lead.of(f"{start} about your campaign ", where, " ", *occasion.parts)
+        lead = Paragraph.of(
+            Strong(f"{start} about your campaign"),
+            Plain(" "),
+            where,
+            Plain(" "),
+            *occasion,
+            accent=True,
+        )
     else:
-        lead = Lead.of(f"{start} from scut ", *occasion.parts)
+        lead = Paragraph.of(Strong(f"{start} from scut"), Plain(" "), *occasion, accent=True)
     footer = Paragraph.of(
-        f"This alert was issued on {clock.in_words(datetime.fromisoformat(alert.at))} on ",
+        Plain(f"This alert was issued on {clock.in_words(datetime.fromisoformat(alert.at))} on "),
         Code(alert.host),
-        ". To acknowledge it, run ",
+        Plain(". To acknowledge it, run "),
         Code(_ack(alert)),
-        ".",
+        Plain("."),
     )
     return Document((lead, *alert.detail.report(alert.campaign), footer))
 

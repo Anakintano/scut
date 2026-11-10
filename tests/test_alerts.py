@@ -15,7 +15,7 @@ from test_schedule import FakeSystemd, build_sleeper
 from scut import alerts, cli, clock, systemd
 from scut.agents import manual as agent_help
 from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity, messages
-from scut.alerts.markup import Lead
+from scut.alerts.markup import Paragraph
 from scut.alerts.writers import Html, PlainText
 from scut.config import Refusal
 from scut.submit import local, outcome, slurm
@@ -130,7 +130,8 @@ def test_every_kind_renders_a_mail_even_from_an_empty_detail(kind, campaign):
     document = messages.mail(_alert(kind, {}, campaign))
     assert PlainText()(document).count("scut alerts ack 000000000000") == 1
     lead = document.blocks[0]
-    assert isinstance(lead, Lead)
+    assert isinstance(lead, Paragraph)
+    assert lead.accent, "the lead is set apart"
     assert ("tasks.json" in PlainText().block(lead)) == (campaign is not None)
     assert "<html>" in Html(accent="#000")(document)
 
