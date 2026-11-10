@@ -527,17 +527,17 @@ def cmd_alerts_ack(args: argparse.Namespace) -> int:
 
 
 def cmd_alerts_test(args: argparse.Namespace) -> int:
-    from scut import notify
+    from scut.alerts import delivery, settings
 
-    cfg = notify.load()
-    if cfg is None or not any(True for _ in notify.channels(cfg)):
+    cfg = settings.load()
+    if cfg is None or not any(True for _ in settings.channels(cfg)):
         raise Refusal(
-            f"no push channels: {notify.config_path()} does not exist or sets up none",
+            f"no push channels: {settings.config_path()} does not exist or sets up none",
             "write it as the Alerts page of scut's docs (docs/user/alerts.rst) shows; without it, "
             "alerts are only shown by the banner",
         )
-    results = notify.try_all(cfg)
-    advice = notify.advice(cfg)
+    results = delivery.try_all(cfg)
+    advice = settings.advice(cfg)
     if args.json:
         print(json.dumps({"channels": results, "advice": advice}, indent=2))
     else:

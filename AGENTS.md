@@ -92,8 +92,13 @@ src/scut/
   extend.py          `build --extend`: append new inputs to an existing campaign
   dependencies.py    [dependency.*]: fingerprinted at build, checked before anything runs
   halt.py            HALTED.json: what each run checks, the scut fingerprint, resuming
-  alerts.py          the per-user alert store, the catalogue, the banner
-  notify.py          ~/.config/scut/alerts.toml and pushing: desktop, mail, webhook, command
+  alerts/            alerts; __init__ lists its modules, bottom up, and re-exports the store's API
+    details.py       what each kind says (the typed `detail`); kinds.py: the catalogue
+    record.py        `Alert`; store.py: the per-user store; mute.py: muting a campaign
+    emitters.py      the alerts scut emits; banner.py: what every command shows
+    settings.py      ~/.config/scut/alerts.toml; channels.py: desktop, mail, webhook, command
+    delivery.py      pushing, retrying, giving up; messages.py: what a push says
+    markup.py        the document tree a mail is made of; writers.py: as text or HTML
   tally.py           numbered tickets on a shared filesystem: which node's task finished last
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
