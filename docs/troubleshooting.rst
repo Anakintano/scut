@@ -44,14 +44,6 @@ A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
    ``scut alerts`` and ``scut agent-help halts``.
 
-Runs end 1.5 to 2.5 minutes before their time limit, ``FAILED``, with no ``outcome.json``
-   The submitit log (``slurmlogs/<job>_<task>_log.err``) says "Job not requeued
-   because: timed-out and not checkpointable", or ``sacct`` says ``FAILED
-   140:0``. That is the ``SIGUSR2`` submitit asks for before the limit, which
-   older versions of scut let reach the run. Upgrade scut and rebuild; it now
-   keeps the signal from the run, and runs go on to their limit (:doc:`slurm`,
-   "At the time limit").
-
 My program needs time to clean up before it is cut off
    It gets ``SIGTERM`` at the time limit, then a grace period before
    ``SIGKILL`` (``KillWait`` on Slurm, 30 s locally). Do the cleanup on
