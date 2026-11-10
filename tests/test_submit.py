@@ -123,6 +123,69 @@ def test_run_one_goes_on_through_the_time_limit_warning(tmp_path, monkeypatch):
         signal.signal(signal.SIGUSR2, previous)
 
 
+#: A program that stands for scut's wrapper and what it starts: a child in its
+#: process group that waits for SIGTERM, and a parent that, once the child is
+#: ready, sends SIGTERM to `run_one`'s process, as Slurm does at the time limit.
+#: The parent survives SIGTERM, as the wrapper does.  Exits 0 only if the
+#: child got SIGTERM, 1 if it waited 10 s in vain.
+TERM_AT_THE_LIMIT = """
+import os, signal, subprocess, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+child = subprocess.Popen([sys.executable, "-c", '''
+import signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+print("ready", flush=True)
+time.sleep(10)
+sys.exit(1)
+'''], stdout=subprocess.PIPE)
+child.stdout.readline()
+os.kill(os.getppid(), signal.SIGTERM)
+sys.exit(child.wait())
+"""
+
+
+def test_run_one_passes_sigterm_on_to_the_whole_run(tmp_path):
+    """At the time limit, Slurm sends SIGTERM only to the process srun started,
+    which is `run_one`'s; `run_one` passes it on to the wrapper's process group.
+
+    On DelftBlue (2026-11-10) no other process of the step got it, and
+    submitit's own handler for SIGTERM only logs it, so the wrapper was never
+    told: it and the program were killed by SIGKILL once ``KillWait`` was up,
+    with no ``outcome.json``.  The stand-in below logs nothing either.
+    """
+
+    def submitit_bypass(signum, frame):
+        pass
+
+    previous = signal.signal(signal.SIGTERM, submitit_bypass)
+    try:
+        argv = [sys.executable, "-c", TERM_AT_THE_LIMIT]
+        assert slurm.run_one(argv, str(tmp_path / "run")) == 0
+        assert signal.getsignal(signal.SIGTERM) is submitit_bypass
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_run_one_passes_on_a_sigterm_that_came_before_the_wrapper(tmp_path, monkeypatch):
+    """A SIGTERM between `run_one`'s start and the wrapper's is not lost: the
+    wrapper gets it as soon as it exists (here a program that dies of it)."""
+    from scut.submit.common import start_one
+
+    def start_after_sigterm(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return start_one(*args, **kwargs)
+
+    monkeypatch.setattr("scut.submit.slurm.start_one", start_after_sigterm)
+    previous = signal.signal(signal.SIGTERM, lambda *_: None)  # submitit's bypass
+    try:
+        argv = [sys.executable, "-c", "import time; time.sleep(10)"]
+        with pytest.raises(slurm.RunFailedError) as e:
+            slurm.run_one(argv, str(tmp_path / "run"))
+        assert e.value.exit_code == -signal.SIGTERM
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def test_run_failed_survives_pickling():
     """submitit pickles the exception back to the submitting side."""
     import pickle

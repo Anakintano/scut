@@ -307,7 +307,8 @@ def run_live(ctx: Context, parser: ModuleType | None, cmd: list[str], redir: boo
     def forward(signum: int, _frame: FrameType | None = None) -> None:
         """Pass the scheduler's signal to the child, then let it die.
 
-        Slurm sends SIGTERM (and SIGXCPU near the CPU limit) to the job step.
+        SIGTERM comes from the local runner, to the task's process group, or
+        under Slurm from `run_one`, which passes Slurm's on to the same group.
         Without this the child keeps running while the wrapper exits, so the
         run's last events are lost and the task looks like it vanished.
         """

@@ -49,6 +49,11 @@ quietly corrupting a comparison:
   handler would end the job there, minutes early, with the run unrecorded
   (#59).  At the limit, Slurm's ``SIGTERM`` ends the run through the wrapper,
   which has ``KillWait`` to write its outcome, and ``sacct`` says ``TIMEOUT``.
+* **A run cut off by Slurm is told so**, and keeps its outcome: at the time
+  limit Slurm sends ``SIGTERM`` only to the process srun started, `run_one`'s,
+  so `run_one` passes it on to the wrapper's process group, and the wrapper
+  has ``KillWait`` to write ``outcome.json``.  Before, submitit only logged
+  it, and ``SIGKILL`` ended the run unrecorded.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.  It is the limit of
@@ -61,6 +66,7 @@ quietly corrupting a comparison:
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
 import os
@@ -416,7 +422,7 @@ def run_one(
             halt.halt_for_scut(tasks, scut_sha256, found, task_id=task_id, run_dir=run_dir)
             _alert_halt(tasks, run_dir)
             raise CampaignHaltedError(f"scut changed since this task was submitted: {tasks}")
-    code = start_one(argv, run_dir).wait()
+    code = _run_wrapper(argv, run_dir)
     if tasks is not None and code == HALT_EXIT and halt.halted_outcome(read_outcome(run_dir)):
         _alert_halt(tasks, run_dir)
         raise CampaignHaltedError(f"the campaign is halted: {halt.path(tasks)}")
@@ -425,6 +431,45 @@ def run_one(
     if code != 0:
         raise RunFailedError(code)
     return code
+
+
+def _run_wrapper(argv: list[str], run_dir: str) -> int:
+    """Start the run's wrapper, pass SIGTERM on to it, and wait for it.
+
+    At the time limit (and, presumably, on ``scancel``) Slurm sends SIGTERM
+    only to the process srun started, which is this one: on DelftBlue no
+    other process of the step got it, the same process group included
+    (measured 2026-11-10).  submitit's handler for it only logs it.  Left at
+    that, the wrapper was never told, and it and the program were killed by
+    SIGKILL once ``KillWait`` was up, with no ``outcome.json``.
+
+    So the wrapper leads its own process group, as under the local runner,
+    and SIGTERM goes on to the whole group: the wrapper forwards it to the
+    program as well, so the program may get it twice, as it may locally.  The
+    handler only signals: one that logs could deadlock on the logger's lock.
+    It is installed before the wrapper starts, so that a SIGTERM in between is
+    not lost but passed on once it has started, and submitit's is back once
+    the wrapper has exited.
+    """
+    wrapper: list[subprocess.Popen[bytes]] = []  # empty until it has started
+    pending: list[int] = []  # SIGTERM that came before it had
+
+    def forward(signum: int, _frame: object) -> None:
+        if not wrapper:
+            pending.append(signum)
+            return
+        with contextlib.suppress(ProcessLookupError):  # the group has exited
+            os.killpg(wrapper[0].pid, signum)
+
+    previous = signal.signal(signal.SIGTERM, forward)
+    try:
+        wrapper.append(start_one(argv, run_dir, own_group=True))
+        for signum in pending:
+            forward(signum, None)
+        # A handler that returns does not end the wait: Python retries it.
+        return wrapper[0].wait()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _alert_halt(tasks_path: Path, run_dir: str) -> None:

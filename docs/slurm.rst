@@ -86,9 +86,15 @@ How a run ends
 A run that reaches its time limit ends the same way under Slurm and on your
 own machine: ``SIGTERM``, a grace period, then ``SIGKILL``.
 
-- Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, to the job's step,
-  and the grace period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`:
-  120 s on DelftBlue, 30 s by default; ``scontrol show config`` shows it.
+- Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, and the grace
+  period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`: 120 s on
+  DelftBlue, 30 s by default; ``scontrol show config`` shows it. Slurm sends
+  it only to the process ``srun`` started, at least on DelftBlue, where none of
+  that process's children got it (:doc:`clusters/delftblue`). Under scut that
+  is submitit's Python, running ``run_one``, and submitit's handler only logs
+  it; so ``run_one`` starts the wrapper in a process group of its own and
+  passes ``SIGTERM`` on to that group. ``scancel`` most likely reaches the run
+  the same way.
 - Under ``scut submit --local``, it comes at ``--until`` or when you stop the
   run, to the task's process group, and the grace period is 30 s (:doc:`local`).
 
@@ -99,6 +105,10 @@ again and writes ``outcome.json``. The run is then ``failed``, with ``signal``
 15 in its outcome, and on Slurm ``sacct`` says ``TIMEOUT``. If even ``SIGKILL``
 comes first, the run dir's ``stdout``, ``stderr`` and events still hold every
 line written before it, since all three are flushed per line.
+
+Before scut passed it on, the wrapper and your program were never told under
+Slurm: ``SIGKILL`` ended them once ``KillWait`` was up, with no
+``outcome.json``, and the task stayed ``submitted``.
 
 **For anything you measure, give the program a time budget of its own**, below
 ``time_limit_minutes`` (a solver's ``--timeout``, say), and treat the time limit
