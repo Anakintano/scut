@@ -15,6 +15,8 @@ from test_schedule import FakeSystemd, build_sleeper
 from scut import alerts, cli, clock, systemd
 from scut.agents import manual as agent_help
 from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity, messages
+from scut.alerts.markup import Lead
+from scut.alerts.writers import Html, PlainText
 from scut.config import Refusal
 from scut.submit import local, outcome, slurm
 from scut.wrap import OUTCOME_FILE
@@ -125,10 +127,12 @@ def test_every_kind_renders_a_subject_even_from_an_empty_detail(kind):
 @pytest.mark.parametrize("kind", alerts.CATALOGUE)
 def test_every_kind_renders_a_mail_even_from_an_empty_detail(kind, campaign):
     """A mail is rendered by whichever scut retries the push, from any scut's record."""
-    mail = messages.mail_body(_alert(kind, {}, campaign))
-    assert mail.plain().count("scut alerts ack 000000000000") == 1
-    assert ("tasks.json" in mail.opening.plain()) == (campaign is not None)
-    assert "<html>" in mail.html("#000")
+    document = messages.mail(_alert(kind, {}, campaign))
+    assert PlainText()(document).count("scut alerts ack 000000000000") == 1
+    lead = document.blocks[0]
+    assert isinstance(lead, Lead)
+    assert ("tasks.json" in PlainText().block(lead)) == (campaign is not None)
+    assert "<html>" in Html(accent="#000")(document)
 
 
 def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
@@ -140,7 +144,7 @@ def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
         "when": "start",
         "changed": [{"dependency": "solver", "path": "/s", "expected": "e" * 64, "found": None}],
     }
-    plain = messages.mail_body(_alert("schedule.halted", {"id": "s1", "halt": halt})).plain()
+    plain = PlainText()(messages.mail(_alert("schedule.halted", {"id": "s1", "halt": halt})))
     assert plain.startswith(
         "Error about your campaign `/x/3/tasks.json` after the timed run `s1` was halted: "
         "solver changed\n"

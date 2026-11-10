@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Literal
 
 from .kinds import Severity
-from .markup import Mail
-from .messages import SEVERITY_COLOUR, SEVERITY_EMOJI, body, mail_body
+from .markup import Document
+from .messages import SEVERITY_COLOUR, SEVERITY_EMOJI, body, mail
 from .record import Alert
+from .writers import Html, PlainText
 
 WEBHOOK_TIMEOUT = 5  # seconds
 COMMAND_TIMEOUT = 10  # seconds, also for `mail` and `notify-send`
@@ -71,8 +72,8 @@ class MailChannel:
             return alert.subject
         return f"{SEVERITY_EMOJI[alert.severity.label]} {alert.subject}"
 
-    def body(self, alert: Alert) -> Mail:
-        return mail_body(alert, emoji=self.emoji)
+    def document(self, alert: Alert) -> Document:
+        return mail(alert, emoji=self.emoji)
 
     def send(self, alert: Alert) -> None:
         if self.format == "html":
@@ -81,7 +82,9 @@ class MailChannel:
         mailer = shutil.which("mail")
         if mailer is None:
             raise DeliveryError("mail: no `mail` command on this machine")
-        _run([mailer, "-s", self.subject(alert), self.to], "mail", self.body(alert).plain())
+        _run(
+            [mailer, "-s", self.subject(alert), self.to], "mail", PlainText()(self.document(alert))
+        )
 
     def _send_html(self, alert: Alert) -> None:
         sendmail = _sendmail()
@@ -95,9 +98,10 @@ class MailChannel:
         msg["Subject"] = self.subject(alert)
         # Plain text first, HTML as the alternative a capable client prefers
         # (RFC 2046, 5.1.4: the last part is the preferred one).
-        mail = self.body(alert)
-        msg.set_content(mail.plain())
-        msg.add_alternative(mail.html(SEVERITY_COLOUR[alert.severity.label]), subtype="html")
+        document = self.document(alert)
+        msg.set_content(PlainText()(document))
+        html = Html(accent=SEVERITY_COLOUR[alert.severity.label])
+        msg.add_alternative(html(document), subtype="html")
         # -t: recipients from the headers; -i: a line with a lone "." is not the end.
         _run([sendmail, "-t", "-i"], "mail", msg.as_string())
 

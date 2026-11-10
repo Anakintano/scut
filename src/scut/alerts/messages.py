@@ -6,7 +6,7 @@ from datetime import datetime
 
 from scut import clock
 
-from .markup import Code, Mail, Text
+from .markup import Code, Document, Lead, Paragraph
 from .record import Alert
 
 #: The same three ntfy shows for its tags (white_check_mark, warning, x).
@@ -27,7 +27,7 @@ def body(alert: Alert) -> str:
     return "\n".join([_noticed(alert), *_facts(alert), _ack(alert)])
 
 
-def mail_body(alert: Alert, *, emoji: bool = False) -> Mail:
+def mail(alert: Alert, *, emoji: bool = False) -> Document:
     """What a mail says: a sentence on what happened to which campaign, the
     detail's `report` (tables of what failed where), and when it was issued
     and how to acknowledge it.  A mail has the room that `body` lacks."""
@@ -35,20 +35,20 @@ def mail_body(alert: Alert, *, emoji: bool = False) -> Mail:
     start += SEVERITY_WORD[alert.severity.label]
     occasion = alert.detail.occasion()
     if occasion is None:  # a kind this scut does not know: its subject says what it is
-        opening = Text.of(f"{start} from scut: {alert.subject}")
+        lead = Lead.of(f"{start} from scut: {alert.subject}")
     elif alert.campaign:
         where = Code(alert.campaign.tasks_path)
-        opening = Text.of(f"{start} about your campaign ", where, " ", *occasion.parts)
+        lead = Lead.of(f"{start} about your campaign ", where, " ", *occasion.parts)
     else:
-        opening = Text.of(f"{start} from scut ", *occasion.parts)
-    footer = Text.of(
+        lead = Lead.of(f"{start} from scut ", *occasion.parts)
+    footer = Paragraph.of(
         f"This alert was issued on {clock.in_words(datetime.fromisoformat(alert.at))} on ",
         Code(alert.host),
         ". To acknowledge it, run ",
         Code(_ack(alert)),
         ".",
     )
-    return Mail(opening, (*alert.detail.report(alert.campaign), footer))
+    return Document((lead, *alert.detail.report(alert.campaign), footer))
 
 
 def _noticed(alert: Alert) -> str:

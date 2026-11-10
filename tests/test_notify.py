@@ -26,6 +26,7 @@ from test_schedule import build_sleeper
 
 from scut import alerts, cli, clock, host
 from scut.alerts import channels, delivery, messages, settings
+from scut.alerts.writers import Html, PlainText
 from scut.config import ScutError
 from scut.model import HaltRecord
 
@@ -435,7 +436,7 @@ def test_html_mail_escapes_what_it_shows():
         detail=alerts.UnknownDetail({"note": "<script>"}),
         unknown={"subject": "a & b"},
     )
-    html = messages.mail_body(a).html("#000")
+    html = Html(accent="#000")(messages.mail(a))
     assert "&lt;script&gt;" in html
     assert "a &amp; b" in html
     assert "<script>" not in html
@@ -658,7 +659,7 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
             alerts.FailedRun(2, "p", {"x": 10}, "/in/b"),
         ]
     )
-    assert messages.mail_body(a, emoji=True).plain() == (
+    assert PlainText()(messages.mail(a, emoji=True)) == (
         "\N{WARNING SIGN}\N{VARIATION SELECTOR-16} Warning about your campaign "
         "`/x/3/tasks.json` after finishing Slurm array 900 (2 tasks)\n"
         "\n"
@@ -680,20 +681,21 @@ def test_an_array_finished_mail_tabulates_the_nodes_and_the_failed_runs():
         "This alert was issued on Nov 11, 2026 at 08:07:58 (UTC+01) on `cmp230`. "
         "To acknowledge it, run `scut alerts ack 2d59a8c30e67`.\n"
     )
-    html = messages.mail_body(a).html("#ed6c02")
+    html = Html(accent="#ed6c02")(messages.mail(a))
     assert "<th" in html
+    assert html.count("#ed6c02") == 1, "the lead's bar, and nothing else"
     assert ">/in/b</code></td>" in html
 
 
 def test_an_array_finished_mail_from_an_older_record_lists_the_run_dirs():
     """Records before `failed_runs` have only the run dirs; a retry still shows them."""
-    plain = messages.mail_body(_array_alert()).plain()
+    plain = PlainText()(messages.mail(_array_alert()))
     assert "| `/runs/b`     |" in plain
     assert "These are the first" not in plain
     many = _array_alert()
     assert isinstance(many.detail, alerts.ArrayFinished)
     many = dataclasses.replace(many, detail=dataclasses.replace(many.detail, failed=25))
-    assert "These are the first 2 of 25 failed runs." in messages.mail_body(many).plain()
+    assert "These are the first 2 of 25 failed runs." in PlainText()(messages.mail(many))
 
 
 @pytest.mark.parametrize(

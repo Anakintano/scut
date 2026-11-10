@@ -29,7 +29,8 @@ and scut code turns those into alerts.
 
 The package, from the bottom up (each module imports only those above it):
 
-* `markup`: the paragraphs and tables a mail is made of, and how they are written.
+* `markup`: the document tree a mail is made of: a lead, paragraphs, tables, code.
+* `writers`: that tree written out as plain text or as HTML.
 * `details`: what each kind of alert says (its typed ``detail``), as text and as markup.
 * `kinds`: `Severity` and the `CATALOGUE` of kinds.
 * `record`: `Alert`, one alert as stored.

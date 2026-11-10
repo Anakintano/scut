@@ -26,7 +26,7 @@ from typing import Any
 from scut import clock
 from scut.model import FactorValue, HaltPoint, HaltRecord
 
-from .markup import Block, Code, Table, Text
+from .markup import Block, Code, Paragraph, Table, Text
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +83,7 @@ def _halt_report(halt: HaltRecord | None) -> list[Block]:
         return []
     when = "before running" if halt.when is HaltPoint.START else "after running"
     task = ["task ", Code(halt.task)] if halt.task else [Code(str(halt.run_dir))]
-    found = Text.of(
+    found = Paragraph.of(
         "Node ",
         Code(halt.node),
         f" found it {when} ",
@@ -107,7 +107,7 @@ def _look(campaign: CampaignRef | None, why: str) -> list[Block]:
     """``To <why>, run `scut status <tasks.json>`.``, when there is a campaign to name."""
     if campaign is None:
         return []
-    return [Text.of(f"To {why}, run ", Code(f"scut status {campaign.tasks_path}"), ".")]
+    return [Paragraph.of(f"To {why}, run ", Code(f"scut status {campaign.tasks_path}"), ".")]
 
 
 def _value(value: FactorValue) -> str:
@@ -147,12 +147,12 @@ class CampaignFinished:
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         total = "?" if self.tasks is None else str(self.tasks)
         rows = tuple((Text.of(Code(s)), Text.of(str(n))) for s, n in sorted(self.counts.items()))
-        out: list[Block] = [Text.of(f"Its {total} tasks ended as follows:")]
+        out: list[Block] = [Paragraph.of(f"Its {total} tasks ended as follows:")]
         if rows:
             out.append(Table((Text.of("Status"), Text.of("Tasks")), rows))
         if self.not_produced:
             out.append(
-                Text.of(
+                Paragraph.of(
                     f"{self.not_produced} of the tasks that are ",
                     Code("done"),
                     " are missing products they declare.",
@@ -269,7 +269,7 @@ class ArrayFinished:
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         out: list[Block] = []
         if self.failed_by_host:
-            out.append(Text.of("Failures per node:"))
+            out.append(Paragraph.of("Failures per node:"))
             out.append(
                 Table(
                     (Text.of("Node"), Text.of("Number of failures")),
@@ -279,22 +279,24 @@ class ArrayFinished:
                 )
             )
         if self.failed_runs:
-            out += [Text.of("Failed runs:"), _failed_runs_table(self.failed_runs)]
+            out += [Paragraph.of("Failed runs:"), _failed_runs_table(self.failed_runs)]
         elif self.failed_run_dirs:
             rows = tuple((Text.of(Code(d)),) for d in self.failed_run_dirs)
-            out += [Text.of("Failed runs:"), Table((Text.of("Run directory"),), rows)]
+            out += [Paragraph.of("Failed runs:"), Table((Text.of("Run directory"),), rows)]
         shown = len(self.failed_runs or self.failed_run_dirs)
         if self.failed and self.failed > shown:
-            out.append(Text.of(f"These are the first {shown} of {self.failed} failed runs."))
+            out.append(Paragraph.of(f"These are the first {shown} of {self.failed} failed runs."))
         if self.unreadable:
             out.append(
-                Text.of(f"{self.unreadable} of the tasks left a ticket that could not be read.")
+                Paragraph.of(
+                    f"{self.unreadable} of the tasks left a ticket that could not be read."
+                )
             )
         if campaign is not None:
             why = "investigate the failures" if self.failed or self.unreadable else "look at it"
             out += _look(campaign, why)
         elif self.look:
-            out.append(Text.of("To look further, run ", Code(self.look), "."))
+            out.append(Paragraph.of("To look further, run ", Code(self.look), "."))
         return out
 
     def to_json(self) -> dict[str, Any]:
@@ -469,13 +471,13 @@ class ScheduleEnded:
     def report(self, campaign: CampaignRef | None) -> list[Block]:
         out: list[Block] = []
         if self.error:
-            out.append(Text.of(f"It refused to start: {self.error}"))
+            out.append(Paragraph.of(f"It refused to start: {self.error}"))
         if self.ran is not None:
             out.append(
-                Text.of(f"It started {self.ran} tasks, and {_or_unknown(self.failed)} failed.")
+                Paragraph.of(f"It started {self.ran} tasks, and {_or_unknown(self.failed)} failed.")
             )
         if self.pending_left is not None:
-            out.append(Text.of(f"{self.pending_left} tasks are pending afterwards."))
+            out.append(Paragraph.of(f"{self.pending_left} tasks are pending afterwards."))
         out += _halt_report(self.halt)
         return out + _look(campaign, "look at the campaign")
 
