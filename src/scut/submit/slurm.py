@@ -472,23 +472,24 @@ def _run_wrapper(argv: list[str], run_dir: str) -> int:
     not lost but passed on once it has started, and submitit's is back once
     the wrapper has exited.
     """
-    wrapper: list[subprocess.Popen[bytes]] = []  # empty until it has started
-    pending: list[int] = []  # SIGTERM that came before it had
+    wrapper: subprocess.Popen[bytes] | None = None  # None until it has started
+    pending = False  # whether a SIGTERM came before it had
 
     def forward(signum: int, _frame: object) -> None:
-        if not wrapper:
-            pending.append(signum)
+        nonlocal pending
+        if wrapper is None:
+            pending = True
             return
         with contextlib.suppress(ProcessLookupError):  # the group has exited
-            os.killpg(wrapper[0].pid, signum)
+            os.killpg(wrapper.pid, signum)
 
     previous = signal.signal(signal.SIGTERM, forward)
     try:
-        wrapper.append(start_one(argv, run_dir, own_group=True))
-        for signum in pending:
-            forward(signum, None)
+        wrapper = start_one(argv, run_dir, own_group=True)
+        if pending:
+            forward(signal.SIGTERM, None)
         # A handler that returns does not end the wait: Python retries it.
-        return wrapper[0].wait()
+        return wrapper.wait()
     finally:
         signal.signal(signal.SIGTERM, previous)
 

@@ -106,10 +106,6 @@ again and writes ``outcome.json``. The run is then ``failed``, with ``signal``
 comes first, the run dir's ``stdout``, ``stderr`` and events still hold every
 line written before it, since all three are flushed per line.
 
-Before scut passed it on, the wrapper and your program were never told under
-Slurm: ``SIGKILL`` ended them once ``KillWait`` was up, with no
-``outcome.json``, and the task stayed ``submitted``.
-
 **For anything you measure, give the program a time budget of its own**, below
 ``time_limit_minutes`` (a solver's ``--timeout``, say), and treat the time limit
 as a safety net. A Slurm job's clock starts when the job does, and the program
