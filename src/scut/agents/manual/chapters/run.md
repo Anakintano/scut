@@ -90,7 +90,7 @@ re-runs a `done` one.
 - A run runs to its full `time_limit_minutes`; submitit's SIGUSR2 before it is kept from
   the run. At the limit it gets SIGTERM, then `KillWait` (120 s on DelftBlue) before
   SIGKILL; its `outcome.json` then says `signal` 15, and `sacct` says `TIMEOUT`. For
-  measured work, suggest a time budget in the program itself, below the limit.
+  measured work, suggest a time budget in the program itself, a few minutes below the limit (five is a safe margin).
 
 ## Cancelling
 

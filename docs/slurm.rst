@@ -114,6 +114,15 @@ busy home directory, that was anywhere from one minute to over four within one
 campaign. A cutoff by the time limit therefore gives each task a different
 amount of time; the program's own budget gives each the same.
 
+**Leave a margin between the two.** Set ``time_limit_minutes`` a few minutes
+above the program's budget, so that a slow start (a busy shared filesystem,
+imports, the job's own start-up) and the program's own wrap-up do not reach
+the limit. Five minutes per run has been enough on DelftBlue for campaigns
+that went into papers; for short runs, a margin of 20% or more is a
+reasonable start. A program whose budget equals ``time_limit_minutes`` will be
+cut off by Slurm rather than stop on its own, sooner or later. scut does not
+check this for you yet (`#60 <https://github.com/k-sidorov/scut/issues/60>`_).
+
 Cleaning up before the end
 --------------------------
 
@@ -135,49 +144,6 @@ Finish well within the grace period: 30 s is the safe assumption anywhere,
 since that is both Slurm's default and the local runner's. Under Slurm the
 solver gets ``SIGTERM`` directly as well. Such a run is still not ``produced``:
 it was cut off, whatever it saved.
-
-The ``SIGUSR2`` that comes first
---------------------------------
-
-submitit asks Slurm for a warning before the limit: ``SIGUSR2``, 90 seconds
-before it (``--signal=USR2@90``), which Slurm may send up to 60 seconds
-earlier than asked, to the job's step :footcite:p:`slurm-sbatch`. submitit's
-handler for it took it for the timeout of a job it cannot checkpoint, and
-ended the job there, 90 to 150 s early, with nothing recorded; a job that got
-it before submitit's Python had even started died of it.
-
-**scut keeps it from your run.** It asks for the signal to go to the batch
-shell only (``--signal=B:USR2@90``), and the batch script ignores it
-(``trap '' USR2``) before it starts ``srun``; on DelftBlue, no process of the
-job step then gets anything (:doc:`clusters/delftblue`). ``run_one`` replaces
-submitit's handler as well, with one that does nothing, in case the signal
-reaches it anyway. Your program starts with ``SIGUSR2`` at its default, as it
-would without scut, and the run goes on to its limit.
-
-Keeping it from your program, rather than passing it on, is deliberate:
-
-- **It is not scut's to give.** Its timing is a submitit default, 90 s that can
-  be 150 s, the same for every program; a program cannot rely on how much
-  warning it gets.
-- **It may not arrive.** Which processes of a step get it depends on the
-  cluster: on DelftBlue, only the process ``srun`` started, and even that one
-  did not always get it. And a job that gets it before submitit's Python has
-  started dies of it, which scut can only prevent by keeping the signal from
-  the step altogether.
-- **The ending you can rely on already exists.** ``SIGTERM`` at the limit
-  reaches your program under Slurm and locally alike, with a grace period
-  (above); a warning that works under one runner only would be a second, weaker
-  contract.
-
-A warning sent by scut itself, at a time you choose before the deadline and in
-both runners, is a possible feature (`#66
-<https://github.com/k-sidorov/scut/issues/66>`_); say there if you need it.
-
-submitit can also requeue a job on that signal (its ``Checkpointable``). scut
-does not use it: scut's programs restart from scratch, so a requeued timeout
-times out again, and a requeue reruns a task in its old run dir behind scut's
-back. A failed task is rerun by the next ``scut submit`` instead, in a new
-directory.
 
 Which limit applies
 ===================
@@ -267,6 +233,52 @@ output. scut does not choose the partition or account for you, does not
 retry failed tasks by itself (``scut submit`` resubmits what is ``pending``),
 and passes nothing to sbatch that the config does not say, beyond
 ``--ntasks=1``.
+
+Under the hood: submitit's ``SIGUSR2``
+======================================
+
+You do not need this section to use scut: it explains a signal that scut keeps
+from your run, and why.
+
+submitit asks Slurm for a warning before the limit: ``SIGUSR2``, 90 seconds
+before it (``--signal=USR2@90``), which Slurm may send up to 60 seconds
+earlier than asked, to the job's step :footcite:p:`slurm-sbatch`. submitit's
+handler for it took it for the timeout of a job it cannot checkpoint, and
+ended the job there, 90 to 150 s early, with nothing recorded; a job that got
+it before submitit's Python had even started died of it.
+
+**scut keeps it from your run.** It asks for the signal to go to the batch
+shell only (``--signal=B:USR2@90``), and the batch script ignores it
+(``trap '' USR2``) before it starts ``srun``; on DelftBlue, no process of the
+job step then gets anything (:doc:`clusters/delftblue`). ``run_one`` replaces
+submitit's handler as well, with one that does nothing, in case the signal
+reaches it anyway. Your program starts with ``SIGUSR2`` at its default, as it
+would without scut, and the run goes on to its limit.
+
+Keeping it from your program, rather than passing it on, is deliberate:
+
+- **It is not scut's to give.** Its timing is a submitit default, 90 s that can
+  be 150 s, the same for every program; a program cannot rely on how much
+  warning it gets.
+- **It may not arrive.** Which processes of a step get it depends on the
+  cluster: on DelftBlue, only the process ``srun`` started, and even that one
+  did not always get it. And a job that gets it before submitit's Python has
+  started dies of it, which scut can only prevent by keeping the signal from
+  the step altogether.
+- **The ending you can rely on already exists.** ``SIGTERM`` at the limit
+  reaches your program under Slurm and locally alike, with a grace period
+  ("At the time limit"); a warning that works under one runner only would be a second, weaker
+  contract.
+
+A warning sent by scut itself, at a time you choose before the deadline and in
+both runners, is a possible feature (`#66
+<https://github.com/k-sidorov/scut/issues/66>`_); say there if you need it.
+
+submitit can also requeue a job on that signal (its ``Checkpointable``). scut
+does not use it: scut's programs restart from scratch, so a requeued timeout
+times out again, and a requeue reruns a task in its old run dir behind scut's
+back. A failed task is rerun by the next ``scut submit`` instead, in a new
+directory.
 
 .. rubric:: Sources
 
