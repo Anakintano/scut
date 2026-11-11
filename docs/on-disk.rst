@@ -16,6 +16,7 @@ shows the state:
        halts/<time>.json              earlier halts, archived when the campaign resumed
        MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
        finished/                      on Slurm: tickets that tell which task finished last
+       unrecorded/<job>.json          only if tasks.json could not be written after sbatch
        slurmlogs/
        schedules/<id>.log, <id>.json  local timed runs: their log and outcome (:doc:`local`)
        nodes.tsv                      from `scut nodes`: each task's node, state, elapsed
@@ -38,6 +39,11 @@ wrapper started), ``program_started_at_us``, ``program_exited_at_us`` and ``fini
 outcome was written).
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.
+
+A run's ``stdout``, ``stderr`` and events file are written out line by line, as the
+program writes them, so a run killed with no chance to clean up (out of memory, or
+``SIGKILL`` at the end of Slurm's grace period) still has every line it printed. Its
+``outcome.json`` is missing, which is how you tell such a run apart.
 
 Run directories are named by their factors and their input path, so you can find a cell by
 ``ls`` and a ``grep``, without decoding a positional index.

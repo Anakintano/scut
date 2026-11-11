@@ -59,7 +59,7 @@ The mapping
        when the program exits non-zero, or the run halts, ``run_one`` raises,
        so Slurm records the array task ``FAILED`` (and its failure mail can
        fire); the wall limit is ``TIMEOUT``, after the wrapper has forwarded
-       the signal and written its outcome.
+       the signal and written its outcome (see "At the time limit" below).
    * - halts (``scut.halt``)
      - checked on the node: ``run_one`` compares the scut it imported with
        the one that submitted, and the wrapper checks declared files before
@@ -76,6 +76,74 @@ The mapping
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
        passes ``--mail-user`` (:doc:`user/alerts`).
+
+At the time limit
+=================
+
+How a run ends
+--------------
+
+A run that reaches its time limit ends the same way under Slurm and on your
+own machine: ``SIGTERM``, a grace period, then ``SIGKILL``.
+
+- Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, and the grace
+  period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`: 120 s on
+  DelftBlue, 30 s by default; ``scontrol show config`` shows it. Slurm sends
+  it only to the process ``srun`` started, at least on DelftBlue, where none of
+  that process's children got it (:doc:`clusters/delftblue`). Under scut that
+  is submitit's Python, running ``run_one``, and submitit's handler only logs
+  it; so ``run_one`` starts the wrapper in a process group of its own and
+  passes ``SIGTERM`` on to that group. ``scancel`` most likely reaches the run
+  the same way.
+- Under ``scut submit --local``, it comes at ``--until`` or when you stop the
+  run, to the task's process group, and the grace period is 30 s (:doc:`local`).
+
+Either way the wrapper forwards ``SIGTERM`` to your program, so it may get it
+twice, and must survive that. Once the program has exited, the wrapper still
+needs a few seconds of the grace period: it hashes the declared dependencies
+again and writes ``outcome.json``. The run is then ``failed``, with ``signal``
+15 in its outcome, and on Slurm ``sacct`` says ``TIMEOUT``. If even ``SIGKILL``
+comes first, the run dir's ``stdout``, ``stderr`` and events still hold every
+line written before it, since all three are flushed per line.
+
+**For anything you measure, give the program a time budget of its own**, below
+``time_limit_minutes`` (a solver's ``--timeout``, say), and treat the time limit
+as a safety net. A Slurm job's clock starts when the job does, and the program
+starts later by however long the job takes to get there: on DelftBlue, under a
+busy home directory, that was anywhere from one minute to over four within one
+campaign. A cutoff by the time limit therefore gives each task a different
+amount of time; the program's own budget gives each the same.
+
+**Leave a margin between the two.** Set ``time_limit_minutes`` a few minutes
+above the program's budget, so that a slow start (a busy shared filesystem,
+imports, the job's own start-up) and the program's own wrap-up do not reach
+the limit. Five minutes per run has been enough on DelftBlue for campaigns
+that went into papers; for short runs, a margin of 20% or more is a
+reasonable start. A program whose budget equals ``time_limit_minutes`` will be
+cut off by Slurm rather than stop on its own, sooner or later. scut does not
+check this for you yet (`#60 <https://github.com/k-sidorov/scut/issues/60>`_).
+
+Cleaning up before the end
+--------------------------
+
+A program that needs time to finish properly (to close a large archive, or
+post-process a partial result) does it on ``SIGTERM``, within the grace period.
+When the program cannot do that itself, a small script around it can:
+
+.. code-block:: bash
+
+   #!/bin/bash
+   # On SIGTERM: stop the solver so it closes its output, then post-process.
+   solver --out result.tar.gz "$@" &
+   pid=$!
+   trap 'kill -TERM "$pid"; wait "$pid"' TERM   # pass it on, let it finish
+   wait "$pid"
+   summarise result.tar.gz > summary.json
+
+Finish well within the grace period: 30 s is the safe assumption anywhere,
+since that is both Slurm's default and the local runner's. Under Slurm the
+solver gets ``SIGTERM`` directly as well. Such a run is still not ``produced``:
+it was cut off, whatever it saved.
 
 Which limit applies
 ===================
@@ -164,3 +232,53 @@ output. scut does not choose the partition or account for you, does not
 retry failed tasks by itself (``scut submit`` resubmits what is ``pending``),
 and passes nothing to sbatch that the config does not say, beyond
 ``--ntasks=1``.
+
+Under the hood: submitit's ``SIGUSR2``
+======================================
+
+You do not need this section to use scut: it explains a signal that scut keeps
+from your run, and why.
+
+submitit asks Slurm for a warning before the limit: ``SIGUSR2``, 90 seconds
+before it (``--signal=USR2@90``), which Slurm may send up to 60 seconds
+earlier than asked, to the job's step :footcite:p:`slurm-sbatch`. submitit's
+handler for it took it for the timeout of a job it cannot checkpoint, and
+ended the job there, 90 to 150 s early, with nothing recorded; a job that got
+it before submitit's Python had even started died of it.
+
+**scut keeps it from your run.** It asks for the signal to go to the batch
+shell only (``--signal=B:USR2@90``), and the batch script ignores it
+(``trap '' USR2``) before it starts ``srun``; on DelftBlue, no process of the
+job step then gets anything (:doc:`clusters/delftblue`). ``run_one`` replaces
+submitit's handler as well, with one that does nothing, in case the signal
+reaches it anyway. Your program starts with ``SIGUSR2`` at its default, as it
+would without scut, and the run goes on to its limit.
+
+Keeping it from your program, rather than passing it on, is deliberate:
+
+- **It is not scut's to give.** Its timing is a submitit default, 90 s that can
+  be 150 s, the same for every program; a program cannot rely on how much
+  warning it gets.
+- **It may not arrive.** Which processes of a step get it depends on the
+  cluster: on DelftBlue, only the process ``srun`` started, and even that one
+  did not always get it. And a job that gets it before submitit's Python has
+  started dies of it, which scut can only prevent by keeping the signal from
+  the step altogether.
+- **The ending you can rely on already exists.** ``SIGTERM`` at the limit
+  reaches your program under Slurm and locally alike, with a grace period
+  ("At the time limit"); a warning that works under one runner only would be a second, weaker
+  contract.
+
+A warning sent by scut itself, at a time you choose before the deadline and in
+both runners, is a possible feature (`#66
+<https://github.com/k-sidorov/scut/issues/66>`_); say there if you need it.
+
+submitit can also requeue a job on that signal (its ``Checkpointable``). scut
+does not use it: scut's programs restart from scratch, so a requeued timeout
+times out again, and a requeue reruns a task in its old run dir behind scut's
+back. A failed task is rerun by the next ``scut submit`` instead, in a new
+directory.
+
+.. rubric:: Sources
+
+.. footbibliography::

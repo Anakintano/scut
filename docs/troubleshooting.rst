@@ -44,9 +44,28 @@ A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
    ``scut alerts`` and ``scut agent-help halts``.
 
+My program needs time to clean up before it is cut off
+   It gets ``SIGTERM`` at the time limit, then a grace period before
+   ``SIGKILL`` (``KillWait`` on Slurm, 30 s locally). Do the cleanup on
+   ``SIGTERM``; :doc:`slurm` has an example script. For anything you measure,
+   give the program its own time budget below ``time_limit_minutes``.
+
 ``scut nodes``: "N task(s) had no sacct row"
    Still pending, or past the cluster's accounting retention. Run ``scut
    nodes`` soon after a campaign finishes.
+
+I pressed Ctrl-C during ``scut submit``, or the ssh session dropped
+   Nothing is lost or submitted twice. Once sbatch has accepted an array,
+   scut holds Ctrl-C, a hang-up and SIGTERM until ``tasks.json`` records it,
+   then stops. Run ``scut submit`` again for the rest.
+
+``scut submit`` stops: "sbatch accepted array ..., but ... could not be written"
+   The array is queued, but ``tasks.json`` could not be updated (home over its
+   quota, a filesystem error). If the message says the job ids are kept in
+   ``unrecorded/``, free space and run ``scut submit`` again: it records them
+   first and does not submit those tasks a second time. If it says neither
+   file could be written, do not run ``scut submit`` on the campaign until you
+   have freed space and cancelled the array it names (``scancel``).
 
 .. tab-set::
    :sync-group: cluster
