@@ -12,14 +12,13 @@ from datetime import timedelta
 
 import pytest
 
-from scut import cli, doctor, host
+from scut import cli, doctor, host, limits
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
 from scut.doctor.queries import config_seconds
-from scut.markup import Bullets, Document, Tone
+from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
-from scut.writers import TONE_COLOUR, Html, PlainText, Terminal
 
 QOS = "normal||500|||\nlong|||||7-00:00:00\n"
 ASSOC = "research-eemcs-st||normal\n"
@@ -129,7 +128,7 @@ def test_text_report_has_the_tables(monkeypatch, capsys):
     _fake(monkeypatch)
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
-    assert "Partitions (`sinfo`)" in out
+    assert "Partitions" in out
     assert "compute-p2" in out
     assert "research-eemcs-st" in out
 
@@ -333,31 +332,48 @@ def test_partitions_are_typed_from_sinfo():
     assert (q.default, q.time_limit, q.features) == (True, timedelta(minutes=90), ("zen3", "avx2"))
 
 
-def test_the_report_is_one_document_for_every_writer(monkeypatch):
-    """The report says which lists and tables it has; each writer shows them its
-    own way: the terminal lines up the columns, HTML colours the verdicts."""
-    _fake(monkeypatch)
-    doc = doctor.document(doctor.examine(Machine(user="someone")))
-
-    text = Terminal()(doc)
-    assert "- [ok] submit quota: 500\n  500 from job QOS normal" in text
-    assert "  partition   default  nodes  time limit  features\n" in text
-    assert "  compute     yes      200    2-00:00:00  cascadelake\n" in text
-
-    html = Html(accent="#000")(doc)
-    assert f'<span style="background: {TONE_COLOUR[Tone.GOOD]}' in html
-    assert "<li><p" in html
-    assert "<th" in html
-
-    # PlainText, for a proportional font, keeps its lists for tables.
-    assert "- partition: compute, default: yes, nodes: 200" in PlainText()(doc)
+def _cells(*texts: str) -> tuple[Cell, ...]:
+    return tuple(Cell.of(Plain(t)) for t in texts)
 
 
-def test_a_finding_with_a_remedy_says_what_to_do():
-    found = Finding("x", "y", Verdict.WARN, "because", "do this")
-    assert PlainText()(Document((Bullets((found.item(),)),))) == (
-        "- [warn] x: y\n  because\n  To do: do this\n"
+def test_the_report_is_its_findings_then_a_table_per_slurm_listing():
+    """Which blocks, in which order; how they look is the writers' (test_writers.py)."""
+    finding = Finding("submit quota", "500", Verdict.OK, "from job QOS normal")
+    compute = Partition("compute", True, 200, "2-00:00:00", timedelta(days=2), ("zen3", "avx2"))
+    report = doctor.Report(
+        "1.0",
+        [finding],
+        partitions=[compute],
+        associations=[limits.Association("research", "normal", "normal")],
     )
+    title, findings, *tables = doctor.document(report).blocks
+    assert title == Paragraph.of(
+        Strong("scut doctor"), Plain(" (scut 1.0): what scut infers about this machine")
+    )
+    assert findings == Bullets((finding.item(),))
+    # Each listing with rows: a title naming the command it came from, then
+    # the table.  QOS and account limits have no rows here, so no blocks.
+    assert tables == [
+        Paragraph.of(Strong("Partitions"), Plain(" ("), Code("sinfo"), Plain(")")),
+        Table(
+            _cells("partition", "default", "nodes", "time limit", "features"),
+            (_cells("compute", "yes", "200", "2-00:00:00", "zen3, avx2"),),
+        ),
+        Paragraph.of(
+            Strong("Your associations"), Plain(" ("), Code("sacctmgr show assoc"), Plain(")")
+        ),
+        Table(_cells("account", "qos", "default qos"), (_cells("research", "normal", "normal"),)),
+    ]
+
+
+def test_a_finding_is_a_list_item_with_its_note_and_remedy_after_it():
+    head = Paragraph.of(Badge("warn", Tone.WARNING), Plain(" "), Strong("x"), Plain(": y"))
+    assert Finding("x", "y", Verdict.WARN, "because", "do this").item() == (
+        head,
+        Paragraph.of(Plain("because")),
+        Paragraph.of(Strong("To do:"), Plain(" do this")),
+    )
+    assert Finding("x", "y", Verdict.WARN).item() == (head,)
 
 
 def test_what_slurm_does_at_the_time_limit_comes_from_the_same_config(monkeypatch, capsys):
