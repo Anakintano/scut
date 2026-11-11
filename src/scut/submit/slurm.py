@@ -44,6 +44,12 @@ quietly corrupting a comparison:
   alerts, which the user's ``[mail]`` channel sends at once.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
+* **A run goes on to its time limit.**  submitit asks Slurm for ``SIGUSR2``
+  90 s before the limit, and its handler for it ended the job there, up to
+  150 s early, with the run unrecorded; a job that got it before submitit's
+  Python had started died of it (#59).  So the signal goes to the batch shell
+  only, which ignores it (`TIME_LIMIT_SIGNAL`, `BATCH_SETUP`), and nothing in
+  the job step gets it; `run_one` replaces submitit's handler all the same.
 * **A run cut off by Slurm is told so**, and keeps its outcome: at the time
   limit Slurm sends ``SIGTERM`` only to the process srun started, `run_one`'s,
   so `run_one` passes it on to the wrapper's process group, and the wrapper
@@ -96,6 +102,20 @@ from .common import (
 #: What stops ``scut submit`` from outside: Ctrl-C, a dropped ssh session, a
 #: kill.  Held from sbatch until the batch is recorded (`signals_deferred`).
 DEFERRED_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+
+#: submitit's ``--signal``, which it always sets, overridden: ``B:`` sends it
+#: to the batch shell only, not to the job step (``sbatch --signal``), where
+#: `BATCH_SETUP` ignores it.  Measured on DelftBlue, 2026-11-10: with ``B:``
+#: no process of the step got anything.  The 90 s are submitit's default,
+#: kept so that the script still says what it always said.
+TIME_LIMIT_SIGNAL = "B:USR2@90"
+#: Lines submitit puts in the batch script before ``srun``.  Unhandled,
+#: ``SIGUSR2`` ends the batch shell, and the job with it.  An ignored signal
+#: stays ignored in ``srun``, which the shell starts; the step's processes
+#: are started by Slurm, not by ``srun``, and should get it at its default
+#: (the rehearsal under ``rehearsals/time-limit`` checks that).
+BATCH_SETUP = ["trap '' USR2"]
 
 
 @contextmanager
@@ -401,6 +421,16 @@ def run_one(
     has finished and written its ``outcome.json`` by then, which stays the
     record of what happened.
     """
+    # Not left to submitit: its handler takes SIGUSR2 for the timeout of a
+    # job that cannot be checkpointed and raises, which ends the job and the
+    # run minutes before the limit (#59).  `TIME_LIMIT_SIGNAL` keeps it from
+    # the step; this is for a SIGUSR2 that gets here all the same.  A handler
+    # that does nothing, not SIG_IGN: a handler is reset when a process execs,
+    # so the wrapper and the program start with the signal at its default, as
+    # they would without scut; and one that logged could deadlock on the
+    # logger's lock.  Never restored: a SIGUSR2 after the run would still fail
+    # a finished job.
+    signal.signal(signal.SIGUSR2, _ignore_signal)
     tasks = Path(ref["tasks_path"]) if ref is not None else None
     task_id = ref["task_id"] if ref is not None else None
     if tasks is not None and scut_sha256 is not None:
@@ -420,13 +450,18 @@ def run_one(
     return code
 
 
+def _ignore_signal(_signum: int, _frame: object) -> None:
+    """A handler that does nothing; see `run_one`."""
+
+
 def _run_wrapper(argv: list[str], run_dir: str) -> int:
     """Start the run's wrapper, pass SIGTERM on to it, and wait for it.
 
-    At the time limit (and, presumably, on ``scancel``) Slurm sends SIGTERM
-    only to the process srun started, which is this one: on DelftBlue no
-    other process of the step got it, the same process group included
-    (measured 2026-11-10).  submitit's handler for it only logs it.  Left at
+    At the time limit Slurm sends SIGTERM only to the process srun started,
+    which is this one: on DelftBlue no other process of the step got it, the
+    same process group included (measured 2026-11-10).  With this handler, a
+    run cancelled by ``scancel`` keeps its outcome too (#68's rehearsal,
+    2026-11-11).  submitit's handler for it only logs it.  Left at
     that, the wrapper was never told, and it and the program were killed by
     SIGKILL once ``KillWait`` was up, with no ``outcome.json``.
 
@@ -595,9 +630,11 @@ def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) ->
         slurm_partition=slurm_cfg.partition,
         timeout_min=limits.time_limit_minutes,
         cpus_per_task=limits.cpus,
+        slurm_setup=BATCH_SETUP,
         slurm_additional_parameters={
             "mem-per-cpu": str(limits.mem_per_cpu),
             "ntasks": 1,
+            "signal": TIME_LIMIT_SIGNAL,
             **mail_parameters(tasks_path),
         },
     )

@@ -44,6 +44,12 @@ A campaign is "halted"
    A declared dependency or the wrapper changed under a running campaign. See
    ``scut alerts`` and ``scut agent-help halts``.
 
+My program needs time to clean up before it is cut off
+   It gets ``SIGTERM`` at the time limit, then a grace period before
+   ``SIGKILL`` (``KillWait`` on Slurm, 30 s locally). Do the cleanup on
+   ``SIGTERM``; :doc:`slurm` has an example script. For anything you measure,
+   give the program its own time budget below ``time_limit_minutes``.
+
 ``scut nodes``: "N task(s) had no sacct row"
    Still pending, or past the cluster's accounting retention. Run ``scut
    nodes`` soon after a campaign finishes.
