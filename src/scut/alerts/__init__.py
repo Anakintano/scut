@@ -27,10 +27,9 @@ Design choices worth knowing about:
 ``wrap.py`` does not emit: it is stdlib-only.  It writes its campaign files,
 and scut code turns those into alerts.
 
-The package, from the bottom up (each module imports only those above it):
+The package, from the bottom up (each module imports only those above it, and
+`scut.markup` and `scut.writers`, the document tree a mail is made of):
 
-* `markup`: the document tree a mail is made of: paragraphs, tables, and their spans.
-* `writers`: that tree written out as plain text or as HTML.
 * `details`: what each kind of alert says (its typed ``detail``), as text and as markup.
 * `kinds`: `Severity` and the `CATALOGUE` of kinds.
 * `record`: `Alert`, one alert as stored.

@@ -19,11 +19,12 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Literal
 
+from scut.markup import Document
+from scut.writers import Html, PlainText
+
 from .kinds import Severity
-from .markup import Document
 from .messages import SEVERITY_COLOUR, SEVERITY_EMOJI, body, mail
 from .record import Alert
-from .writers import Html, PlainText
 
 WEBHOOK_TIMEOUT = 5  # seconds
 COMMAND_TIMEOUT = 10  # seconds, also for `mail` and `notify-send`

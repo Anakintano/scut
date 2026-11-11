@@ -3,7 +3,7 @@
 Each kind's detail is a frozen dataclass with the same five methods:
 `what` (the ``<what>`` in the subject ``<experiment>#<version>: <what>``),
 `lines` (the body of a short push: desktop, webhooks), `occasion` and
-`report` (the opening sentence and the rest of a mail, as `scut.alerts.markup`
+`report` (the opening sentence and the rest of a mail, as `scut.markup`
 blocks), and `to_json` (the stored ``detail`` object, which agents read, so
 its format is a contract).  Code that shows an alert calls those methods and
 never looks inside the JSON: what a field means is said once, by the class
@@ -24,9 +24,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from scut import clock
+from scut.markup import Block, Cell, Code, Paragraph, Plain, Span, Table
 from scut.model import FactorValue, HaltPoint, HaltRecord
-
-from .markup import Block, Cell, Code, Paragraph, Plain, Span, Table
 
 
 @dataclass(frozen=True, slots=True)

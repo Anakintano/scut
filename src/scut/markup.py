@@ -1,10 +1,11 @@
-"""The markup an alert mail is made of: a small document tree, and nothing else.
+"""Markup: a small document tree, and nothing else, written out by `scut.writers`.
 
-A mail has room that a desktop notification or a phone's push does not: a
+It began as what an alert mail is made of, and `scut doctor` builds its report
+from it too.  A mail has room that a desktop notification or a phone's push does not: a
 whole sentence about what happened, the nodes that failed, the command to run
 next set apart as code.  So what a mail says is built once, as a `Document`
 (`scut.alerts.messages.mail`, from each kind's ``occasion`` and ``report``),
-and written out by a writer (`scut.alerts.writers`): plain text for
+and written out by a writer (`scut.writers`): plain text for
 ``format = "text"`` and the plain part of an HTML mail, HTML for the rest.
 This is pandoc's arrangement in miniature: the tree says what each piece *is*
 (a paragraph, a table, a bit of code) and never how it looks, so a

@@ -15,11 +15,11 @@ from test_schedule import FakeSystemd, build_sleeper
 from scut import alerts, cli, clock, systemd
 from scut.agents import manual as agent_help
 from scut.alerts import Alert, CampaignRef, ScheduleEnded, Severity, messages
-from scut.alerts.markup import Paragraph
-from scut.alerts.writers import Html, PlainText
 from scut.config import Refusal
+from scut.markup import Paragraph
 from scut.submit import local, outcome, slurm
 from scut.wrap import OUTCOME_FILE
+from scut.writers import Html, PlainText
 
 LIFT = CampaignRef(tasks_path="/x/3/tasks.json", experiment_name="lift", version="3")
 

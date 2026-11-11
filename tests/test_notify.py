@@ -26,10 +26,10 @@ from test_schedule import build_sleeper
 
 from scut import alerts, cli, clock, host
 from scut.alerts import channels, delivery, messages, settings
-from scut.alerts.markup import Document, Paragraph, Plain, Strong
-from scut.alerts.writers import Html, PlainText
 from scut.config import ScutError
+from scut.markup import Document, Paragraph, Plain, Strong
 from scut.model import HaltRecord
+from scut.writers import Html, PlainText
 
 #: The subject of a ``schedule.lost`` alert without a campaign or a schedule id.
 LOST = "timed run lost, started and never recorded an end"

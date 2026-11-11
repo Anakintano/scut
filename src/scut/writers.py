@@ -1,4 +1,4 @@
-"""Writers: a `Document` (`scut.alerts.markup`) written out as plain text or HTML.
+"""Writers: a `Document` (`scut.markup`) written out as plain text or HTML.
 
 A writer is a `Writer`, a callable from a document to the string a mail
 carries.  Each is set up with whatever it needs before it writes (`Html`
@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
 
-from .markup import Block, Cell, Code, Document, Paragraph, Plain, Span, Strong, Table
+from scut.markup import Block, Cell, Code, Document, Paragraph, Plain, Span, Strong, Table
 
 Writer = Callable[[Document], str]
 
