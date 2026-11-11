@@ -45,6 +45,7 @@ from .queries import (
     ArraySizeQuery,
     AssociationsQuery,
     DefaultAccountQuery,
+    EndOfJobQuery,
     Finding,
     HostQuery,
     LimitsQuery,
@@ -56,20 +57,24 @@ from .queries import (
     WrapperQuery,
 )
 
-__all__ = ["QUERIES", "Finding", "Partition", "Report", "Verdict", "document", "examine", "main"]
+__all__ = ["Finding", "Partition", "Report", "Verdict", "document", "examine", "main", "queries"]
 
-#: What the doctor asks, in the order the report shows it.
-QUERIES: tuple[Query, ...] = (
-    HostQuery(),
-    WrapperQuery(),
-    TempDirsQuery(),
-    AssociationsQuery(),
-    LimitsQuery(),
-    ArraySizeQuery(),
-    DefaultAccountQuery(),
-    PartitionsQuery(),
-    SacctQuery(),
-)
+
+def queries(time_limit_minutes: int | None = None) -> tuple[Query, ...]:
+    """What the doctor asks, in the order the report shows it; given a
+    campaign's time limit, ``KillWait`` is reported against it."""
+    return (
+        HostQuery(),
+        WrapperQuery(),
+        TempDirsQuery(),
+        AssociationsQuery(),
+        LimitsQuery(),
+        ArraySizeQuery(),
+        EndOfJobQuery(time_limit_minutes),
+        DefaultAccountQuery(),
+        PartitionsQuery(),
+        SacctQuery(),
+    )
 
 
 @dataclass(frozen=True)
@@ -139,12 +144,13 @@ class Report:
         }
 
 
-def examine(machine: Machine | None = None) -> Report:
+def examine(machine: Machine | None = None, *, time_limit_minutes: int | None = None) -> Report:
     """Ask every query this machine can answer; never raises for something it
     could not find out."""
     machine = machine or Machine()
     slurm = host.has_slurm()
-    findings = [f for q in QUERIES if slurm or not q.needs_slurm for f in q(machine)]
+    asked = queries(time_limit_minutes)
+    findings = [f for q in asked if slurm or not q.needs_slurm for f in q(machine)]
     if not slurm:
         return Report(__version__, findings)
     # The tables, as Slurm printed them.  The queries have already run these
@@ -235,8 +241,8 @@ def document(report: Report) -> Document:
     )
 
 
-def main(*, json_out: bool) -> int:
-    report = examine()
+def main(*, json_out: bool, time_limit_minutes: int | None = None) -> int:
+    report = examine(time_limit_minutes=time_limit_minutes)
     if json_out:
         print(json.dumps(report.to_json(), indent=2))
     else:

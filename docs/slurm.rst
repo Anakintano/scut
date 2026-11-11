@@ -88,7 +88,9 @@ own machine: ``SIGTERM``, a grace period, then ``SIGKILL``.
 
 - Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, and the grace
   period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`: 120 s on
-  DelftBlue, 30 s by default; ``scontrol show config`` shows it. Slurm sends
+  DelftBlue, 30 s by default; ``scut doctor`` shows it, beside the other
+  settings that decide the end of a job, and ``scut doctor path/to/tasks.json``
+  shows it against that campaign's time limit. Slurm sends
   it only to the process ``srun`` started, at least on DelftBlue, where none of
   that process's children got it (:doc:`clusters/delftblue`). Under scut that
   is submitit's Python, running ``run_one``, and submitit's handler only logs

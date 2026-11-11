@@ -343,8 +343,9 @@ Notes for the curious
   says which kind of machine scut takes this one for, and marks what it refuses here.
 - ``scut doctor`` **says what scut takes this machine for**: the host kind, the ``python3``
   the wrapper would run under, where ``wrap.py`` lives, the submit quota and the QOS it was
-  read from, ``MaxArraySize``, the partitions and their node features, your associations,
-  whether ``sacct`` answers. It only asks; nothing is submitted or written. On a new
+  read from, ``MaxArraySize``, what Slurm does at the time limit (``KillWait`` and the
+  like), the partitions and their node features, your associations, whether ``sacct``
+  answers. It only asks; nothing is submitted or written. On a new
   cluster, run it first, and paste its output (``--json`` for a machine) when asking for help.
 - **Slurm-only, on purpose.** The ``sacctmgr`` / ``sacct`` / ``submitit`` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.

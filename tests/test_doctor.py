@@ -16,6 +16,7 @@ from scut import cli, doctor, host
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
+from scut.doctor.queries import config_seconds
 from scut.markup import Bullets, Document, Tone
 from scut.submit import slurm
 from scut.writers import TONE_COLOUR, Html, PlainText, Terminal
@@ -23,7 +24,17 @@ from scut.writers import TONE_COLOUR, Html, PlainText, Terminal
 QOS = "normal||500|||\nlong|||||7-00:00:00\n"
 ASSOC = "research-eemcs-st||normal\n"
 SINFO = "compute*|200|2-00:00:00|cascadelake\ncompute-p2|90|5-00:00:00|zen3\n"
-CONFIG = "ClusterName             = delftblue\nMaxArraySize            = 1001\n"
+#: With DelftBlue's settings for the end of a job (docs/clusters/delftblue.rst).
+CONFIG = """ClusterName             = delftblue
+JobRequeue              = 1
+KillWait                = 120 sec
+MaxArraySize            = 1001
+OverTimeLimit           = 0 min
+PreemptMode             = OFF
+PreemptType             = (null)
+ProctrackType           = proctrack/cgroup
+UnkillableStepTimeout   = 60 sec
+"""
 
 ANSWERS = {
     ("sbatch", "--version"): "slurm 23.02.7\n",
@@ -203,7 +214,14 @@ def test_a_command_that_does_not_answer_is_unknown_not_a_crash(monkeypatch, caps
     every = ("sbatch", "sacctmgr", "scontrol", "sinfo", "sacct")
     _fake(monkeypatch, **{kind: every})
     report = _report(capsys)
-    for topic in ("slurm version", "submit quota", "MaxArraySize", "associations", "partitions"):
+    for topic in (
+        "slurm version",
+        "submit quota",
+        "MaxArraySize",
+        "end of a job",
+        "associations",
+        "partitions",
+    ):
         found = _finding(report, topic)
         assert found["verdict"] == "unknown", topic
         assert why in found["note"], topic
@@ -340,3 +358,55 @@ def test_a_finding_with_a_remedy_says_what_to_do():
     assert PlainText()(Document((Bullets((found.item(),)),))) == (
         "- [warn] x: y\n  because\n  To do: do this\n"
     )
+
+
+def test_what_slurm_does_at_the_time_limit_comes_from_the_same_config(monkeypatch, capsys):
+    calls = _fake(monkeypatch)
+    report = _report(capsys)
+    assert _finding(report, "KillWait")["value"] == "120 s"
+    assert _finding(report, "ProctrackType")["verdict"] == "ok"
+    assert _finding(report, "OverTimeLimit")["value"] == "0 min"
+    assert _finding(report, "UnkillableStepTimeout")["value"] == "60 sec"
+    assert _finding(report, "JobRequeue")["value"] == "1"
+    preemption = _finding(report, "preemption")
+    assert (preemption["value"], preemption["verdict"]) == ("(null), mode OFF", "ok")
+    assert sum(c[:3] == ["scontrol", "show", "config"] for c in calls) == 1
+
+
+def test_kill_wait_is_reported_against_a_named_campaigns_limit(monkeypatch, capsys, tmp_path):
+    _fake(monkeypatch)
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(json.dumps({"resource_limits": {"time_limit_minutes": 6}}))
+    assert cli.main(["doctor", str(tasks), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert _finding(report, "KillWait")["value"] == "120 s of a 6 min limit"
+
+
+def test_a_campaign_that_cannot_be_read_is_an_error(monkeypatch, capsys, tmp_path):
+    _fake(monkeypatch)
+    assert cli.main(["doctor", str(tmp_path / "missing.json")]) != 0
+    assert "cannot read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("line", "topic", "verdict"),
+    [
+        ("ProctrackType = proctrack/pgid", "ProctrackType", "warn"),
+        ("ProctrackType = proctrack/linuxproc", "ProctrackType", "info"),
+        ("PreemptType = preempt/qos\nPreemptMode = REQUEUE", "preemption", "info"),
+    ],
+)
+def test_end_of_job_settings_scut_was_not_built_for(monkeypatch, capsys, line, topic, verdict):
+    _fake(monkeypatch, {**ANSWERS, ("scontrol", "show", "config"): f"{line}\n"})
+    report = _report(capsys)
+    assert _finding(report, topic)["verdict"] == verdict
+    assert _finding(report, "KillWait")["verdict"] == "unknown"
+
+
+def test_config_durations():
+    assert [config_seconds(v) for v in ("120 sec", "2 min", "UNLIMITED", "")] == [
+        120,
+        120,
+        None,
+        None,
+    ]

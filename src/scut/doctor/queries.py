@@ -417,3 +417,135 @@ class SacctQuery(Query):
                 Finding("sacct", "no answer", Verdict.WARN, f"{out.why()}; `scut nodes` needs it")
             ]
         return [Finding("sacct", "answers", Verdict.OK)]
+
+
+def config_seconds(value: str) -> int | None:
+    """A duration from `limits.CONFIG_QUERY` (``120 sec``, ``0 min``), in
+    seconds; None for ``UNLIMITED`` or anything else."""
+    number, _, unit = value.partition(" ")
+    if not number.isdigit():
+        return None
+    match unit.strip():
+        case "sec":
+            return int(number)
+        case "min":
+            return int(number) * 60
+        case _:
+            return None
+
+
+@dataclass(frozen=True)
+class EndOfJobQuery(Query):
+    """What Slurm does at a job's time limit, from the configuration the array
+    size is read from, so no command runs for it (``slurm.conf``; how scut ends
+    a run there is on the docs' Slurm page, "At the time limit").
+
+    These were the first facts needed when runs died at the limit without an
+    ``outcome.json`` (#57, #59): how long a run has between ``SIGTERM`` and
+    ``SIGKILL``, and whether Slurm finds all its processes to kill.
+    """
+
+    #: The campaign's ``time_limit_minutes``, if one was named, which
+    #: ``KillWait`` is reported against.
+    time_limit_minutes: int | None = None
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        config = machine.run(limits.CONFIG_QUERY)
+        if not isinstance(config, Answer):
+            return [Finding("end of a job", "unknown", Verdict.UNKNOWN, config.why())]
+        text = config.stdout
+        return [
+            self._kill_wait(limits.config_value(text, "KillWait")),
+            self._proctrack(limits.config_value(text, "ProctrackType")),
+            self._plain(
+                "OverTimeLimit",
+                limits.config_value(text, "OverTimeLimit"),
+                "how long past its time limit a job may run before the SIGTERM",
+            ),
+            self._plain(
+                "UnkillableStepTimeout",
+                limits.config_value(text, "UnkillableStepTimeout"),
+                "a step still alive this long after SIGKILL is unkillable, and its node is drained",
+            ),
+            self._plain(
+                "JobRequeue",
+                limits.config_value(text, "JobRequeue"),
+                "1: a batch job may be requeued by default (submitit's checkpointing "
+                "relies on it); 0: only one submitted with --requeue",
+            ),
+            self._preemption(
+                limits.config_value(text, "PreemptType"),
+                limits.config_value(text, "PreemptMode"),
+            ),
+        ]
+
+    def _kill_wait(self, value: str | None) -> Finding:
+        if value is None:
+            return _not_in_config("KillWait")
+        seconds = config_seconds(value)
+        shown = f"{seconds} s" if seconds is not None else value
+        if seconds is not None and self.time_limit_minutes is not None:
+            shown += f" of a {self.time_limit_minutes} min limit"
+        return Finding(
+            "KillWait",
+            shown,
+            Verdict.INFO,
+            "from SIGTERM at the time limit to SIGKILL: the time a run has to stop its "
+            "program and write outcome.json",
+        )
+
+    @staticmethod
+    def _proctrack(value: str | None) -> Finding:
+        if value is None:
+            return _not_in_config("ProctrackType")
+        match value:
+            case "proctrack/cgroup":
+                return Finding(
+                    "ProctrackType",
+                    value,
+                    Verdict.OK,
+                    "a step's processes are tracked by cgroup, so none escapes the kill",
+                )
+            case "proctrack/pgid":
+                # scut starts each run's wrapper in a process group of its own
+                # (`submit.slurm.run_one`), so that it can signal all of it.
+                return Finding(
+                    "ProctrackType",
+                    value,
+                    Verdict.WARN,
+                    "Slurm tracks a step by its process group, and scut starts each run in "
+                    "a group of its own: a run may outlive its job",
+                    "tell the maintainers (scut doctor --json), since scut was not built for this",
+                )
+            case _:
+                return Finding(
+                    "ProctrackType",
+                    value,
+                    Verdict.INFO,
+                    "a process that leaves its step (daemonises) may escape the kill",
+                )
+
+    @staticmethod
+    def _plain(key: str, value: str | None, note: str) -> Finding:
+        if value is None:
+            return _not_in_config(key)
+        return Finding(key, value, Verdict.INFO, note)
+
+    @staticmethod
+    def _preemption(kind: str | None, mode: str | None) -> Finding:
+        if kind is None and mode is None:
+            return _not_in_config("PreemptType")
+        shown = f"{kind or '(null)'}, mode {mode or '(null)'}"
+        if kind in (None, "(null)", "preempt/none") or (mode or "").startswith("OFF"):
+            return Finding("preemption", shown, Verdict.OK, "no job is preempted")
+        return Finding(
+            "preemption",
+            shown,
+            Verdict.INFO,
+            "a run may be stopped before its limit to make room for another job: "
+            "cancelled, requeued or suspended, as the mode says",
+        )
+
+
+def _not_in_config(key: str) -> Finding:
+    return Finding(key, "unknown", Verdict.UNKNOWN, "not in `scontrol show config`")

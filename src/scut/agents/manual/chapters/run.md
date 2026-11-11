@@ -16,7 +16,8 @@ building over a tiny glob and submitting that, never with a local run on the log
 
 On a cluster you have not used scut on before, run `scut doctor --json` once first: it
 reports what scut infers about the machine (wrapper `python3`, submit quota and the QOS it
-came from, `MaxArraySize`, partitions and node features, the user's accounts) and changes
+came from, `MaxArraySize`, `KillWait` and the rest of what Slurm does at the time limit,
+partitions and node features, the user's accounts) and changes
 nothing. Show the user any `warn` or `unknown` finding, with its `remedy` if it has one,
 before submitting, in particular a `running at once` warning: a default account
 (DelftBlue's `innovation` runs 1 task at a time) makes a campaign crawl, and only the user
