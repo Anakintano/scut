@@ -15,17 +15,20 @@ new writer, not a change to every kind.
 The tree, as in HTML:
 
 * a `Document` is a sequence of blocks;
-* a block is a `Paragraph` or a `Table` (a header row of `Cell` s, then rows
-  of them); a paragraph with `accent` (a mail's lead) is one a writer sets
-  apart, which makes the field a one-line stylesheet: the tree says *which*,
-  the writer says *how*;
+* a block is a `Paragraph`, a `Table` (a header row of `Cell` s, then rows
+  of them) or `Bullets` (items of a paragraph or more each); a paragraph
+  with `accent` (a mail's lead) is one a writer sets apart, which makes the
+  field a one-line stylesheet: the tree says *which*, the writer says *how*;
 * a paragraph and a cell each hold spans, and a `Span` is `Plain` words,
-  `Strong` ones (the lead's opening, a heading in all but name), or `Code`.
+  `Strong` ones (the lead's opening, a heading in all but name), `Code`, or a
+  `Badge`: a short label with a `Tone` (a doctor's "ok" or "warn"), which,
+  like `accent`, says *which* kind of label and leaves *how* to the writer.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +52,25 @@ class Code:
     text: str
 
 
-Span = Plain | Strong | Code
+class Tone(StrEnum):
+    """What kind of news a `Badge` is; a writer picks how each looks."""
+
+    GOOD = "good"
+    NEUTRAL = "neutral"
+    WARNING = "warning"
+    #: Not news at all: something that could not be found out.
+    MUTED = "muted"
+
+
+@dataclass(frozen=True, slots=True)
+class Badge:
+    """A short label, such as a verdict, set apart by its `tone`."""
+
+    text: str
+    tone: Tone
+
+
+Span = Plain | Strong | Code | Badge
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +104,14 @@ class Table:
     rows: tuple[tuple[Cell, ...], ...]
 
 
-Block = Paragraph | Table
+@dataclass(frozen=True, slots=True)
+class Bullets:
+    """A list; each item is a paragraph, then any paragraphs that belong to it."""
+
+    items: tuple[tuple[Paragraph, ...], ...]
+
+
+Block = Paragraph | Table | Bullets
 
 
 @dataclass(frozen=True, slots=True)

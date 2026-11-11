@@ -1,0 +1,419 @@
+"""What `scut doctor` asks the machine: one `Query` per question, each a list of `Finding` s.
+
+A query runs the commands it needs through a `Machine` (which runs each once,
+however many queries ask), reads what they printed, and says what it found
+and whether that looks right for scut.  It never raises for something it
+cannot find out: a command that fails or hangs makes its facts `UNKNOWN`,
+with the reason.  The queries are independent of each other and of the
+report; `scut.doctor` decides which to ask and puts their findings together.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import ClassVar
+
+from scut import host, limits, tasks
+from scut.markup import Badge, Paragraph, Plain, Strong, Tone
+from scut.submit.slurm import CHUNK, FALLBACK_QUOTA
+
+from .machine import TIMEOUT, Answer, Failure, Machine, Timeout, Unanswered
+
+
+class Verdict(StrEnum):
+    """Whether a fact looks right for scut.  A `StrEnum`, so ``--json`` shows its value."""
+
+    OK = "ok"
+    #: scut may misbehave here.
+    WARN = "warn"
+    #: Worth knowing; neither right nor wrong.
+    INFO = "info"
+    #: Could not be found out.
+    UNKNOWN = "unknown"
+
+    def tone(self) -> Tone:
+        """How a writer should set it apart."""
+        match self:
+            case Verdict.OK:
+                return Tone.GOOD
+            case Verdict.WARN:
+                return Tone.WARNING
+            case Verdict.INFO:
+                return Tone.NEUTRAL
+            case Verdict.UNKNOWN:
+                return Tone.MUTED
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One fact scut relies on, and whether it looks right for scut."""
+
+    #: What was looked at.
+    topic: str
+    #: What was found, as text; "unknown" if it could not be found out.
+    value: str
+    verdict: Verdict
+    #: Why the verdict, or what the value means for scut; may be empty.
+    note: str = ""
+    #: What to do about it; empty when nothing needs doing.
+    remedy: str = ""
+
+    def item(self) -> tuple[Paragraph, ...]:
+        """The finding as a list item: the verdict, topic and value, then its note and remedy."""
+        found = [
+            Paragraph.of(
+                Badge(self.verdict.value, self.verdict.tone()),
+                Plain(" "),
+                Strong(self.topic),
+                Plain(f": {self.value}"),
+            )
+        ]
+        if self.note:
+            found.append(Paragraph.of(Plain(self.note)))
+        if self.remedy:
+            found.append(Paragraph.of(Strong("To do:"), Plain(f" {self.remedy}")))
+        return tuple(found)
+
+
+class Query(ABC):
+    """One question about the machine; calling it asks, and says what was found."""
+
+    #: Whether it asks Slurm, and so is not asked where there is none.
+    needs_slurm: ClassVar[bool] = True
+
+    @abstractmethod
+    def __call__(self, machine: Machine) -> list[Finding]: ...
+
+    @staticmethod
+    def rows(text: str, width: int) -> list[list[str]]:
+        """``|``-separated rows, padded or cut to `width` fields, blank lines skipped."""
+        rows = []
+        for line in text.splitlines():
+            if line.strip():
+                cells = [c.strip() for c in line.split("|")]
+                rows.append((cells + [""] * width)[:width])
+        return rows
+
+
+class HostQuery(Query):
+    """Slurm or not, and which Slurm."""
+
+    needs_slurm = False
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        sbatch = shutil.which("sbatch")
+        if not host.has_slurm() or sbatch is None:
+            return [
+                Finding(
+                    "host",
+                    "no Slurm (no `sbatch` on PATH)",
+                    Verdict.INFO,
+                    "tasks run here, via --local",
+                )
+            ]
+        found = [
+            Finding(
+                "host", f"Slurm: sbatch at {sbatch}", Verdict.INFO, "tasks run via `scut submit`"
+            )
+        ]
+        match machine.run(["sbatch", "--version"]):
+            case Answer(stdout):
+                found.append(Finding("slurm version", stdout.strip(), Verdict.INFO))
+            case Failure() | Timeout() as failed:
+                found.append(Finding("slurm version", "unknown", Verdict.UNKNOWN, failed.why()))
+        return found
+
+
+class WrapperQuery(Query):
+    """The ``python3`` the wrapper will run under, and where ``wrap.py`` lives.
+
+    The version is asked by `tasks.python_version`, as ``scut build`` asks it,
+    not through the machine: what matters is that both get the same answer.
+    """
+
+    needs_slurm = False
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        return [self._python(), self._wrap_py()]
+
+    def _python(self) -> Finding:
+        floor = ".".join(map(str, tasks.WRAPPER_FLOOR))
+        python = tasks._system_python3()  # what `scut build` would pick
+        version = tasks.python_version(python, timeout=TIMEOUT)
+        shown = ".".join(map(str, version))
+        if not version:
+            return Finding(
+                "wrapper python3", python, Verdict.UNKNOWN, "could not run it to ask its version"
+            )
+        if version < tasks.WRAPPER_FLOOR:
+            return Finding(
+                "wrapper python3",
+                f"{python} (Python {shown})",
+                Verdict.WARN,
+                f"below the wrapper's floor {floor}: `scut build` will refuse",
+                "put a newer python3 first on PATH (e.g. `module load python`)",
+            )
+        return Finding(
+            "wrapper python3",
+            f"{python} (Python {shown})",
+            Verdict.OK,
+            f"floor {floor}; compute nodes must have this python3 too"
+            if host.has_slurm()
+            else f"floor {floor}",
+        )
+
+    def _wrap_py(self) -> Finding:
+        wrap = Path(tasks.__file__).with_name("wrap.py").resolve()
+        try:
+            in_home = wrap.is_relative_to(Path.home().resolve())
+        except (OSError, RuntimeError):  # no home directory to resolve
+            in_home = False
+        if in_home:
+            return Finding("wrap.py", str(wrap), Verdict.OK, "under $HOME")
+        if not host.has_slurm():  # it runs here, and nowhere else
+            return Finding("wrap.py", str(wrap), Verdict.INFO, "not under $HOME")
+        return Finding(
+            "wrap.py",
+            str(wrap),
+            Verdict.INFO,
+            "not under $HOME, which compute nodes are sure to see",
+            "check that compute nodes can read this path",
+        )
+
+
+class TempDirsQuery(Query):
+    needs_slurm = False
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        shown = ", ".join(f"{v}={os.environ.get(v, '(unset)')}" for v in ("TMPDIR", "TEMPDIR"))
+        return [
+            Finding("temporary dirs", shown, Verdict.INFO, "as seen here; a job may get its own")
+        ]
+
+
+class AssociationsQuery(Query):
+    """Whether the user has any association (account) at all."""
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        match machine.run(limits.assoc_query(machine.user)):
+            case Failure() | Timeout() as failed:
+                return [Finding("associations", "unknown", Verdict.UNKNOWN, failed.why())]
+            case Answer(stdout) if not limits.parse_associations(stdout):
+                return [
+                    Finding(
+                        "associations",
+                        f"none for {machine.user}",
+                        Verdict.WARN,
+                        "Slurm knows no account you may submit to",
+                        "see your HPC docs, or ask its support, which account to use",
+                    )
+                ]
+            case Answer():
+                return []
+
+
+class LimitsQuery(Query):
+    """What `scut submit` would read for a config that names no QOS, in the
+    default partition: per account, since each has its own QOS and limits;
+    without an account suffix when there is at most one."""
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        qos_out = machine.run(limits.QOS_QUERY)
+        if not isinstance(qos_out, Answer):
+            return [Finding("submit quota", "unknown", Verdict.UNKNOWN, qos_out.why())]
+        qos = limits.parse_qos(qos_out.stdout)
+        user = machine.user
+        associations = limits.parse_associations(machine.run(limits.assoc_query(user)).text())
+        # The per-account limits (MaxJobs, MaxSubmit, ...), as the DelftBlue docs
+        # show them; empty where the site sets none, or rejects the query.
+        account_limits = limits.parse_account_limits(
+            machine.run(limits.account_limits_query(user)).text()
+        )
+        # The default partition is where a config without one would run.
+        partition = next(
+            (
+                p
+                for p in limits.parse_partitions(machine.run(limits.partition_query(None)).text())
+                if p.default
+            ),
+            None,
+        )
+        resolved = Resolved(qos, associations, account_limits, partition)
+        names = resolved.accounts()
+        if len(names) <= 1:
+            return resolved.findings(account=None, suffix="")
+        found: list[Finding] = []
+        for name in names:
+            found += resolved.findings(account=name, suffix=f" ({name})")
+        return found
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """Slurm's tables, parsed, from which each account's limits are resolved."""
+
+    qos: list[limits.Qos]
+    associations: list[limits.Association]
+    account_limits: list[limits.AccountLimits]
+    partition: limits.Partition | None
+
+    def accounts(self) -> list[str]:
+        names: list[str] = []
+        for name in [a.account for a in self.associations] + [
+            lim.account for lim in self.account_limits
+        ]:
+            if name and name not in names:
+                names.append(name)
+        return names
+
+    def findings(self, *, account: str | None, suffix: str) -> list[Finding]:
+        got = limits.resolve(
+            self.qos,
+            self.associations,
+            self.account_limits,
+            self.partition,
+            account=account,
+            configured_qos=None,
+        )
+        job = got.job_qos
+        where = f"job QOS {job.name}: {job.how}" if job.name else f"job QOS {job.how}"
+        if job.flags:
+            where += f" (flags {job.flags})"
+        if self.partition is not None:
+            where += f"; partition {self.partition.name}"
+        return [
+            self._submit(got, where, suffix),
+            self._running(got, account, suffix),
+            self._wall(got, suffix),
+        ]
+
+    @staticmethod
+    def _submit(got: limits.Limits, where: str, suffix: str) -> Finding:
+        # Which level set each number, so a report from a new site shows
+        # whether scut's reading of its hierarchy was the right one.
+        sub = got.submit
+        if sub.value is None:
+            return Finding(
+                f"submit quota{suffix}",
+                f"{FALLBACK_QUOTA} (fallback)",
+                Verdict.WARN,
+                f"no level sets MaxSubmitPU/MaxSubmit, so `scut submit` assumes the "
+                f"fallback; {where}",
+            )
+        if got.job_qos.name is None or sub.level == limits.FIRST_QOS:
+            return Finding(
+                f"submit quota{suffix}",
+                sub.shown,
+                Verdict.WARN,
+                f"{sub.describe()}; {where}",
+                "set [slurm] qos to the one your jobs use",
+            )
+        return Finding(f"submit quota{suffix}", sub.shown, Verdict.OK, f"{sub.describe()}; {where}")
+
+    @staticmethod
+    def _running(got: limits.Limits, account: str | None, suffix: str) -> Finding:
+        run_ = got.running
+        if run_.value is not None and run_.value < limits.LOW_RUNNING:
+            return Finding(
+                f"running at once{suffix}",
+                run_.shown,
+                Verdict.WARN,
+                "; ".join(limits.warnings(got, account, None)),
+            )
+        return Finding(
+            f"running at once{suffix}", run_.shown or "unlimited", Verdict.INFO, run_.describe()
+        )
+
+    @staticmethod
+    def _wall(got: limits.Limits, suffix: str) -> Finding:
+        note = got.wall.describe()
+        if "DenyOnLimit" in got.job_qos.flags:
+            note += "; a job asking for more is rejected at submit (DenyOnLimit)"
+        return Finding(f"max wall time{suffix}", got.wall.shown or "unlimited", Verdict.INFO, note)
+
+
+class ArraySizeQuery(Query):
+    """The cluster's limits on array size, and what they leave of scut's
+    default; a campaign's ``[slurm] array_size`` is cut to them the same way."""
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        config = machine.run(limits.CONFIG_QUERY)
+        if not isinstance(config, Answer):
+            return [
+                Finding(
+                    "MaxArraySize",
+                    "unknown",
+                    Verdict.UNKNOWN,
+                    f"{config.why()}; scut's arrays are at most {CHUNK}",
+                )
+            ]
+        size = limits.parse_max_array_size(config.stdout)
+        if size is None:
+            return [
+                Finding("MaxArraySize", "unknown", Verdict.UNKNOWN, "not in `scontrol show config`")
+            ]
+        most = limits.parse_max_array_tasks(config.stdout)
+        shown = f"{size}" + (f", max_array_tasks {most}" if most is not None else "")
+        cut = limits.array_size(None, CHUNK, config.stdout)
+        if cut.value < CHUNK:
+            return [
+                Finding(
+                    "MaxArraySize", shown, Verdict.INFO, f"scut's arrays are at most {cut.value}"
+                )
+            ]
+        return [
+            Finding(
+                "MaxArraySize",
+                shown,
+                Verdict.OK,
+                f"scut's arrays are at most {CHUNK} by default; [slurm] array_size can raise "
+                f"that to {min(n for n in (size, most) if n is not None)}",
+            )
+        ]
+
+
+class DefaultAccountQuery(Query):
+    def __call__(self, machine: Machine) -> list[Finding]:
+        out = machine.run(limits.default_account_query(machine.user))
+        account = limits.parse_default_account(out.text())
+        if account is not None:
+            return [
+                Finding(
+                    "default account",
+                    account,
+                    Verdict.INFO,
+                    "what a config without [slurm] account is charged to",
+                )
+            ]
+        why = out.why() if isinstance(out, Unanswered) else "none set"
+        return [Finding("default account", "unknown", Verdict.UNKNOWN, why)]
+
+
+#: Every partition's node sets: name, node count, time limit, features.
+SINFO_QUERY = ["sinfo", "-h", "-o", "%P|%D|%l|%f"]
+
+
+class PartitionsQuery(Query):
+    """Only whether ``sinfo`` answered; the partitions themselves are a table
+    of the report (`scut.doctor.Partition`), not findings."""
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        out = machine.run(SINFO_QUERY)
+        if isinstance(out, Unanswered):
+            return [Finding("partitions", "unknown", Verdict.UNKNOWN, out.why())]
+        return []
+
+
+class SacctQuery(Query):
+    def __call__(self, machine: Machine) -> list[Finding]:
+        out = machine.run(["sacct", "-X", "-n", "-o", "JobID", "-S", "now-1days"])
+        if isinstance(out, Unanswered):
+            return [
+                Finding("sacct", "no answer", Verdict.WARN, f"{out.why()}; `scut nodes` needs it")
+            ]
+        return [Finding("sacct", "answers", Verdict.OK)]

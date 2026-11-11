@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import timedelta
 
 import pytest
 
-from scut import cli, host
+from scut import cli, doctor, host
+from scut.doctor import Finding, Partition, Verdict
+from scut.doctor.machine import Failure, Machine, Timeout
+from scut.doctor.machine import run as run_command
+from scut.markup import Bullets, Document, Tone
 from scut.submit import slurm
+from scut.writers import TONE_COLOUR, Html, PlainText, Terminal
 
 QOS = "normal||500|||\nlong|||||7-00:00:00\n"
 ASSOC = "research-eemcs-st||normal\n"
@@ -46,8 +52,8 @@ def _fake(monkeypatch, answers=ANSWERS, *, fail=(), hang=(), missing=()):
         assert kwargs.get("timeout"), f"{argv[0]} was run without a timeout"
         if argv[1:2] == ["-c"]:  # the wrapper python's version probe
             return subprocess.CompletedProcess(argv, 0, "3 11 4\n", "")
-        if argv[0] in missing:
-            raise FileNotFoundError(argv[0])
+        if argv[0] in missing:  # as subprocess raises it
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
         if argv[0] in hang:
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
         if argv[0] in fail:
@@ -92,10 +98,12 @@ def test_reports_what_scut_infers_on_a_slurm_host(monkeypatch, capsys):
     assert _finding(report, "sacct")["value"] == "answers"
     assert "Python 3.11.4" in _finding(report, "wrapper python3")["value"]
     assert report["partitions"][0] == {
-        "name": "compute*",
-        "nodes": "200",
-        "time_limit": "2-00:00:00",
-        "features": "cascadelake",
+        "name": "compute",
+        "default": True,
+        "nodes": 200,
+        "time_limit_text": "2-00:00:00",
+        "time_limit_minutes": 2 * 24 * 60,
+        "features": ["cascadelake"],
     }
     assert report["associations"] == [
         {"account": "research-eemcs-st", "qos": "", "default_qos": "normal"}
@@ -110,7 +118,7 @@ def test_text_report_has_the_tables(monkeypatch, capsys):
     _fake(monkeypatch)
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
-    assert "Partitions (sinfo):" in out
+    assert "Partitions (`sinfo`)" in out
     assert "compute-p2" in out
     assert "research-eemcs-st" in out
 
@@ -148,7 +156,7 @@ def test_a_guessed_quota_says_so(monkeypatch, capsys):
     quota = _finding(report, "submit quota")
     assert (quota["value"], quota["verdict"]) == ("1000", "warn")
     assert "the first QOS that sets one" in quota["note"]
-    assert "set [slurm] qos" in quota["note"]
+    assert quota["remedy"] == "set [slurm] qos to the one your jobs use"
     assert _finding(report, "associations")["verdict"] == "warn"
 
 
@@ -185,7 +193,11 @@ def test_the_default_account_is_reported(monkeypatch, capsys):
 
 @pytest.mark.parametrize(
     ("kind", "why"),
-    [("missing", "not found"), ("hang", "did not answer"), ("fail", "exited 1")],
+    [
+        ("missing", "could not be run: No such file or directory"),
+        ("hang", "did not answer within"),
+        ("fail", "exited 1: Unable to contact controller"),
+    ],
 )
 def test_a_command_that_does_not_answer_is_unknown_not_a_crash(monkeypatch, capsys, kind, why):
     every = ("sbatch", "sacctmgr", "scontrol", "sinfo", "sacct")
@@ -275,3 +287,56 @@ def test_delftblue_limits_per_account_name_their_level(monkeypatch, capsys):
     assert (slow["value"], slow["verdict"]) == ("1", "warn")
     assert "runs 1 task at a time" in slow["note"]
     assert report["qos"][1]["flags"] == "DenyOnLimit,RequiresReservation"
+
+
+def test_a_command_asked_twice_runs_once(monkeypatch):
+    """Several queries read the same output (the QOS table is a finding and a
+    table); the machine runs each command once, whoever asks."""
+    calls = _fake(monkeypatch)
+    machine = Machine(user="someone")
+    first = machine.run(["sinfo", "-h"])
+    assert machine.run(["sinfo", "-h"]) is first
+    assert calls == [["sinfo", "-h"]]
+
+
+def test_outcomes_say_why_there_is_nothing_to_read():
+    assert run_command(["/nonexistent/scut-doctor-test"]) == Failure(
+        "/nonexistent/scut-doctor-test", "No such file or directory", None
+    )
+    assert Failure("sacct", "", 1).why() == "`sacct` exited 1: no message"
+    assert Timeout("sinfo", 20).why() == "`sinfo` did not answer within 20 s"
+    assert Timeout("sinfo", 20).text() == Failure("sinfo", "x", 1).text() == ""
+
+
+def test_partitions_are_typed_from_sinfo():
+    p = Partition.from_sinfo(["gpu", "n/a", "infinite", "(null)"])
+    assert (p.name, p.default, p.nodes, p.time_limit, p.features) == ("gpu", False, None, None, ())
+    q = Partition.from_sinfo(["compute*", "3", "1:30:00", "zen3,avx2"])
+    assert (q.default, q.time_limit, q.features) == (True, timedelta(minutes=90), ("zen3", "avx2"))
+
+
+def test_the_report_is_one_document_for_every_writer(monkeypatch):
+    """The report says which lists and tables it has; each writer shows them its
+    own way: the terminal lines up the columns, HTML colours the verdicts."""
+    _fake(monkeypatch)
+    doc = doctor.document(doctor.examine(Machine(user="someone")))
+
+    text = Terminal()(doc)
+    assert "- [ok] submit quota: 500\n  500 from job QOS normal" in text
+    assert "  partition   default  nodes  time limit  features\n" in text
+    assert "  compute     yes      200    2-00:00:00  cascadelake\n" in text
+
+    html = Html(accent="#000")(doc)
+    assert f'<span style="background: {TONE_COLOUR[Tone.GOOD]}' in html
+    assert "<li><p" in html
+    assert "<th" in html
+
+    # PlainText, for a proportional font, keeps its lists for tables.
+    assert "- partition: compute, default: yes, nodes: 200" in PlainText()(doc)
+
+
+def test_a_finding_with_a_remedy_says_what_to_do():
+    found = Finding("x", "y", Verdict.WARN, "because", "do this")
+    assert PlainText()(Document((Bullets((found.item(),)),))) == (
+        "- [warn] x: y\n  because\n  To do: do this\n"
+    )

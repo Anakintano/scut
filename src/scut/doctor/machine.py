@@ -1,0 +1,105 @@
+"""The machine `scut doctor` examines: its commands, each run once, and what came of each.
+
+A command can answer, fail, or not answer in time, and the queries treat the
+three differently (a failure's first line of stderr is worth showing, a timeout
+has none), so its outcome is one of three types rather than one with optional
+fields: `Answer`, `Failure` or `Timeout`.
+
+`Machine.run` remembers each outcome.  Several queries read the same output
+(the QOS table decides the submit quota and is listed in full), and the rule
+is that each command runs once: asking twice costs a busy controller twice.
+Remembering it here makes that hold whichever queries ask, in whatever order.
+"""
+
+from __future__ import annotations
+
+import getpass
+import subprocess
+from dataclasses import dataclass, field
+
+#: Seconds any one command may take.  Generous for a busy controller, short
+#: enough that a hung one does not hang the report.
+TIMEOUT = 20
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """The command exited 0, and printed this."""
+
+    stdout: str
+
+    def text(self) -> str:
+        return self.stdout
+
+
+@dataclass(frozen=True, slots=True)
+class Failure:
+    """The command could not be started, or exited non-zero."""
+
+    #: Its name (``argv[0]``).
+    command: str
+    #: What it said on stderr; for one that never started, the system's reason.
+    message: str
+    #: Its exit status; None if it never started (not installed, not executable).
+    return_code: int | None
+
+    def text(self) -> str:
+        """What it printed that can be parsed: nothing."""
+        return ""
+
+    def why(self) -> str:
+        if self.return_code is None:
+            return f"`{self.command}` could not be run: {self.message}"
+        first = (self.message.strip().splitlines() or ["no message"])[0]
+        return f"`{self.command}` exited {self.return_code}: {first}"
+
+
+@dataclass(frozen=True, slots=True)
+class Timeout:
+    """The command did not answer within `seconds`, and was killed."""
+
+    command: str
+    seconds: int
+
+    def text(self) -> str:
+        """What it printed that can be parsed: nothing."""
+        return ""
+
+    def why(self) -> str:
+        return f"`{self.command}` did not answer within {self.seconds} s"
+
+
+Outcome = Answer | Failure | Timeout
+#: An outcome with nothing to read, only a reason (`why`).
+Unanswered = Failure | Timeout
+
+
+def run(argv: list[str], timeout: int = TIMEOUT) -> Outcome:
+    """Run one query command; never raises."""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return Timeout(argv[0], timeout)
+    except OSError as e:  # not installed, not executable, ...
+        return Failure(argv[0], e.strerror or str(e), None)
+    if r.returncode != 0:
+        return Failure(argv[0], r.stderr, r.returncode)
+    return Answer(r.stdout)
+
+
+@dataclass(frozen=True)
+class Machine:
+    """This machine, as the queries see it: who is asking, and its commands' answers."""
+
+    #: The user the Slurm accounts are looked up for.
+    user: str = field(default_factory=getpass.getuser)
+    #: Each command's outcome, by argv, once run.  A frozen dataclass may still
+    #: fill a dict it holds; what it may not do is rebind the field.
+    _outcomes: dict[tuple[str, ...], Outcome] = field(default_factory=dict, repr=False)
+
+    def run(self, argv: list[str]) -> Outcome:
+        """`run(argv)`, the first time it is asked; what it gave, after that."""
+        key = tuple(argv)
+        if key not in self._outcomes:
+            self._outcomes[key] = run(argv)
+        return self._outcomes[key]
