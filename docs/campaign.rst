@@ -5,6 +5,18 @@ A campaign, end to end
 The order below is the one to follow on any cluster. Each step reads what the
 previous one wrote; none of them leaves anything running on the login node.
 
+0. Check the machine
+====================
+
+.. code-block:: bash
+
+   scut doctor
+
+Read every ``warn`` and ``unknown`` finding before going on; where there is
+something to do about one, its "To do:" line says what. The usual ones: the
+wrapper's python3 is below 3.9 (load a module, :doc:`install`), or the quota
+was guessed from the first QOS (name yours with ``[slurm] qos``).
+
 1. Smoke test on a tiny glob
 ============================
 
@@ -62,8 +74,10 @@ login node is exactly the kind of process that gets noticed.
 
    scut nodes             # -> experiments/latest/nodes.tsv
 
-``nodes.tsv`` has one row per task: node, Slurm state and elapsed time. The
-log says how many inputs ran all their arms on one node.
+``nodes.tsv`` has one row per task: node, Slurm state, elapsed time, and the
+node's features (CPU type, where the site labels it). The log says how many
+inputs ran all their arms on one node, and warns if the campaign ran on more
+than one kind of CPU (:doc:`timing`).
 
 6. Collect what the runs produced
 =================================

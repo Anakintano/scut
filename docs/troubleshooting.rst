@@ -2,9 +2,11 @@
 Troubleshooting
 ===============
 
-Every refusal prints what to do instead (``->``); with ``--json`` it is the
-``remedy`` field. ``-v`` makes any command log what it asked Slurm and what it
-concluded.
+Start with ``scut doctor``: most problems below show there, under "Needs a
+look" (``warn``) or "Could not find out" (``unknown``), which come first. What
+it suggests doing is gathered at the top, under "To do"; ``scut doctor --todo``
+prints only that list. Every refusal also prints what to do instead (``->``);
+with ``--json`` it is the ``remedy`` field.
 
 Anywhere
 ========
@@ -19,13 +21,18 @@ Anywhere
 
 ``scut submit`` submits nothing: "no quota headroom"
    Your queued and running jobs already fill the quota: the submit limit
-   that applies to your jobs (``scut submit -v`` logs it and where it comes
+   that applies to your jobs (``scut doctor`` shows it and where it comes
    from; :doc:`slurm`). Run ``scut submit`` again once some finish.
 
-"account ... runs 1 task at a time" (a warning at submit)
+"account ... runs 1 task at a time" (a warning at submit), or "running at once" in ``scut doctor``
    The account's association limits will make a large campaign slow. It
-   still runs; request a project or research account and set ``[slurm]
-   account`` to it.
+   still runs. The fix is per campaign: set ``[slurm] account`` in its
+   ``sweep.toml`` to an account that runs more at once. ``scut doctor`` names
+   one if you have it, and otherwise says to request a project or research
+   account. When the slow account is your default (``innovation`` on
+   DelftBlue), the doctor keeps warning even if every campaign names a better
+   one, since scut has no per-user account setting yet (`#70
+   <https://github.com/k-sidorov/scut/issues/70>`__); the machine itself is fine.
 
 "account ... allows jobs of at most ..."
    ``time_limit_minutes`` is longer than the wall limit that applies: with
@@ -36,7 +43,7 @@ Anywhere
    ``[slurm] qos`` names a QOS with ``RequiresReservation``; scut passes no
    ``--reservation``, so sbatch rejects the jobs. Remove the ``qos`` line.
 
-"submit quota ... (fallback)" or "the first QOS that sets one" in ``scut submit -v``
+"submit quota ... (fallback)" or "the first QOS that sets one" in ``scut doctor``
    scut could not tell which QOS your jobs run under. Name it in
    ``[slurm] qos`` and rebuild, so both sbatch and the quota use it.
 
@@ -53,6 +60,10 @@ My program needs time to clean up before it is cut off
 ``scut nodes``: "N task(s) had no sacct row"
    Still pending, or past the cluster's accounting retention. Run ``scut
    nodes`` soon after a campaign finishes.
+
+Node features are empty in ``nodes.tsv``
+   ``sinfo`` failed (see the warning), the site does not label nodes, or the
+   report was made from ``--sacct-file`` without ``--sinfo-file``.
 
 I pressed Ctrl-C during ``scut submit``, or the ssh session dropped
    Nothing is lost or submitted twice. Once sbatch has accepted an array,
@@ -100,13 +111,16 @@ I pressed Ctrl-C during ``scut submit``, or the ssh session dropped
       "Illegal instruction" in a run's ``stderr``
          The binary was built for another CPU than the node's (for example
          Intel-optimised code on an AMD node). Build on the target CPU type,
-         or pin one with ``[slurm] constraint``.
+         or pin one with ``[slurm] constraint`` (:doc:`timing`).
 
       Writes to home fail
          Over the 15 GB soft limit for more than a week. Move uv's directories
          to ``/projects`` (:doc:`install`) and clean ``~/.cache``.
 
       sbatch rejects the job for its account or QOS
-         Check your associations (``sacctmgr show assoc user=$USER``) and set
-         ``[slurm] account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
+         Check ``scut doctor``'s associations table and set ``[slurm]
+         account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
 
+      Results differ between inputs more than expected
+         Check the ``features`` column of ``nodes.tsv``: the inputs may have
+         run on different CPU types.

@@ -65,7 +65,8 @@ The mapping
        the one that submitted, and the wrapper checks declared files before
        the program starts and after it exits.
    * - ``scut nodes``
-     - ``sacct``'s ``JobID``, ``NodeList``, ``State`` and ``Elapsed``.
+     - ``sacct``'s ``JobID``, ``NodeList``, ``State`` and ``Elapsed``, and
+       each node's features from one ``sinfo -N`` call.
    * - "one way of running per machine"
      - ``sbatch`` on ``PATH``: with it, tasks go to Slurm only; without it,
        only to ``scut submit --local``.
@@ -88,7 +89,12 @@ own machine: ``SIGTERM``, a grace period, then ``SIGKILL``.
 
 - Under Slurm, ``SIGTERM`` comes at ``time_limit_minutes``, and the grace
   period is the cluster's ``KillWait`` :footcite:p:`slurm-conf`: 120 s on
-  DelftBlue, 30 s by default; ``scontrol show config`` shows it. Slurm sends
+  DelftBlue, 30 s by default; ``scut doctor`` shows it, beside the other
+  settings that decide the end of a job, and the shortest time limit of which
+  it is at most a fifth (10 min on DelftBlue): below that, a run killed at its
+  limit spends a large share of its time waiting to be killed. A time limit is
+  whole minutes, and one asked for in seconds is rounded up to the next
+  minute :footcite:p:`slurm-sbatch`, so no job is given less than one. Slurm sends
   it only to the process ``srun`` started, at least on DelftBlue, where none of
   that process's children got it (:doc:`clusters/delftblue`). Under scut that
   is submitit's Python, running ``run_one``, and submitit's handler only logs
@@ -169,7 +175,7 @@ The **job's QOS** is the one ``[slurm] qos`` names; else your association's
 default QOS; else the only QOS the account allows; else ``normal``, if
 allowed (what DelftBlue does). A QOS that requires a reservation is never
 assumed. If none of these settles it, scut uses the most conservative value
-among the QOS you may use, and ``scut submit -v`` says so.
+among the QOS you may use, and ``scut doctor`` says so.
 
 **Worked example, DelftBlue** (``research-eemcs-st``, partition
 ``compute-p2``, 2026-11-03):
@@ -186,9 +192,8 @@ among the QOS you may use, and ``scut submit -v`` says so.
 - ``normal`` has ``DenyOnLimit``: a job asking for more than 5 days is
   rejected at submission, rather than left pending.
 
-``scut submit -v`` logs the submit limit it used and the level it came from,
-and warns about running and wall-time limits that will slow or stop the
-campaign.
+``scut doctor`` prints each of these with the level it came from, for each of
+your accounts.
 
 .. _array-size:
 

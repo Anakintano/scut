@@ -15,6 +15,7 @@ Verbs, in the order a campaign uses them::
     scut schedule list                           # what is scheduled, and how it went
     scut alerts                                  # what happened while nobody watched
     scut agent-help                              # the operating manual for agents
+    scut doctor [--todo]                         # what scut infers about this machine
 
 ``plan``/``submit``/``status``/``nodes``/``collect`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
@@ -182,6 +183,8 @@ def _build(
                 # two job arrays -- which would reintroduce the confound the ordering
                 # exists to remove.
                 "variants_per_instance": per_instance,
+                # As run_dir strings begin with it, so a copy can be re-rooted.
+                "campaign_dir": str(version_dir),
                 **wrapper,
                 "tasks": task_list,
             },
@@ -611,7 +614,10 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
 def cmd_nodes(args: argparse.Namespace) -> int:
     return nodes.collect(
-        _default_tasks_path(args.tasks_path), output=args.output, sacct_file=args.sacct_file
+        _default_tasks_path(args.tasks_path),
+        output=args.output,
+        sacct_file=args.sacct_file,
+        sinfo_file=args.sinfo_file,
     )
 
 
@@ -639,6 +645,14 @@ def cmd_replay(args: argparse.Namespace) -> int:
     argv = ["replay", "--parser", args.parser]
     argv += ["--root", args.root] if args.root else ["--run-dir", args.run_dir]
     return wrap.main(argv)
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """No campaign argument: the doctor is about the machine, and is run before
+    there is any campaign on it."""
+    from scut import doctor
+
+    return doctor.main(json_out=args.json, todo=args.todo)
 
 
 def _here() -> str:
@@ -896,6 +910,13 @@ def _add_nodes_parser(sub: Subcommands) -> None:
         default=None,
         help="read sacct output from a file instead of invoking it",
     )
+    n.add_argument(
+        "--sinfo-file",
+        type=Path,
+        default=None,
+        help="read node features (`sinfo -N -h -o '%%N|%%P|%%l|%%f'`) from a file; "
+        "with --sacct-file, the only source of them",
+    )
     n.set_defaults(func=cmd_nodes)
 
 
@@ -924,6 +945,18 @@ def _add_replay_parser(sub: Subcommands) -> None:
     rp.set_defaults(func=cmd_replay)
 
 
+def _add_doctor_parser(sub: Subcommands) -> None:
+    d = sub.add_parser(
+        "doctor",
+        help="what scut infers about this machine (read-only; paste it when asking for help)",
+    )
+    d.add_argument(
+        "--todo", action="store_true", help="only what to do: every finding's remedy, in one list"
+    )
+    d.add_argument("--json", action="store_true")
+    d.set_defaults(func=cmd_doctor)
+
+
 _SUBCOMMANDS = (
     _add_build_parser,
     _add_plan_parser,
@@ -936,6 +969,7 @@ _SUBCOMMANDS = (
     _add_nodes_parser,
     _add_run_parser,
     _add_replay_parser,
+    _add_doctor_parser,
 )
 
 

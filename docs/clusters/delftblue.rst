@@ -36,6 +36,7 @@ How scut reads these is on :doc:`../slurm`. To see your own:
 
 .. code-block:: bash
 
+   scut doctor
    sacctmgr list user $USER withassoc format='user%-20,account%-45,maxjobs,maxsubmit,maxwall,maxtresperjob%-40'
 
 ``--account``
@@ -86,7 +87,8 @@ End of a job
 ============
 
 What Slurm does at a job's time limit (:doc:`../slurm`, "At the time limit"),
-from ``scontrol show config`` (Konstantin, 2026-11-09):
+from ``scontrol show config`` (Konstantin, 2026-11-09); ``scut doctor``
+reports the same settings, on this cluster or any other:
 
 - ``KillWait`` 120 s: from ``SIGTERM`` at the limit to ``SIGKILL``, Slurm's
   default being 30 s :footcite:p:`slurm-conf`;

@@ -32,7 +32,7 @@ Local runs on Windows, under WSL2
       systemd=true
 
 #. Install uv and scut inside the distribution, as on :doc:`install`.
-   ``scut --help`` should say the machine has no Slurm.
+   ``scut doctor`` should report a machine without Slurm.
 
 Three things differ from a Linux laptop:
 

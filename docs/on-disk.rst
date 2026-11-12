@@ -19,7 +19,7 @@ shows the state:
        unrecorded/<job>.json          only if tasks.json could not be written after sbatch
        slurmlogs/
        schedules/<id>.log, <id>.json  local timed runs: their log and outcome (:doc:`local`)
-       nodes.tsv                      from `scut nodes`: each task's node, state, elapsed
+       nodes.tsv                      from `scut nodes`: each task's node, state, elapsed, features
        experiments/run/seed=1+solver=cbc/instances/setA/p1/
            stdout  stderr  argv.json  events/events-<ts>.jsonl  outcome.json
            env.txt                    only with output_envs = true
@@ -39,6 +39,16 @@ wrapper started), ``program_started_at_us``, ``program_exited_at_us`` and ``fini
 outcome was written).
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.
+
+``scut nodes`` adds each node's features (CPU vendor and model, on sites that label nodes)
+from one ``sinfo`` call, and warns when the campaign ran on more than one kind. It asks
+``sinfo`` only when it asked ``sacct``: a saved sacct (``--sacct-file``) may be another
+cluster's, so its features come from ``--sinfo-file``, a saved ``sinfo -N -h -o '%N|%P|%l|%f'``
+(the listing ``scut doctor`` reads for its partitions).
+
+A numbered campaign dir can be copied to another machine and read there: ``status``,
+``collect`` and ``nodes --sacct-file`` find the run dirs under wherever ``tasks.json`` now is
+(for campaigns built since ``tasks.json`` records ``campaign_dir``).
 
 A run's ``stdout``, ``stderr`` and events file are written out line by line, as the
 program writes them, so a run killed with no chance to clean up (out of memory, or

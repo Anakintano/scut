@@ -98,7 +98,7 @@ src/scut/
     emitters.py      the alerts scut emits; banner.py: what every command shows
     settings.py      ~/.config/scut/alerts.toml; channels.py: desktop, mail, webhook, command
     delivery.py      pushing, retrying, giving up; messages.py: what a push says
-    markup.py        the document tree a mail is made of; writers.py: as text or HTML
+  markup.py          a small document tree (a mail, the doctor's report); writers.py: as text or HTML
   tally.py           numbered tickets on a shared filesystem: which node's task finished last
   submit/slurm.py    quota-aware, block-aligned Slurm array submission (via submitit)
   submit/local.py    the local runner: N at a time, deadline, signal handling
@@ -107,6 +107,7 @@ src/scut/
   host.py            Slurm machine or not, and what that allows
   products.py        declared products: `produced`, `scut collect`
   nodes.py           which node ran what, from sacct
+  doctor.py          `scut doctor`: what scut infers about this machine, read-only
   limits.py          which Slurm limit applies (QOS, association, partition) and why
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt

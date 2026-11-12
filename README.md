@@ -15,6 +15,7 @@ scut plan                            # 12 tasks; here is exactly what task 1 wil
 scut submit                          # into the queue, within quota
 scut status                          # how far along
 scut nodes                           # which node ran what, recovered from sacct
+scut doctor                          # what scut makes of this machine; run it first
 ```
 
 scut runs on Linux: a cluster's login node, or your own Linux machine for local runs. On
@@ -39,7 +40,8 @@ The documentation is a Sphinx site under [`docs/`](docs/index.rst); build it wit
   locally](docs/local.rst), now or at a set time; [your settings and state](docs/user/index.rst):
   alerts (configuring mail, desktop, webhook or Slurm notifications in `alerts.toml`) and
   the registry of campaigns built on a machine; [chaining
-  campaigns](docs/chaining.rst) (`collect`, `build --extend`);
+  campaigns](docs/chaining.rst) (`collect`, `build --extend`); [timing on mixed CPU
+  types](docs/timing.rst); [handing a campaign to someone else](docs/handoff.rst);
   [troubleshooting](docs/troubleshooting.rst).
 - **Reference**: [what ends up on disk](docs/on-disk.rst); [scut and
   Slurm](docs/slurm.rst); the CLI (generated from `scut --help`); [the design](docs/design.rst); the works the docs cite ([`docs/references.bib`](docs/references.bib)).

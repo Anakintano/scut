@@ -80,7 +80,10 @@ Where they differ:
   and is run again for the rest.
 - On mixed hardware, mzn-bench's README advises "Do not mix CPU types in one
   experiment: they give different times", and suggests passing a
-  ``constraint`` to ``sbatch``. scut takes the same ``constraint``.
+  ``constraint`` to ``sbatch``. scut takes the same ``constraint``, and also
+  records each node's features in ``scut nodes``, warning when a campaign ran
+  on more than one kind (:doc:`timing`), so that a mix is visible after the
+  fact.
 
 For a MiniZinc-only study whose array fits the quota, use mzn-bench.
 
@@ -262,7 +265,8 @@ Staging *outputs* there too, as copperbench does, would cost invariant 4: a
 run killed before its cleanup loses everything it wrote.
 
 Recording the node per run is not on this list: scut has it too. ``scut
-nodes`` reads from ``sacct`` which node each run was on.
+nodes`` reads from ``sacct`` which node each run was on, and from ``sinfo``
+that node's CPU features.
 
 **What would make it the better choice:** being more than a user of your cluster, such as a
 group-owned cluster, or admins willing to install the prolog and the resource layout.
@@ -341,6 +345,14 @@ Notes for the curious
   Where it is not, ``submit`` and ``nodes`` are refused, naming ``--local`` and ``--sacct-file``.
   To smoke-test a config, build it over a tiny glob and ``scut submit`` that. ``scut --help``
   says which kind of machine scut takes this one for, and marks what it refuses here.
+- ``scut doctor`` **says what scut takes this machine for**: the host kind, the ``python3``
+  the wrapper would run under, where ``wrap.py`` lives, the submit quota and the QOS it was
+  read from, ``MaxArraySize``, what Slurm does at the time limit (``KillWait`` and the
+  like), the partitions and their node features, your associations, whether ``sacct``
+  answers. It only asks; nothing is submitted or written. The report opens with what to do
+  (every finding's remedy in one list, alone with ``--todo``), then the findings grouped by
+  verdict, warnings first, so the part to act on is never below a screen of facts. On a new
+  cluster, run it first, and paste its output (``--json`` for a machine) when asking for help.
 - **Slurm-only, on purpose.** The ``sacctmgr`` / ``sacct`` / ``submitit`` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.
 

@@ -14,10 +14,15 @@ without runs them only through `scut submit --local`; `scut --help` says which t
 machine is. The other is refused, and the `remedy` says what to do. Do not look for a way around it: on a cluster, smoke-test by
 building over a tiny glob and submitting that, never with a local run on the login node.
 
-Show the user any warning `scut submit` logs about limits before going on, in particular
-one that an account runs few tasks at a time: a default account (DelftBlue's `innovation`
-runs 1 task at a time) makes a campaign crawl, and only the user can request a better one.
-Do not set `[slurm] qos` to a QOS that requires a reservation.
+On a cluster you have not used scut on before, run `scut doctor --json` once first: it
+reports what scut infers about the machine (wrapper `python3`, submit quota and the QOS it
+came from, `MaxArraySize`, `KillWait` and the rest of what Slurm does at the time limit,
+partitions and node features, the user's accounts) and changes
+nothing. Show the user any `warn` or `unknown` finding, with its `remedy` if it has one
+(`scut doctor --todo --json` lists just those with one), before submitting, in particular a `running at once` warning: a default account
+(DelftBlue's `innovation` runs 1 task at a time) makes a campaign crawl, and only the user
+can request a better one. Do not set
+`[slurm] qos` to a QOS that requires a reservation.
 
 On a cluster you are a guest on a shared machine whose staff watch how it is used:
 

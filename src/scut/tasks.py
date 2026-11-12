@@ -258,16 +258,7 @@ def probe_python(python: str) -> tuple[int, ...]:
         f"put a Python >= {'.'.join(map(str, WRAPPER_FLOOR))} first on PATH before "
         f"`scut build`, e.g. `module load python` on a cluster"
     )
-    try:
-        r = subprocess.run(
-            [python, "-c", "import sys; print(*sys.version_info[:3])"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        version = tuple(int(x) for x in r.stdout.split())
-    except (OSError, ValueError):
-        version = ()
+    version = python_version(python)
     if not version:
         raise Refusal(f"could not run {python} to check its version", remedy)
     if version < WRAPPER_FLOOR:
@@ -277,6 +268,21 @@ def probe_python(python: str) -> tuple[int, ...]:
             remedy,
         )
     return version
+
+
+def python_version(python: str, timeout: float | None = None) -> tuple[int, ...]:
+    """`python`'s version, or ``()`` if it could not be run or did not answer."""
+    try:
+        r = subprocess.run(
+            [python, "-c", "import sys; print(*sys.version_info[:3])"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+        return tuple(int(x) for x in r.stdout.split())
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ()
 
 
 def _system_python3() -> str:
@@ -343,7 +349,7 @@ def status_counts(data: TasksFile) -> dict[str, int]:
 def status(tasks_path: Path, json_out: bool = False) -> int:
     from . import alerts, halt, products
 
-    data: TasksFile = json.loads(tasks_path.read_text())
+    data = products.read_campaign(tasks_path)
     halted = halt.read(tasks_path)
     muted = alerts.is_muted(tasks_path)
     # Read-only: a finished Slurm task shows as finished here, but only

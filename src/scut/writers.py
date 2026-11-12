@@ -1,4 +1,4 @@
-"""Writers: a `Document` (`scut.alerts.markup`) written out as plain text or HTML.
+"""Writers: a `Document` (`scut.markup`) written out as plain text or HTML.
 
 A writer is a `Writer`, a callable from a document to the string a mail
 carries.  Each is set up with whatever it needs before it writes (`Html`
@@ -12,6 +12,11 @@ list, one row per bullet, with each cell named by its column.  Nothing is
 hard-wrapped: a run directory is a long path, and a client wraps a
 paragraph to its window anyway.
 
+`Terminal` is `PlainText` for a terminal (`scut doctor`), which always has a
+fixed-width font: there a table is a table, its columns lined up, which is
+easier to scan than a list.  Lining them up is the writer's job; the
+document says only which tables there are.
+
 `Html` uses inline styles only, since mail clients drop ``<style>`` blocks
 and external sheets, and escapes everything it shows: paths and factor values
 come from the user's config, and an alert from a newer scut from anywhere.
@@ -23,7 +28,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
 
-from .markup import Block, Cell, Code, Document, Paragraph, Plain, Span, Strong, Table
+from scut.markup import (
+    Badge,
+    Block,
+    Bullets,
+    Cell,
+    Code,
+    Document,
+    Paragraph,
+    Plain,
+    Span,
+    Strong,
+    Table,
+    Tone,
+)
 
 Writer = Callable[[Document], str]
 
@@ -41,6 +59,15 @@ class PlainText:
                 return self.spans(spans)
             case Table(header, rows):
                 return self.table(header, rows)
+            case Bullets(items):
+                return self.bullets(items)
+
+    def bullets(self, items: tuple[tuple[Paragraph, ...], ...]) -> str:
+        """``- `` before an item's first paragraph, its others indented under it."""
+        return "\n".join(
+            "\n  ".join(["- " + self.spans(first.spans), *(self.spans(p.spans) for p in rest)])
+            for first, *rest in items
+        )
 
     def table(self, header: tuple[Cell, ...], rows: tuple[tuple[Cell, ...], ...]) -> str:
         """One bullet per row, its cells named by their column: ``- Node: `cmp1`, number of
@@ -70,12 +97,34 @@ class PlainText:
                 return text
             case Code(text):
                 return f"`{text}`"
+            case Badge(text):
+                return f"[{text}]"
+
+
+@dataclass(frozen=True, slots=True)
+class Terminal(PlainText):
+    """`PlainText` for a fixed-width font: tables with their columns lined up."""
+
+    def table(self, header: tuple[Cell, ...], rows: tuple[tuple[Cell, ...], ...]) -> str:
+        shown = [[self.spans(c.spans) for c in row] for row in (header, *rows)]
+        widths = [max(len(row[i]) for row in shown) for i in range(len(header))]
+        return "\n".join(
+            "  " + "  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip()
+            for row in shown
+        )
 
 
 #: Code is set apart from the words around it, and broken anywhere rather than
 #: widening the mail: a run directory is longer than a phone's screen.
 CODE_STYLE = "background: #f2f2f2; padding: 0 3px; border-radius: 3px; overflow-wrap: anywhere"
 CELL_STYLE = "border: 1px solid #bbb; padding: 4px 8px; text-align: left"
+#: A badge's background, by tone; the first three match an alert's severities.
+TONE_COLOUR = {
+    Tone.GOOD: "#2e7d32",
+    Tone.NEUTRAL: "#546e7a",
+    Tone.WARNING: "#ed6c02",
+    Tone.MUTED: "#9e9e9e",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +149,17 @@ class Html:
                 return f"<p>{self.spans(spans)}</p>"
             case Table(header, rows):
                 return self.table(header, rows)
+            case Bullets(items):
+                return self.bullets(items)
+
+    def bullets(self, items: tuple[tuple[Paragraph, ...], ...]) -> str:
+        lis = "".join(
+            "<li>"
+            + "".join(f'<p style="margin: 0">{self.spans(p.spans)}</p>' for p in item)
+            + "</li>"
+            for item in items
+        )
+        return f"<ul>{lis}</ul>"
 
     def table(self, header: tuple[Cell, ...], rows: tuple[tuple[Cell, ...], ...]) -> str:
         head = "".join(
@@ -128,3 +188,9 @@ class Html:
                 return f"<strong>{escape(text)}</strong>"
             case Code(text):
                 return f'<code style="{CODE_STYLE}">{escape(text)}</code>'
+            case Badge(text, tone):
+                style = (
+                    f"background: {TONE_COLOUR[tone]}; color: #fff; padding: 0 4px; "
+                    "border-radius: 3px"
+                )
+                return f'<span style="{style}">{escape(text)}</span>'

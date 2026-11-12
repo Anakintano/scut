@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from scut import clock
+from scut.markup import Code, Document, Paragraph, Plain, Strong
 
-from .markup import Code, Document, Paragraph, Plain, Strong
 from .record import Alert
 
 #: The same three ntfy shows for its tags (white_check_mark, warning, x).
