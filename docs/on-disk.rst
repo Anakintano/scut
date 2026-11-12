@@ -43,7 +43,8 @@ the dependencies before and after the run, and Slurm's elapsed time counts them 
 ``scut nodes`` adds each node's features (CPU vendor and model, on sites that label nodes)
 from one ``sinfo`` call, and warns when the campaign ran on more than one kind. It asks
 ``sinfo`` only when it asked ``sacct``: a saved sacct (``--sacct-file``) may be another
-cluster's, so its features come from ``--sinfo-file``, a saved ``sinfo -N -h -o '%N|%f'``.
+cluster's, so its features come from ``--sinfo-file``, a saved ``sinfo -N -h -o '%N|%P|%l|%f'``
+(the listing ``scut doctor`` reads for its partitions).
 
 A numbered campaign dir can be copied to another machine and read there: ``status``,
 ``collect`` and ``nodes --sacct-file`` find the run dirs under wherever ``tasks.json`` now is

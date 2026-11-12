@@ -29,7 +29,7 @@ The person running it
 
       cd experiments/latest
       scut nodes                                    # -> nodes.tsv, with CPU features
-      sinfo -N -h -o '%N|%f' > sinfo.txt            # the node features, as seen now
+      sinfo -N -h -o '%N|%P|%l|%f' > sinfo.txt      # the node features, as seen now
 
 5. Archive the numbered directory (not ``latest``, which is a symlink), with
    ``doctor.json``:

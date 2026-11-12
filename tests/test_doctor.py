@@ -16,13 +16,18 @@ from scut import cli, doctor, host, limits
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
-from scut.doctor.queries import config_seconds, shortest_time_limit
+from scut.doctor.queries import config_seconds, parse_nodes, shortest_time_limit
 from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
 
 QOS = "normal||500|||\nlong|||||7-00:00:00\n"
 ASSOC = "research-eemcs-st||normal\n"
-SINFO = "compute*|200|2-00:00:00|cascadelake\ncompute-p2|90|5-00:00:00|zen3\n"
+# sinfo -N: a node per line, so the doctor counts them (two in compute).
+SINFO = """\
+n1|compute*|2-00:00:00|cascadelake
+n2|compute*|2-00:00:00|cascadelake
+n3|compute-p2|5-00:00:00|zen3
+"""
 #: With DelftBlue's settings for the end of a job (docs/clusters/delftblue.rst).
 CONFIG = """ClusterName             = delftblue
 JobRequeue              = 1
@@ -110,7 +115,7 @@ def test_reports_what_scut_infers_on_a_slurm_host(monkeypatch, capsys):
     assert report["partitions"][0] == {
         "name": "compute",
         "default": True,
-        "nodes": 200,
+        "nodes": 2,
         "time_limit_text": "2-00:00:00",
         "time_limit_minutes": 2 * 24 * 60,
         "features": ["cascadelake"],
@@ -369,10 +374,42 @@ def test_outcomes_say_why_there_is_nothing_to_read():
 
 
 def test_partitions_are_typed_from_sinfo():
-    p = Partition.from_sinfo(["gpu", "n/a", "infinite", "(null)"])
-    assert (p.name, p.default, p.nodes, p.time_limit, p.features) == ("gpu", False, None, None, ())
-    q = Partition.from_sinfo(["compute*", "3", "1:30:00", "zen3,avx2"])
+    (p,) = Partition.of(parse_nodes("g1|gpu|infinite|(null)\n"))
+    assert (p.name, p.default, p.nodes, p.time_limit, p.features) == ("gpu", False, 1, None, ())
+    (q,) = Partition.of(parse_nodes("c1|compute*|1:30:00|zen3,avx2\n"))
     assert (q.default, q.time_limit, q.features) == (True, timedelta(minutes=90), ("zen3", "avx2"))
+
+
+def test_a_partition_is_its_node_sets_counted_in_the_order_sinfo_listed_them():
+    nodes = parse_nodes(
+        "a1|comp*|1:00:00|amd\ni1|comp*|1:00:00|intel\na2|comp*|1:00:00|amd\na1|short|30|amd\n"
+    )
+    assert [(p.name, p.features, p.nodes) for p in Partition.of(nodes)] == [
+        ("comp", ("amd",), 2),
+        ("comp", ("intel",), 1),
+        ("short", ("amd",), 1),
+    ]
+
+
+def test_a_partition_that_mixes_node_kinds_is_reported_before_a_campaign(monkeypatch, capsys):
+    mixed = "a1|comp*|1:00:00|amd,EPYC\ni1|comp*|1:00:00|intel,Xeon\na1|short|30|amd,EPYC\n"
+    _fake(monkeypatch, {**ANSWERS, ("sinfo",): mixed})
+    report = _report(capsys)
+    found = _finding(report, "node kinds (comp)")
+    assert found["value"] == "2 feature sets: amd,EPYC; intel,Xeon"
+    assert (found["verdict"], found["remedy"]) == (
+        "info",
+        "if you compare timings in this partition, set [slurm] constraint to a feature of one kind",
+    )
+    # short has one kind of node, so nothing to say about it.
+    assert not any(f["topic"] == "node kinds (short)" for f in report["findings"])
+
+
+def test_a_failing_sinfo_is_unknown_in_the_doctor_too(monkeypatch, capsys):
+    _fake(monkeypatch, fail=("sinfo",))
+    found = _finding(_report(capsys), "partitions")
+    assert found["verdict"] == "unknown"
+    assert "`scut nodes` will leave node features empty" in found["note"]
 
 
 def _cells(*texts: str) -> tuple[Cell, ...]:

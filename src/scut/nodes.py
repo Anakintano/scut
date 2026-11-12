@@ -18,11 +18,14 @@ input's arms share a node, and the analysis has to be able to see that.  They
 are the node's features *now*, which is right unless a node was relabelled
 since the run.  A saved sacct may come from another cluster, so with
 ``--sacct-file`` this machine's sinfo is never asked; ``--sinfo-file`` gives
-the features instead.
+the features instead.  The ``sinfo`` listing is the one ``scut doctor`` reads
+(`scut.doctor.queries.SINFO_QUERY`), run and parsed the same way, so a
+failure or a mix of node kinds shows in the doctor's report too.
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 from dataclasses import dataclass
@@ -31,9 +34,25 @@ from pathlib import Path
 from loguru import logger
 
 from .config import ScutError
+from .doctor import machine
+from .doctor.queries import SINFO_QUERY, parse_nodes
 from .model import Task
 
 FIELDS = ["JobID", "NodeList", "State", "Elapsed"]
+
+#: The columns of ``nodes.tsv``.  ``features`` is last: added later, so
+#: scripts that read by position still work.
+HEADER = [
+    "task_id",
+    "program",
+    "variant",
+    "instance",
+    "slurm_job_id",
+    "node",
+    "state",
+    "elapsed",
+    "features",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,32 +111,21 @@ def query_sacct(job_ids: list[str]) -> str:
     return r.stdout
 
 
-#: ``sinfo``'s query for each node's features, ``node|feature,feature``.
-SINFO_QUERY = ["sinfo", "-N", "-h", "-o", "%N|%f"]
-
-
 def query_sinfo() -> str:
-    """`SINFO_QUERY`'s output, or ``""`` if it fails: the features are an
-    addition to the report, never a reason not to write it."""
-    try:
-        r = subprocess.run(SINFO_QUERY, capture_output=True, text=True, check=False, timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        logger.warning(f"sinfo could not be run ({e}); node features left empty")
-        return ""
-    if r.returncode != 0:
-        logger.warning(f"sinfo failed ({r.returncode}): {r.stderr.strip()}; features left empty")
-        return ""
-    return r.stdout
+    """`SINFO_QUERY`'s output, or ``""`` if it did not answer: the features are
+    an addition to the report, never a reason not to write it."""
+    match machine.run(SINFO_QUERY):
+        case machine.Answer(stdout):
+            return stdout
+        case machine.Failure() | machine.Timeout() as failed:
+            logger.warning(f"{failed.why()}; node features left empty")
+            return ""
 
 
-def parse_sinfo(text: str) -> dict[str, str]:
-    """Node -> its features; ``sinfo -N`` repeats a node per partition."""
-    out = {}
-    for line in text.splitlines():
-        node, sep, features = line.strip().partition("|")
-        if sep and node:
-            out[node] = features.strip()
-    return out
+def node_features(text: str) -> dict[str, str]:
+    """Node -> its features, comma-separated as ``sinfo`` prints them; a node
+    is listed once per partition, with the same features each time."""
+    return {n.name: ",".join(n.features) for n in parse_nodes(text)}
 
 
 def parse_sacct(text: str) -> dict[str, SacctRow]:
@@ -154,11 +162,11 @@ def collect(
     acct = parse_sacct(text)
     logger.debug(f"sacct returned {len(acct)} array-task rows")
     if sinfo_file:
-        features = parse_sinfo(sinfo_file.read_text())
+        features = node_features(sinfo_file.read_text())
     elif sacct_file:  # perhaps another cluster's: this one's nodes would be wrong
         features = {}
     else:
-        features = parse_sinfo(query_sinfo())
+        features = node_features(query_sinfo())
 
     out_path = output or tasks_path.parent / "nodes.tsv"
     rows, missing = [], 0
@@ -185,13 +193,10 @@ def collect(
             )
         )
 
-    with out_path.open("w") as f:
-        # features is last: added later, so scripts that read by position still work.
-        f.write(
-            "task_id\tprogram\tvariant\tinstance\tslurm_job_id\tnode\tstate\telapsed\tfeatures\n"
-        )
-        for r in rows:
-            f.write("\t".join(r) + "\n")
+    with out_path.open("w", newline="") as f:
+        out = csv.writer(f, delimiter="\t", lineterminator="\n")
+        out.writerow(HEADER)
+        out.writerows(rows)
 
     # The headline number: of inputs whose arms all have a node, how many shared one.
     by_instance: dict[str, dict[Arm, str]] = {}

@@ -473,19 +473,86 @@ class DefaultAccountQuery(Query):
         return [Finding("default account", "unknown", Verdict.UNKNOWN, why)]
 
 
-#: Every partition's node sets: name, node count, time limit, features.
-SINFO_QUERY = ["sinfo", "-h", "-o", "%P|%D|%l|%f"]
+#: Every node, once per partition it is in: node, partition, the partition's
+#: time limit, the node's features.  One listing serves both the doctor's
+#: partitions and the features ``scut nodes`` adds to each run, so each asks
+#: ``sinfo`` once, and what one shows the other can be checked against.
+SINFO_QUERY = ["sinfo", "-N", "-h", "-o", "%N|%P|%l|%f"]
+
+
+@dataclass(frozen=True)
+class Node:
+    """One row of `SINFO_QUERY`: a node, in one of its partitions."""
+
+    name: str
+    partition: str
+    #: Whether that partition is the default one (``sinfo`` marks it ``*``).
+    default: bool
+    #: The partition's time limit, as Slurm printed it (``2-00:00:00``, ``infinite``).
+    time_limit_text: str
+    #: The node's features, selectable with ``--constraint`` (e.g. a CPU type).
+    features: tuple[str, ...]
+
+    @classmethod
+    def from_sinfo(cls, row: list[str]) -> Node:
+        name, partition, time_limit, features = row
+        return cls(
+            name=name,
+            partition=partition.removesuffix("*"),
+            default=partition.endswith("*"),
+            time_limit_text=time_limit,
+            # sinfo prints "(null)" for a node without features.
+            features=tuple(f for f in features.split(",") if f and f != "(null)"),
+        )
+
+
+def parse_nodes(text: str) -> list[Node]:
+    """`SINFO_QUERY`'s output (or a saved copy of it), as nodes."""
+    return [Node.from_sinfo(row) for row in Query.rows(text, 4) if row[0] and row[1]]
 
 
 class PartitionsQuery(Query):
-    """Only whether ``sinfo`` answered; the partitions themselves are a table
-    of the report (`scut.doctor.Partition`), not findings."""
+    """Whether ``sinfo`` answered, and which partitions mix kinds of node.
+
+    The partitions themselves are a table of the report (`scut.doctor.Partition`),
+    not findings.  A partition whose nodes differ in features (Monash M3's has
+    Intel and AMD nodes) can time two arms, or two inputs, on different
+    hardware, which is worth knowing before a campaign rather than from
+    ``scut nodes`` after it.
+    """
 
     def __call__(self, machine: Machine) -> list[Finding]:
         out = machine.run(SINFO_QUERY)
-        if isinstance(out, Unanswered):
-            return [Finding("partitions", "unknown", Verdict.UNKNOWN, out.why())]
-        return []
+        if not isinstance(out, Answer):
+            return [
+                Finding(
+                    "partitions",
+                    "unknown",
+                    Verdict.UNKNOWN,
+                    f"{out.why()}; `scut nodes` will leave node features empty",
+                )
+            ]
+        nodes = parse_nodes(out.stdout)
+        found = []
+        # dict.fromkeys: distinct, in the order sinfo listed them.
+        for name in dict.fromkeys(n.partition for n in nodes):
+            kinds = list(dict.fromkeys(n.features for n in nodes if n.partition == name))
+            if len(kinds) > 1:
+                found.append(self._mixed(name, kinds))
+        return found
+
+    @staticmethod
+    def _mixed(partition: str, kinds: list[tuple[str, ...]]) -> Finding:
+        shown = "; ".join(",".join(k) or "(none)" for k in kinds)
+        return Finding(
+            f"node kinds ({partition})",
+            f"{len(kinds)} feature sets: {shown}",
+            Verdict.INFO,
+            "a campaign in this partition may run on more than one kind of node; "
+            "`scut nodes` records which each run had",
+            "if you compare timings in this partition, set [slurm] constraint to a "
+            "feature of one kind",
+        )
 
 
 class SacctQuery(Query):

@@ -38,7 +38,8 @@ puts related facts (one account's limits, the end-of-job settings) together.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from collections import Counter
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 
 from scut import host, limits
@@ -57,12 +58,14 @@ from .queries import (
     Finding,
     HostQuery,
     LimitsQuery,
+    Node,
     PartitionsQuery,
     Query,
     SacctQuery,
     TempDirsQuery,
     Verdict,
     WrapperQuery,
+    parse_nodes,
 )
 
 __all__ = [
@@ -96,13 +99,14 @@ def queries() -> tuple[Query, ...]:
 
 @dataclass(frozen=True)
 class Partition:
-    """One ``sinfo`` row: a set of nodes in a partition that share features."""
+    """A set of nodes in a partition that share features: what ``sinfo``
+    without ``-N`` would print as one row, built from the node listing."""
 
     name: str
     #: The partition a job that names none runs in (``sinfo`` marks it ``*``).
     default: bool
-    #: How many nodes; None if ``sinfo`` printed something else.
-    nodes: int | None
+    #: How many nodes.
+    nodes: int
     #: The time limit as Slurm printed it (``2-00:00:00``, ``infinite``).
     time_limit_text: str
     #: The same, as a duration; None for no limit, or one that does not parse.
@@ -111,18 +115,22 @@ class Partition:
     features: tuple[str, ...]
 
     @classmethod
-    def from_sinfo(cls, row: list[str]) -> Partition:
-        """From a row of `SINFO_QUERY`'s output: ``%P|%D|%l|%f``."""
-        name, nodes, time_limit, features = row
-        minutes = limits.slurm_minutes(time_limit)
+    def of(cls, nodes: list[Node]) -> list[Partition]:
+        """The node sets, in the order ``sinfo`` first listed each: a node
+        counts towards every partition it is in."""
+        counts = Counter(cls._one(n) for n in nodes)
+        return [replace(p, nodes=count) for p, count in counts.items()]
+
+    @classmethod
+    def _one(cls, node: Node) -> Partition:
+        minutes = limits.slurm_minutes(node.time_limit_text)
         return cls(
-            name=name.removesuffix("*"),
-            default=name.endswith("*"),
-            nodes=int(nodes) if nodes.isdigit() else None,
-            time_limit_text=time_limit,
+            name=node.partition,
+            default=node.default,
+            nodes=1,
+            time_limit_text=node.time_limit_text,
             time_limit=timedelta(minutes=minutes) if minutes is not None else None,
-            # sinfo prints "(null)" for a node set without features.
-            features=tuple(f for f in features.split(",") if f and f != "(null)"),
+            features=node.features,
         )
 
     def to_json(self) -> dict[str, object]:
@@ -185,9 +193,7 @@ def examine(machine: Machine | None = None) -> Report:
     return Report(
         __version__,
         findings,
-        partitions=[
-            Partition.from_sinfo(row) for row in Query.rows(machine.run(SINFO_QUERY).text(), 4)
-        ],
+        partitions=Partition.of(parse_nodes(machine.run(SINFO_QUERY).text())),
         qos=limits.parse_qos(machine.run(limits.QOS_QUERY).text()),
         associations=limits.parse_associations(machine.run(limits.assoc_query(user)).text()),
         account_limits=limits.parse_account_limits(
@@ -251,7 +257,7 @@ def document(report: Report) -> Document:
         [
             p.name,
             "yes" if p.default else "",
-            "" if p.nodes is None else str(p.nodes),
+            str(p.nodes),
             p.time_limit_text,
             ", ".join(p.features),
         ]

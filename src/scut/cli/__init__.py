@@ -914,7 +914,7 @@ def _add_nodes_parser(sub: Subcommands) -> None:
         "--sinfo-file",
         type=Path,
         default=None,
-        help="read node features (`sinfo -N -h -o '%%N|%%f'`) from a file; "
+        help="read node features (`sinfo -N -h -o '%%N|%%P|%%l|%%f'`) from a file; "
         "with --sacct-file, the only source of them",
     )
     n.set_defaults(func=cmd_nodes)

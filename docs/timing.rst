@@ -56,8 +56,8 @@ Choose
 
       M3 has Intel and AMD nodes, and node features name CPU vendor and model
       (e.g. ``amd,EPYC9534,r9``), which ``--constraint`` selects. The
-      documentation does not say whether ``comp`` itself mixes them: check
-      the partition's features in ``scut doctor`` before a campaign, and the
+      documentation does not say whether ``comp`` itself mixes them: ``scut
+      doctor`` says so before a campaign ("node kinds (comp)"), and the
       ``features`` column of ``scut nodes`` after one; pin a type with
       ``constraint`` if they differ.
 

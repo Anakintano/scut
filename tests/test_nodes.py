@@ -9,6 +9,7 @@ import pytest
 from loguru import logger
 
 from scut import cli, host, nodes
+from scut.doctor.queries import SINFO_QUERY
 
 # Two inputs, two arms each: i1's arms shared a node, i2's split.  The job-step
 # rows (.batch, .extern) repeat the node and must not override the task's State.
@@ -61,10 +62,10 @@ def test_records_each_tasks_node_and_counts_co_located_inputs(tmp_path):
 
 # sinfo -N lists a node once per partition it is in.
 SINFO = """\
-n1|amd,EPYC9534
-n1|amd,EPYC9534
-n2|cascadelake,intel
-n3|amd,EPYC9534
+n1|comp*|7-00:00:00|amd,EPYC9534
+n1|short|30:00|amd,EPYC9534
+n2|comp*|7-00:00:00|cascadelake,intel
+n3|comp*|7-00:00:00|amd,EPYC9534
 """
 
 
@@ -93,6 +94,8 @@ def test_features_come_from_one_sinfo_call_on_a_live_report(tmp_path, monkeypatc
 
     def fake_run(argv, **kwargs):
         calls.append(argv[0])
+        if argv[0] == "sinfo":  # the listing scut doctor reads, not one of its own
+            assert argv == SINFO_QUERY
         out = SACCT if argv[0] == "sacct" else SINFO
         return subprocess.CompletedProcess(argv, 0, out, "")
 
