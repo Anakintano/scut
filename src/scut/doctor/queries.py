@@ -265,7 +265,12 @@ class LimitsQuery(Query):
             ),
             None,
         )
-        resolved = Resolved(qos, associations, account_limits, partition)
+        # Where a campaign that names no account is charged; a slow account
+        # matters most when it is this one.
+        default = limits.parse_default_account(
+            machine.run(limits.default_account_query(user)).text()
+        )
+        resolved = Resolved(qos, associations, account_limits, partition, default)
         names = resolved.accounts()
         if len(names) <= 1:
             return resolved.findings(account=None, suffix="")
@@ -283,6 +288,8 @@ class Resolved:
     associations: list[limits.Association]
     account_limits: list[limits.AccountLimits]
     partition: limits.Partition | None
+    #: The user's ``DefaultAccount``, if Slurm said.
+    default_account: str | None = None
 
     def accounts(self) -> list[str]:
         names: list[str] = []
@@ -293,8 +300,8 @@ class Resolved:
                 names.append(name)
         return names
 
-    def findings(self, *, account: str | None, suffix: str) -> list[Finding]:
-        got = limits.resolve(
+    def resolve(self, account: str | None) -> limits.Limits:
+        return limits.resolve(
             self.qos,
             self.associations,
             self.account_limits,
@@ -302,6 +309,24 @@ class Resolved:
             account=account,
             configured_qos=None,
         )
+
+    def faster(self, account: str | None) -> tuple[str, str] | None:
+        """Another of the user's accounts that runs enough at once, with how
+        many (``unlimited`` for none set); the one that runs most, if several."""
+        others = [(name, self.resolve(name).running) for name in self.accounts() if name != account]
+        enough = [
+            (name, running)
+            for name, running in others
+            if running.value is None or running.value >= limits.LOW_RUNNING
+        ]
+        if not enough:
+            return None
+        # No limit (value None) runs the most.
+        name, running = max(enough, key=lambda o: math.inf if o[1].value is None else o[1].value)
+        return name, running.shown or "unlimited"
+
+    def findings(self, *, account: str | None, suffix: str) -> list[Finding]:
+        got = self.resolve(account)
         job = got.job_qos
         where = f"job QOS {job.name}: {job.how}" if job.name else f"job QOS {job.how}"
         if job.flags:
@@ -337,18 +362,50 @@ class Resolved:
             )
         return Finding(f"submit quota{suffix}", sub.shown, Verdict.OK, f"{sub.describe()}; {where}")
 
-    @staticmethod
-    def _running(got: limits.Limits, account: str | None, suffix: str) -> Finding:
+    def _running(self, got: limits.Limits, account: str | None, suffix: str) -> Finding:
+        """How many tasks run at once.  Too few is a problem of the campaigns
+        charged to the account, not of the machine, so the finding says which
+        campaigns those are: only the ones that name it, unless it is the
+        default.  The remedy is per campaign (``[slurm] account`` in its
+        sweep.toml), since scut has no per-user setting for it yet (#70)."""
+        topic = f"running at once{suffix}"
         run_ = got.running
-        if run_.value is not None and run_.value < limits.LOW_RUNNING:
+        if run_.value is None or run_.value >= limits.LOW_RUNNING:
+            return Finding(topic, run_.shown or "unlimited", Verdict.INFO, run_.describe())
+        n = run_.value
+        slow = (
+            f"MaxJobs {run_.describe()}: a campaign charged to it runs {n} "
+            f"task{'s' if n != 1 else ''} at a time, and a large one takes a long time"
+        )
+        # One account and none named (account None) is the default too.
+        is_default = account is None or account == self.default_account
+        faster = self.faster(account)
+        if faster is None:
             return Finding(
-                f"running at once{suffix}",
+                topic,
                 run_.shown,
                 Verdict.WARN,
-                "; ".join(limits.warnings(got, account, None)),
+                slow,
+                "request a project or research account (your HPC support says how), "
+                "then set [slurm] account to it in each campaign's sweep.toml",
+            )
+        name, shown = faster
+        if not is_default:
+            return Finding(
+                topic,
+                run_.shown,
+                Verdict.INFO,
+                f"{slow}; only a campaign whose [slurm] account names it is charged to it",
             )
         return Finding(
-            f"running at once{suffix}", run_.shown or "unlimited", Verdict.INFO, run_.describe()
+            topic,
+            run_.shown,
+            Verdict.WARN,
+            f"{slow}. It is your default account, which a campaign without [slurm] account "
+            f"is charged to; {name} runs {shown} at a time. A campaign that sets "
+            f"[slurm] account to {name} is not affected, and nothing else here needs changing",
+            f'set [slurm] account = "{name}" in each campaign\'s sweep.toml '
+            "(scut has no per-user setting for it yet: #70)",
         )
 
     @staticmethod

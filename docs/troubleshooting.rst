@@ -24,10 +24,15 @@ Anywhere
    that applies to your jobs (``scut doctor`` shows it and where it comes
    from; :doc:`slurm`). Run ``scut submit`` again once some finish.
 
-"account ... runs 1 task at a time" (a warning at submit, or in ``scut doctor``)
+"account ... runs 1 task at a time" (a warning at submit), or "running at once" in ``scut doctor``
    The account's association limits will make a large campaign slow. It
-   still runs; request a project or research account and set ``[slurm]
-   account`` to it.
+   still runs. The fix is per campaign: set ``[slurm] account`` in its
+   ``sweep.toml`` to an account that runs more at once. ``scut doctor`` names
+   one if you have it, and otherwise says to request a project or research
+   account. When the slow account is your default (``innovation`` on
+   DelftBlue), the doctor keeps warning even if every campaign names a better
+   one, since scut has no per-user account setting yet (`#70
+   <https://github.com/k-sidorov/scut/issues/70>`__); the machine itself is fine.
 
 "account ... allows jobs of at most ..."
    ``time_limit_minutes`` is longer than the wall limit that applies: with

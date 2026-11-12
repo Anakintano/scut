@@ -465,7 +465,8 @@ def warnings(limits: Limits, account: str | None, time_limit_minutes: int | None
             f"{who} runs {n} task{'s' if n != 1 else ''} at a time "
             f"(MaxJobs {limits.running.shown} from {limits.running.level}): a large "
             f"campaign will take a long time. If this is a default or guest account, "
-            f"request a project or research account and set [slurm] account to it"
+            f"request a project or research account and set [slurm] account to it "
+            f"in this campaign's sweep.toml"
         )
     if (
         limits.wall.value is not None

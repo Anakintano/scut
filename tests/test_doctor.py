@@ -303,7 +303,50 @@ def test_delftblue_limits_per_account_name_their_level(monkeypatch, capsys):
     slow = _finding(report, "running at once (innovation)")
     assert (slow["value"], slow["verdict"]) == ("1", "warn")
     assert "runs 1 task at a time" in slow["note"]
+    # innovation is the default account, and research-eemcs-st runs more: the
+    # fix is per campaign, and the warning says which account to name there.
+    assert "It is your default account" in slow["note"]
+    assert "research-eemcs-st runs 64 at a time" in slow["note"]
+    assert slow["remedy"].startswith(
+        'set [slurm] account = "research-eemcs-st" in each campaign\'s sweep.toml'
+    )
     assert report["qos"][1]["flags"] == "DenyOnLimit,RequiresReservation"
+
+
+def _slow_and_fast(monkeypatch, default):
+    """innovation (MaxJobs 1) and research (64), with `default` as the
+    default account; the finding for innovation."""
+    _fake(
+        monkeypatch,
+        {
+            **ANSWERS,
+            ("sacctmgr", "show", "assoc"): "innovation||normal\nresearch||normal\n",
+            ("sacctmgr", "list", "user"): "innovation|1|10||\nresearch|64|1000||\n",
+            ("sacctmgr", "show", "user"): f"{default}\n",
+        },
+    )
+
+
+def test_a_slow_account_that_is_not_the_default_is_only_info(monkeypatch, capsys):
+    _slow_and_fast(monkeypatch, "research")
+    slow = _finding(_report(capsys), "running at once (innovation)")
+    assert (slow["verdict"], slow["remedy"]) == ("info", "")
+    assert "only a campaign whose [slurm] account names it" in slow["note"]
+
+
+def test_a_slow_account_with_no_faster_one_says_to_request_one(monkeypatch, capsys):
+    _fake(
+        monkeypatch,
+        {
+            **ANSWERS,
+            ("sacctmgr", "show", "assoc"): "innovation||normal\n",
+            ("sacctmgr", "list", "user"): "innovation|1|10||\n",
+        },
+    )
+    slow = _finding(_report(capsys), "running at once")
+    assert slow["verdict"] == "warn"
+    assert slow["remedy"].startswith("request a project or research account")
+    assert "in each campaign's sweep.toml" in slow["remedy"]
 
 
 def test_a_command_asked_twice_runs_once(monkeypatch):
