@@ -1,55 +1,38 @@
-# pi-array: is a Slurm campaign readable after it is copied away?
+# pi-array: run on the cluster, analyse on your laptop
 
-32 tasks, one Monte Carlo estimate of pi each (seed 1..32, 2 million points,
-a few seconds per task), pooled on your laptop. `analyze.py` passes when the
-copied campaign's run dirs are found where it now is, every seed was collected
-exactly once, and the pooled pi is within 4 standard errors of `math.pi`.
+The job-array version of Slurm's "compute pi": 32 tasks each estimate pi by
+Monte Carlo from their own seed (2 million points, a few seconds each), and
+your laptop pools them into one estimate. It shows that a campaign copied off
+the cluster can still be read and analysed elsewhere.
 
-## On DelftBlue
+## On the cluster
 
-An isolated scut, so your installed one and its queued campaigns are untouched
-(installing a branch over your scut would halt them):
+Copy this directory there, then:
 
 ```bash
-R=~/scut-portable
-mkdir -p $R && cd $R
-git clone -b feature/portable-campaigns https://github.com/k-sidorov/scut.git scut
-(cd scut && uv sync --locked)
-export XDG_STATE_HOME=$R/state          # its alerts and registry, not yours
-scut() { uv run -q --project $R/scut scut "$@"; }
-cp -r scut/examples/pi-array . && cd pi-array
-scut doctor --todo
-scut build sweep.toml -Dhere=$PWD -Dpartition=compute-p2 -Daccount=research-eemcs-st
-scut submit experiments/latest/tasks.json
+cd pi-array
+scut build sweep.toml -Dhere=$PWD -Dpartition=<partition> -Daccount=<account>
+scut submit
 ```
 
 Once `scut status` shows nothing pending or submitted:
 
 ```bash
-cd experiments/latest
-scut nodes                                   # -> nodes.tsv
-sinfo -N -h -o '%N|%P|%l|%f' > sinfo.txt
-cd .. && tar czf ~/pi-array.tgz "$(readlink latest)" && sha256sum ~/pi-array.tgz
+scut nodes                                   # which node ran each task -> nodes.tsv
+tar czf ~/pi-array.tgz -C experiments "$(readlink experiments/latest)"
 ```
 
 ## On your laptop
 
-With the branch in a worktree of its own (your main checkout stays as it is),
-somewhere that is not the cluster's path:
+In this directory:
 
 ```bash
-git -C ~/Documents/scut worktree add --detach ~/Documents/scut-portable origin/feature/portable-campaigns
-scut() { uv run -q --project ~/Documents/scut-portable scut "$@"; }
-scp delftblue:pi-array.tgz . && sha256sum pi-array.tgz
-mkdir analysis && cd analysis && tar xzf ../pi-array.tgz      # -> 1/
+scp <cluster>:pi-array.tgz . && tar xzf pi-array.tgz      # -> 1/
 scut status 1/tasks.json
 scut collect 1/tasks.json --into corpus/
-python3 ~/Documents/scut-portable/examples/pi-array/analyze.py 1 corpus
+python3 analyze.py 1 corpus
 ```
 
-Expected: `collect` says `32 collected`, and `analyze.py` prints something
-like `pi ~ 3.1416 +- 0.0002 ... OK: the campaign is readable here`, plus
-the nodes the tasks ran on. With a scut before this PR, `collect` finds
-`0 collected, 32 not produced`, since it looks at the cluster's paths.
-
-Afterwards: `rm -rf ~/scut-portable` on DelftBlue, once nothing is queued.
+`collect` should say `32 collected`, and `analyze.py` prints the pooled
+estimate, something like `pi ~ 3.1416 +- 0.0002`, the nodes it ran on, and
+`OK: the campaign is readable here`. Otherwise it says what is missing.
