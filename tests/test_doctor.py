@@ -346,10 +346,11 @@ def test_the_report_is_its_findings_then_a_table_per_slurm_listing():
         partitions=[compute],
         associations=[limits.Association("research", "normal", "normal")],
     )
-    title, findings, *tables = doctor.document(report).blocks
+    title, heading, findings, *tables = doctor.document(report).blocks
     assert title == Paragraph.of(
         Strong("scut doctor"), Plain(" (scut 1.0): what scut infers about this machine")
     )
+    assert heading == Paragraph.of(Strong("Looks right"), Plain(" (1)"))
     assert findings == Bullets((finding.item(),))
     # Each listing with rows: a title naming the command it came from, then
     # the table.  QOS and account limits have no rows here, so no blocks.
@@ -366,12 +367,72 @@ def test_the_report_is_its_findings_then_a_table_per_slurm_listing():
     ]
 
 
-def test_a_finding_is_a_list_item_with_its_note_and_remedy_after_it():
+#: Findings as queries might give them: tiers interleaved, two of them with a remedy.
+MIXED = [
+    Finding("a", "1", Verdict.INFO),
+    Finding("b", "2", Verdict.OK),
+    Finding("c", "3", Verdict.WARN, "why c", "fix c"),
+    Finding("d", "4", Verdict.INFO, "", "check d"),
+    Finding("e", "5", Verdict.UNKNOWN),
+    Finding("f", "6", Verdict.WARN),
+]
+
+
+def test_findings_are_grouped_by_verdict_warnings_first_in_their_given_order():
+    _title, todo_heading, _todo, *tiers = doctor.document(doctor.Report("1.0", MIXED)).blocks
+    assert todo_heading == Paragraph.of(Strong("To do"))
+    by = {f.topic: f for f in MIXED}
+    assert tiers == [
+        Paragraph.of(Strong("Needs a look"), Plain(" (2)")),
+        Bullets((by["c"].item(), by["f"].item())),
+        Paragraph.of(Strong("Could not find out"), Plain(" (1)")),
+        Bullets((by["e"].item(),)),
+        # Two of a tier keep the order the queries gave them: a before d.
+        Paragraph.of(Strong("Worth knowing"), Plain(" (2)")),
+        Bullets((by["a"].item(), by["d"].item())),
+        Paragraph.of(Strong("Looks right"), Plain(" (1)")),
+        Bullets((by["b"].item(),)),
+    ]
+
+
+def test_every_remedy_is_in_one_to_do_list_most_pressing_first():
+    report = doctor.Report("1.0", MIXED)
+    assert [f.topic for f in report.todo()] == ["c", "d"]
+    _title, _heading, todo, *_ = doctor.document(report).blocks
+    assert todo == Bullets(
+        (
+            (Paragraph.of(Strong("c"), Plain(": fix c")),),
+            (Paragraph.of(Strong("d"), Plain(": check d")),),
+        )
+    )
+    # --todo is that list alone, under the title.
+    assert doctor.todo_document(report).blocks == (
+        Paragraph.of(Strong("scut doctor"), Plain(" (scut 1.0): what to do on this machine")),
+        todo,
+    )
+
+
+def test_with_nothing_to_do_the_report_says_so_and_has_no_to_do_list():
+    report = doctor.Report("1.0", [Finding("b", "2", Verdict.OK)])
+    assert Paragraph.of(Strong("To do")) not in doctor.document(report).blocks
+    assert doctor.todo_document(report).blocks == (
+        Paragraph.of(Strong("scut doctor"), Plain(" (scut 1.0): nothing to do on this machine")),
+    )
+
+
+def test_todo_json_lists_only_the_findings_with_a_remedy(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "examine", lambda **_: doctor.Report("1.0", MIXED))
+    assert cli.main(["doctor", "--todo", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(f["topic"], f["remedy"]) for f in out["todo"]] == [("c", "fix c"), ("d", "check d")]
+
+
+def test_a_finding_is_a_list_item_with_its_note_after_it():
     head = Paragraph.of(Badge("warn", Tone.WARNING), Plain(" "), Strong("x"), Plain(": y"))
+    # The remedy is the to-do list's, not the item's.
     assert Finding("x", "y", Verdict.WARN, "because", "do this").item() == (
         head,
         Paragraph.of(Plain("because")),
-        Paragraph.of(Strong("To do:"), Plain(" do this")),
     )
     assert Finding("x", "y", Verdict.WARN).item() == (head,)
 

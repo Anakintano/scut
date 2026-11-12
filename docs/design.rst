@@ -345,7 +345,9 @@ Notes for the curious
   the wrapper would run under, where ``wrap.py`` lives, the submit quota and the QOS it was
   read from, ``MaxArraySize``, what Slurm does at the time limit (``KillWait`` and the
   like), the partitions and their node features, your associations, whether ``sacct``
-  answers. It only asks; nothing is submitted or written. On a new
+  answers. It only asks; nothing is submitted or written. The report opens with what to do
+  (every finding's remedy in one list, alone with ``--todo``), then the findings grouped by
+  verdict, warnings first, so the part to act on is never below a screen of facts. On a new
   cluster, run it first, and paste its output (``--json`` for a machine) when asking for help.
 - **Slurm-only, on purpose.** The ``sacctmgr`` / ``sacct`` / ``submitit`` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.

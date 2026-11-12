@@ -2,9 +2,11 @@
 Troubleshooting
 ===============
 
-Start with ``scut doctor``: most problems below show there as a ``warn`` or
-``unknown`` line. Every refusal also prints what to do instead (``->``); with
-``--json`` it is the ``remedy`` field.
+Start with ``scut doctor``: most problems below show there, under "Needs a
+look" (``warn``) or "Could not find out" (``unknown``), which come first. What
+it suggests doing is gathered at the top, under "To do"; ``scut doctor --todo``
+prints only that list. Every refusal also prints what to do instead (``->``);
+with ``--json`` it is the ``remedy`` field.
 
 Anywhere
 ========

@@ -48,6 +48,24 @@ class Verdict(StrEnum):
             case Verdict.UNKNOWN:
                 return Tone.MUTED
 
+    def heading(self) -> str:
+        """The title of the report's section for findings with this verdict."""
+        match self:
+            case Verdict.OK:
+                return "Looks right"
+            case Verdict.WARN:
+                return "Needs a look"
+            case Verdict.INFO:
+                return "Worth knowing"
+            case Verdict.UNKNOWN:
+                return "Could not find out"
+
+
+#: The verdicts in the order the report shows them: what may make scut
+#: misbehave first, then what it could not check, and what is fine last, so
+#: that a long report starts with what its reader has to act on.
+TIERS = (Verdict.WARN, Verdict.UNKNOWN, Verdict.INFO, Verdict.OK)
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -64,20 +82,22 @@ class Finding:
     remedy: str = ""
 
     def item(self) -> tuple[Paragraph, ...]:
-        """The finding as a list item: the verdict, topic and value, then its note and remedy."""
-        found = [
-            Paragraph.of(
-                Badge(self.verdict.value, self.verdict.tone()),
-                Plain(" "),
-                Strong(self.topic),
-                Plain(f": {self.value}"),
-            )
-        ]
-        if self.note:
-            found.append(Paragraph.of(Plain(self.note)))
-        if self.remedy:
-            found.append(Paragraph.of(Strong("To do:"), Plain(f" {self.remedy}")))
-        return tuple(found)
+        """The finding as a list item: the verdict, topic and value, then its note.
+
+        Its remedy is not here but in the report's to-do list (`todo_item`),
+        so that what to do is in one place rather than spread over the findings.
+        """
+        found = Paragraph.of(
+            Badge(self.verdict.value, self.verdict.tone()),
+            Plain(" "),
+            Strong(self.topic),
+            Plain(f": {self.value}"),
+        )
+        return (found, Paragraph.of(Plain(self.note))) if self.note else (found,)
+
+    def todo_item(self) -> tuple[Paragraph, ...]:
+        """The finding's remedy as an item of the to-do list, named by its topic."""
+        return (Paragraph.of(Strong(self.topic), Plain(f": {self.remedy}")),)
 
 
 class Query(ABC):

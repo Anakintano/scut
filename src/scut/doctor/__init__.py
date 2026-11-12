@@ -26,6 +26,13 @@ and says what it found (`Finding` s), and this module puts the answers
 together as a `Report`.  A report is written out as JSON (its data, for
 scripts and agents) or as a `scut.markup.Document` (for people), which any
 writer in `scut.writers` can show; the terminal gets `writers.Terminal`.
+
+The document is ordered for someone who will act on it, not for the queries:
+first a to-do list of every remedy, then the findings in one section per
+verdict (`queries.TIERS`: warnings first, what is fine last), then Slurm's
+tables.  Within a section, findings keep the order the queries gave them, which
+puts related facts (one account's limits, the end-of-job settings) together.
+``--todo`` prints the to-do list alone.
 """
 
 from __future__ import annotations
@@ -42,6 +49,7 @@ from scut.writers import Terminal
 from .machine import Machine
 from .queries import (
     SINFO_QUERY,
+    TIERS,
     ArraySizeQuery,
     AssociationsQuery,
     DefaultAccountQuery,
@@ -57,7 +65,17 @@ from .queries import (
     WrapperQuery,
 )
 
-__all__ = ["Finding", "Partition", "Report", "Verdict", "document", "examine", "main", "queries"]
+__all__ = [
+    "Finding",
+    "Partition",
+    "Report",
+    "Verdict",
+    "document",
+    "examine",
+    "main",
+    "queries",
+    "todo_document",
+]
 
 
 def queries(time_limit_minutes: int | None = None) -> tuple[Query, ...]:
@@ -133,6 +151,15 @@ class Report:
     associations: list[limits.Association] = field(default_factory=list)
     account_limits: list[limits.AccountLimits] = field(default_factory=list)
 
+    def tier(self, verdict: Verdict) -> list[Finding]:
+        """The findings with this verdict, in the order the queries gave them."""
+        return [f for f in self.findings if f.verdict == verdict]
+
+    def todo(self) -> list[Finding]:
+        """The findings that say what to do, most pressing verdict first; within
+        a verdict, in the order the queries gave them."""
+        return [f for verdict in TIERS for f in self.tier(verdict) if f.remedy]
+
     def to_json(self) -> dict[str, object]:
         return {
             "scut_version": self.scut_version,
@@ -184,6 +211,40 @@ def _table(title: str, command: str, header: list[str], rows: list[list[str]]) -
     ]
 
 
+def _title(report: Report, what: str) -> Paragraph:
+    return Paragraph.of(Strong("scut doctor"), Plain(f" (scut {report.scut_version}): {what}"))
+
+
+def _todo(report: Report) -> list[Block]:
+    """The to-do list, under its title; nothing if no finding asks for anything."""
+    todo = report.todo()
+    if not todo:
+        return []
+    return [Paragraph.of(Strong("To do")), Bullets(tuple(f.todo_item() for f in todo))]
+
+
+def _tiers(report: Report) -> list[Block]:
+    """A section per verdict that has findings, under its heading and count."""
+    blocks: list[Block] = []
+    for verdict in TIERS:
+        if found := report.tier(verdict):
+            blocks += [
+                Paragraph.of(Strong(verdict.heading()), Plain(f" ({len(found)})")),
+                Bullets(tuple(f.item() for f in found)),
+            ]
+    return blocks
+
+
+def todo_document(report: Report) -> Document:
+    """Only what to do (``scut doctor --todo``), or a line saying there is nothing."""
+    todo = report.todo()
+    if not todo:
+        return Document((_title(report, "nothing to do on this machine"),))
+    return Document(
+        (_title(report, "what to do on this machine"), Bullets(tuple(f.todo_item() for f in todo)))
+    )
+
+
 def document(report: Report) -> Document:
     """The report for people: which paragraphs, lists and tables, in what order.
     How they look is the writer's."""
@@ -208,11 +269,9 @@ def document(report: Report) -> Document:
     ]
     return Document(
         (
-            Paragraph.of(
-                Strong("scut doctor"),
-                Plain(f" (scut {report.scut_version}): what scut infers about this machine"),
-            ),
-            Bullets(tuple(f.item() for f in report.findings)),
+            _title(report, "what scut infers about this machine"),
+            *_todo(report),
+            *_tiers(report),
             *_table(
                 "Partitions",
                 "sinfo",
@@ -241,10 +300,18 @@ def document(report: Report) -> Document:
     )
 
 
-def main(*, json_out: bool, time_limit_minutes: int | None = None) -> int:
+def main(*, json_out: bool, todo: bool = False, time_limit_minutes: int | None = None) -> int:
+    """Print the report, or with `todo` only its to-do list.  The exit code is
+    0 whatever was found: the doctor reports, and a script reads the verdicts."""
     report = examine(time_limit_minutes=time_limit_minutes)
-    if json_out:
+    if json_out and todo:
+        data: dict[str, object] = {
+            "scut_version": report.scut_version,
+            "todo": [asdict(f) for f in report.todo()],
+        }
+        print(json.dumps(data, indent=2))
+    elif json_out:
         print(json.dumps(report.to_json(), indent=2))
     else:
-        print(Terminal()(document(report)), end="")
+        print(Terminal()(todo_document(report) if todo else document(report)), end="")
     return 0

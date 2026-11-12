@@ -15,7 +15,7 @@ Verbs, in the order a campaign uses them::
     scut schedule list                           # what is scheduled, and how it went
     scut alerts                                  # what happened while nobody watched
     scut agent-help                              # the operating manual for agents
-    scut doctor [tasks.json]                     # what scut infers about this machine
+    scut doctor [tasks.json] [--todo]            # what scut infers about this machine
 
 ``plan``/``submit``/``status``/``nodes``/``collect`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
@@ -656,7 +656,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         except (OSError, json.JSONDecodeError) as e:
             raise ScutError(f"cannot read {path}: {e}") from None
         minutes = data["resource_limits"].get("time_limit_minutes")
-    return doctor.main(json_out=args.json, time_limit_minutes=minutes)
+    return doctor.main(json_out=args.json, todo=args.todo, time_limit_minutes=minutes)
 
 
 def _here() -> str:
@@ -951,6 +951,9 @@ def _add_doctor_parser(sub: Subcommands) -> None:
         "tasks_path",
         nargs="?",
         help="a campaign's tasks.json, to report KillWait against its time limit",
+    )
+    d.add_argument(
+        "--todo", action="store_true", help="only what to do: every finding's remedy, in one list"
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(func=cmd_doctor)
