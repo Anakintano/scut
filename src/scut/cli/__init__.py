@@ -15,7 +15,7 @@ Verbs, in the order a campaign uses them::
     scut schedule list                           # what is scheduled, and how it went
     scut alerts                                  # what happened while nobody watched
     scut agent-help                              # the operating manual for agents
-    scut doctor [tasks.json] [--todo]            # what scut infers about this machine
+    scut doctor [--todo]                         # what scut infers about this machine
 
 ``plan``/``submit``/``status``/``nodes``/``collect`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
@@ -643,20 +643,11 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """Given a campaign, its time limit is what ``KillWait`` is reported
-    against; it is only read, and none is looked for when none is named: the
-    doctor is for a machine scut has not run on yet."""
+    """No campaign argument: the doctor is about the machine, and is run before
+    there is any campaign on it."""
     from scut import doctor
 
-    minutes = None
-    if args.tasks_path:
-        path = Path(args.tasks_path)
-        try:
-            data: TasksFile = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as e:
-            raise ScutError(f"cannot read {path}: {e}") from None
-        minutes = data["resource_limits"].get("time_limit_minutes")
-    return doctor.main(json_out=args.json, todo=args.todo, time_limit_minutes=minutes)
+    return doctor.main(json_out=args.json, todo=args.todo)
 
 
 def _here() -> str:
@@ -946,11 +937,6 @@ def _add_doctor_parser(sub: Subcommands) -> None:
     d = sub.add_parser(
         "doctor",
         help="what scut infers about this machine (read-only; paste it when asking for help)",
-    )
-    d.add_argument(
-        "tasks_path",
-        nargs="?",
-        help="a campaign's tasks.json, to report KillWait against its time limit",
     )
     d.add_argument(
         "--todo", action="store_true", help="only what to do: every finding's remedy, in one list"

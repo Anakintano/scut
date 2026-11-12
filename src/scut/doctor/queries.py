@@ -10,11 +10,13 @@ report; `scut.doctor` decides which to ask and puts their findings together.
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
+from fractions import Fraction
 from pathlib import Path
 from typing import ClassVar
 
@@ -454,7 +456,21 @@ def config_seconds(value: str) -> int | None:
             return None
 
 
-@dataclass(frozen=True)
+#: The largest share of a job's time limit that ``KillWait`` should be.  A run
+#: killed at its limit holds its node for ``KillWait`` more, waiting to stop,
+#: and its wrap-up must fit in it; with limits under five times ``KillWait``,
+#: that wait is out of proportion to the work.  A fifth matches the 20% margin
+#: the docs suggest for short runs (docs/slurm.rst, "At the time limit").
+KILL_WAIT_SHARE = Fraction(1, 5)
+
+
+def shortest_time_limit(kill_wait_seconds: int) -> int:
+    """The shortest time limit, in whole minutes, of which ``KillWait`` is at
+    most `KILL_WAIT_SHARE`; whole minutes, since Slurm counts limits in them
+    (``sbatch --time`` rounds seconds up to the next minute), and at least one."""
+    return max(1, math.ceil(kill_wait_seconds / KILL_WAIT_SHARE / 60))
+
+
 class EndOfJobQuery(Query):
     """What Slurm does at a job's time limit, from the configuration the array
     size is read from, so no command runs for it (``slurm.conf``; how scut ends
@@ -462,12 +478,11 @@ class EndOfJobQuery(Query):
 
     These were the first facts needed when runs died at the limit without an
     ``outcome.json`` (#57, #59): how long a run has between ``SIGTERM`` and
-    ``SIGKILL``, and whether Slurm finds all its processes to kill.
+    ``SIGKILL``, and whether Slurm finds all its processes to kill.  From
+    ``KillWait`` it also works out the shortest time limit worth giving a job
+    (`shortest_time_limit`), which needs no campaign: the doctor is about the
+    machine, and is run before there is one.
     """
-
-    #: The campaign's ``time_limit_minutes``, if one was named, which
-    #: ``KillWait`` is reported against.
-    time_limit_minutes: int | None = None
 
     def __call__(self, machine: Machine) -> list[Finding]:
         config = machine.run(limits.CONFIG_QUERY)
@@ -475,7 +490,7 @@ class EndOfJobQuery(Query):
             return [Finding("end of a job", "unknown", Verdict.UNKNOWN, config.why())]
         text = config.stdout
         return [
-            self._kill_wait(limits.config_value(text, "KillWait")),
+            *self._kill_wait(limits.config_value(text, "KillWait")),
             self._proctrack(limits.config_value(text, "ProctrackType")),
             self._plain(
                 "OverTimeLimit",
@@ -499,20 +514,33 @@ class EndOfJobQuery(Query):
             ),
         ]
 
-    def _kill_wait(self, value: str | None) -> Finding:
+    @staticmethod
+    def _kill_wait(value: str | None) -> list[Finding]:
+        """``KillWait``, and the shortest time limit it leaves sensible."""
         if value is None:
-            return _not_in_config("KillWait")
+            return [_not_in_config("KillWait")]
         seconds = config_seconds(value)
-        shown = f"{seconds} s" if seconds is not None else value
-        if seconds is not None and self.time_limit_minutes is not None:
-            shown += f" of a {self.time_limit_minutes} min limit"
-        return Finding(
+        found = Finding(
             "KillWait",
-            shown,
+            f"{seconds} s" if seconds is not None else value,
             Verdict.INFO,
             "from SIGTERM at the time limit to SIGKILL: the time a run has to stop its "
             "program and write outcome.json",
         )
+        if seconds is None:
+            return [found]
+        share = f"{KILL_WAIT_SHARE.numerator}/{KILL_WAIT_SHARE.denominator}"
+        return [
+            found,
+            Finding(
+                "shortest time limit",
+                f"{shortest_time_limit(seconds)} min",
+                Verdict.INFO,
+                f"the shortest time_limit_minutes of which KillWait is at most {share}; "
+                "a job's limit is whole minutes (seconds round up), so even one asking "
+                "for seconds holds its node for a minute",
+            ),
+        ]
 
     @staticmethod
     def _proctrack(value: str | None) -> Finding:

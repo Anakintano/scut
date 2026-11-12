@@ -78,9 +78,8 @@ __all__ = [
 ]
 
 
-def queries(time_limit_minutes: int | None = None) -> tuple[Query, ...]:
-    """What the doctor asks, in the order the report shows it; given a
-    campaign's time limit, ``KillWait`` is reported against it."""
+def queries() -> tuple[Query, ...]:
+    """What the doctor asks, in the order the queries give their findings."""
     return (
         HostQuery(),
         WrapperQuery(),
@@ -88,7 +87,7 @@ def queries(time_limit_minutes: int | None = None) -> tuple[Query, ...]:
         AssociationsQuery(),
         LimitsQuery(),
         ArraySizeQuery(),
-        EndOfJobQuery(time_limit_minutes),
+        EndOfJobQuery(),
         DefaultAccountQuery(),
         PartitionsQuery(),
         SacctQuery(),
@@ -171,12 +170,12 @@ class Report:
         }
 
 
-def examine(machine: Machine | None = None, *, time_limit_minutes: int | None = None) -> Report:
+def examine(machine: Machine | None = None) -> Report:
     """Ask every query this machine can answer; never raises for something it
     could not find out."""
     machine = machine or Machine()
     slurm = host.has_slurm()
-    asked = queries(time_limit_minutes)
+    asked = queries()
     findings = [f for q in asked if slurm or not q.needs_slurm for f in q(machine)]
     if not slurm:
         return Report(__version__, findings)
@@ -300,10 +299,10 @@ def document(report: Report) -> Document:
     )
 
 
-def main(*, json_out: bool, todo: bool = False, time_limit_minutes: int | None = None) -> int:
+def main(*, json_out: bool, todo: bool = False) -> int:
     """Print the report, or with `todo` only its to-do list.  The exit code is
     0 whatever was found: the doctor reports, and a script reads the verdicts."""
-    report = examine(time_limit_minutes=time_limit_minutes)
+    report = examine()
     if json_out and todo:
         data: dict[str, object] = {
             "scut_version": report.scut_version,

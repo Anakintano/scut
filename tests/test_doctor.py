@@ -16,7 +16,7 @@ from scut import cli, doctor, host, limits
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
-from scut.doctor.queries import config_seconds
+from scut.doctor.queries import config_seconds, shortest_time_limit
 from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
 
@@ -450,19 +450,24 @@ def test_what_slurm_does_at_the_time_limit_comes_from_the_same_config(monkeypatc
     assert sum(c[:3] == ["scontrol", "show", "config"] for c in calls) == 1
 
 
-def test_kill_wait_is_reported_against_a_named_campaigns_limit(monkeypatch, capsys, tmp_path):
+def test_kill_wait_gives_the_shortest_sensible_time_limit(monkeypatch, capsys):
     _fake(monkeypatch)
-    tasks = tmp_path / "tasks.json"
-    tasks.write_text(json.dumps({"resource_limits": {"time_limit_minutes": 6}}))
-    assert cli.main(["doctor", str(tasks), "--json"]) == 0
-    report = json.loads(capsys.readouterr().out)
-    assert _finding(report, "KillWait")["value"] == "120 s of a 6 min limit"
+    # DelftBlue's 120 s is a fifth of 10 min.
+    assert _finding(_report(capsys), "shortest time limit")["value"] == "10 min"
 
 
-def test_a_campaign_that_cannot_be_read_is_an_error(monkeypatch, capsys, tmp_path):
-    _fake(monkeypatch)
-    assert cli.main(["doctor", str(tmp_path / "missing.json")]) != 0
-    assert "cannot read" in capsys.readouterr().err
+@pytest.mark.parametrize(
+    ("kill_wait", "minutes"),
+    # Slurm's default 30 s is a fifth of 2.5 min, and limits are whole minutes.
+    [(30, 3), (120, 10), (0, 1), (1, 1)],
+)
+def test_the_shortest_time_limit_is_whole_minutes(kill_wait, minutes):
+    assert shortest_time_limit(kill_wait) == minutes
+
+
+def test_the_doctor_takes_no_campaign():
+    with pytest.raises(SystemExit):
+        cli.main(["doctor", "experiments/latest/tasks.json"])
 
 
 @pytest.mark.parametrize(
