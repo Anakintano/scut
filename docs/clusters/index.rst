@@ -47,7 +47,7 @@ login-node rules, mail).
 
    .. code-block:: bash
 
-      scut doctor                       # read it: anything "unknown" or "below 3.9"?
+      scut doctor                       # read it: anything to do, or "unknown"?
       scut doctor --json > doctor.json
 
    It only asks questions; it submits nothing and writes nothing but its

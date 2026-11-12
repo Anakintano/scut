@@ -8,16 +8,32 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import timedelta
 
 import pytest
 
-from scut import cli, host
+from scut import cli, doctor, host, limits
+from scut.doctor import Finding, Partition, Verdict
+from scut.doctor.machine import Failure, Machine, Timeout
+from scut.doctor.machine import run as run_command
+from scut.doctor.queries import config_seconds, shortest_time_limit
+from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
 
 QOS = "normal||500|||\nlong|||||7-00:00:00\n"
 ASSOC = "research-eemcs-st||normal\n"
 SINFO = "compute*|200|2-00:00:00|cascadelake\ncompute-p2|90|5-00:00:00|zen3\n"
-CONFIG = "ClusterName             = delftblue\nMaxArraySize            = 1001\n"
+#: With DelftBlue's settings for the end of a job (docs/clusters/delftblue.rst).
+CONFIG = """ClusterName             = delftblue
+JobRequeue              = 1
+KillWait                = 120 sec
+MaxArraySize            = 1001
+OverTimeLimit           = 0 min
+PreemptMode             = OFF
+PreemptType             = (null)
+ProctrackType           = proctrack/cgroup
+UnkillableStepTimeout   = 60 sec
+"""
 
 ANSWERS = {
     ("sbatch", "--version"): "slurm 23.02.7\n",
@@ -46,8 +62,8 @@ def _fake(monkeypatch, answers=ANSWERS, *, fail=(), hang=(), missing=()):
         assert kwargs.get("timeout"), f"{argv[0]} was run without a timeout"
         if argv[1:2] == ["-c"]:  # the wrapper python's version probe
             return subprocess.CompletedProcess(argv, 0, "3 11 4\n", "")
-        if argv[0] in missing:
-            raise FileNotFoundError(argv[0])
+        if argv[0] in missing:  # as subprocess raises it
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
         if argv[0] in hang:
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
         if argv[0] in fail:
@@ -92,10 +108,12 @@ def test_reports_what_scut_infers_on_a_slurm_host(monkeypatch, capsys):
     assert _finding(report, "sacct")["value"] == "answers"
     assert "Python 3.11.4" in _finding(report, "wrapper python3")["value"]
     assert report["partitions"][0] == {
-        "name": "compute*",
-        "nodes": "200",
-        "time_limit": "2-00:00:00",
-        "features": "cascadelake",
+        "name": "compute",
+        "default": True,
+        "nodes": 200,
+        "time_limit_text": "2-00:00:00",
+        "time_limit_minutes": 2 * 24 * 60,
+        "features": ["cascadelake"],
     }
     assert report["associations"] == [
         {"account": "research-eemcs-st", "qos": "", "default_qos": "normal"}
@@ -110,7 +128,7 @@ def test_text_report_has_the_tables(monkeypatch, capsys):
     _fake(monkeypatch)
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
-    assert "Partitions (sinfo):" in out
+    assert "Partitions" in out
     assert "compute-p2" in out
     assert "research-eemcs-st" in out
 
@@ -148,7 +166,7 @@ def test_a_guessed_quota_says_so(monkeypatch, capsys):
     quota = _finding(report, "submit quota")
     assert (quota["value"], quota["verdict"]) == ("1000", "warn")
     assert "the first QOS that sets one" in quota["note"]
-    assert "set [slurm] qos" in quota["note"]
+    assert quota["remedy"] == "set [slurm] qos to the one your jobs use"
     assert _finding(report, "associations")["verdict"] == "warn"
 
 
@@ -185,13 +203,24 @@ def test_the_default_account_is_reported(monkeypatch, capsys):
 
 @pytest.mark.parametrize(
     ("kind", "why"),
-    [("missing", "not found"), ("hang", "did not answer"), ("fail", "exited 1")],
+    [
+        ("missing", "could not be run: No such file or directory"),
+        ("hang", "did not answer within"),
+        ("fail", "exited 1: Unable to contact controller"),
+    ],
 )
 def test_a_command_that_does_not_answer_is_unknown_not_a_crash(monkeypatch, capsys, kind, why):
     every = ("sbatch", "sacctmgr", "scontrol", "sinfo", "sacct")
     _fake(monkeypatch, **{kind: every})
     report = _report(capsys)
-    for topic in ("slurm version", "submit quota", "MaxArraySize", "associations", "partitions"):
+    for topic in (
+        "slurm version",
+        "submit quota",
+        "MaxArraySize",
+        "end of a job",
+        "associations",
+        "partitions",
+    ):
         found = _finding(report, topic)
         assert found["verdict"] == "unknown", topic
         assert why in found["note"], topic
@@ -274,4 +303,235 @@ def test_delftblue_limits_per_account_name_their_level(monkeypatch, capsys):
     slow = _finding(report, "running at once (innovation)")
     assert (slow["value"], slow["verdict"]) == ("1", "warn")
     assert "runs 1 task at a time" in slow["note"]
+    # innovation is the default account, and research-eemcs-st runs more: the
+    # fix is per campaign, and the warning says which account to name there.
+    assert "It is your default account" in slow["note"]
+    assert "research-eemcs-st runs 64 at a time" in slow["note"]
+    assert slow["remedy"].startswith(
+        'set [slurm] account = "research-eemcs-st" in each campaign\'s sweep.toml'
+    )
     assert report["qos"][1]["flags"] == "DenyOnLimit,RequiresReservation"
+
+
+def _slow_and_fast(monkeypatch, default):
+    """innovation (MaxJobs 1) and research (64), with `default` as the
+    default account; the finding for innovation."""
+    _fake(
+        monkeypatch,
+        {
+            **ANSWERS,
+            ("sacctmgr", "show", "assoc"): "innovation||normal\nresearch||normal\n",
+            ("sacctmgr", "list", "user"): "innovation|1|10||\nresearch|64|1000||\n",
+            ("sacctmgr", "show", "user"): f"{default}\n",
+        },
+    )
+
+
+def test_a_slow_account_that_is_not_the_default_is_only_info(monkeypatch, capsys):
+    _slow_and_fast(monkeypatch, "research")
+    slow = _finding(_report(capsys), "running at once (innovation)")
+    assert (slow["verdict"], slow["remedy"]) == ("info", "")
+    assert "only a campaign whose [slurm] account names it" in slow["note"]
+
+
+def test_a_slow_account_with_no_faster_one_says_to_request_one(monkeypatch, capsys):
+    _fake(
+        monkeypatch,
+        {
+            **ANSWERS,
+            ("sacctmgr", "show", "assoc"): "innovation||normal\n",
+            ("sacctmgr", "list", "user"): "innovation|1|10||\n",
+        },
+    )
+    slow = _finding(_report(capsys), "running at once")
+    assert slow["verdict"] == "warn"
+    assert slow["remedy"].startswith("request a project or research account")
+    assert "in each campaign's sweep.toml" in slow["remedy"]
+
+
+def test_a_command_asked_twice_runs_once(monkeypatch):
+    """Several queries read the same output (the QOS table is a finding and a
+    table); the machine runs each command once, whoever asks."""
+    calls = _fake(monkeypatch)
+    machine = Machine(user="someone")
+    first = machine.run(["sinfo", "-h"])
+    assert machine.run(["sinfo", "-h"]) is first
+    assert calls == [["sinfo", "-h"]]
+
+
+def test_outcomes_say_why_there_is_nothing_to_read():
+    assert run_command(["/nonexistent/scut-doctor-test"]) == Failure(
+        "/nonexistent/scut-doctor-test", "No such file or directory", None
+    )
+    assert Failure("sacct", "", 1).why() == "`sacct` exited 1: no message"
+    assert Timeout("sinfo", 20).why() == "`sinfo` did not answer within 20 s"
+    assert Timeout("sinfo", 20).text() == Failure("sinfo", "x", 1).text() == ""
+
+
+def test_partitions_are_typed_from_sinfo():
+    p = Partition.from_sinfo(["gpu", "n/a", "infinite", "(null)"])
+    assert (p.name, p.default, p.nodes, p.time_limit, p.features) == ("gpu", False, None, None, ())
+    q = Partition.from_sinfo(["compute*", "3", "1:30:00", "zen3,avx2"])
+    assert (q.default, q.time_limit, q.features) == (True, timedelta(minutes=90), ("zen3", "avx2"))
+
+
+def _cells(*texts: str) -> tuple[Cell, ...]:
+    return tuple(Cell.of(Plain(t)) for t in texts)
+
+
+def test_the_report_is_its_findings_then_a_table_per_slurm_listing():
+    """Which blocks, in which order; how they look is the writers' (test_writers.py)."""
+    finding = Finding("submit quota", "500", Verdict.OK, "from job QOS normal")
+    compute = Partition("compute", True, 200, "2-00:00:00", timedelta(days=2), ("zen3", "avx2"))
+    report = doctor.Report(
+        "1.0",
+        [finding],
+        partitions=[compute],
+        associations=[limits.Association("research", "normal", "normal")],
+    )
+    title, heading, findings, *tables = doctor.document(report).blocks
+    assert title == Paragraph.of(
+        Strong("scut doctor"), Plain(" (scut 1.0): what scut infers about this machine")
+    )
+    assert heading == Paragraph.of(Strong("Looks right"), Plain(" (1)"))
+    assert findings == Bullets((finding.item(),))
+    # Each listing with rows: a title naming the command it came from, then
+    # the table.  QOS and account limits have no rows here, so no blocks.
+    assert tables == [
+        Paragraph.of(Strong("Partitions"), Plain(" ("), Code("sinfo"), Plain(")")),
+        Table(
+            _cells("partition", "default", "nodes", "time limit", "features"),
+            (_cells("compute", "yes", "200", "2-00:00:00", "zen3, avx2"),),
+        ),
+        Paragraph.of(
+            Strong("Your associations"), Plain(" ("), Code("sacctmgr show assoc"), Plain(")")
+        ),
+        Table(_cells("account", "qos", "default qos"), (_cells("research", "normal", "normal"),)),
+    ]
+
+
+#: Findings as queries might give them: tiers interleaved, two of them with a remedy.
+MIXED = [
+    Finding("a", "1", Verdict.INFO),
+    Finding("b", "2", Verdict.OK),
+    Finding("c", "3", Verdict.WARN, "why c", "fix c"),
+    Finding("d", "4", Verdict.INFO, "", "check d"),
+    Finding("e", "5", Verdict.UNKNOWN),
+    Finding("f", "6", Verdict.WARN),
+]
+
+
+def test_findings_are_grouped_by_verdict_warnings_first_in_their_given_order():
+    _title, todo_heading, _todo, *tiers = doctor.document(doctor.Report("1.0", MIXED)).blocks
+    assert todo_heading == Paragraph.of(Strong("To do"))
+    by = {f.topic: f for f in MIXED}
+    assert tiers == [
+        Paragraph.of(Strong("Needs a look"), Plain(" (2)")),
+        Bullets((by["c"].item(), by["f"].item())),
+        Paragraph.of(Strong("Could not find out"), Plain(" (1)")),
+        Bullets((by["e"].item(),)),
+        # Two of a tier keep the order the queries gave them: a before d.
+        Paragraph.of(Strong("Worth knowing"), Plain(" (2)")),
+        Bullets((by["a"].item(), by["d"].item())),
+        Paragraph.of(Strong("Looks right"), Plain(" (1)")),
+        Bullets((by["b"].item(),)),
+    ]
+
+
+def test_every_remedy_is_in_one_to_do_list_most_pressing_first():
+    report = doctor.Report("1.0", MIXED)
+    assert [f.topic for f in report.todo()] == ["c", "d"]
+    _title, _heading, todo, *_ = doctor.document(report).blocks
+    assert todo == Bullets(
+        (
+            (Paragraph.of(Strong("c"), Plain(": fix c")),),
+            (Paragraph.of(Strong("d"), Plain(": check d")),),
+        )
+    )
+    # --todo is that list alone, under the title.
+    assert doctor.todo_document(report).blocks == (
+        Paragraph.of(Strong("scut doctor"), Plain(" (scut 1.0): what to do on this machine")),
+        todo,
+    )
+
+
+def test_with_nothing_to_do_the_report_says_so_and_has_no_to_do_list():
+    report = doctor.Report("1.0", [Finding("b", "2", Verdict.OK)])
+    assert Paragraph.of(Strong("To do")) not in doctor.document(report).blocks
+    assert doctor.todo_document(report).blocks == (
+        Paragraph.of(Strong("scut doctor"), Plain(" (scut 1.0): nothing to do on this machine")),
+    )
+
+
+def test_todo_json_lists_only_the_findings_with_a_remedy(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "examine", lambda **_: doctor.Report("1.0", MIXED))
+    assert cli.main(["doctor", "--todo", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [(f["topic"], f["remedy"]) for f in out["todo"]] == [("c", "fix c"), ("d", "check d")]
+
+
+def test_a_finding_is_a_list_item_with_its_note_after_it():
+    head = Paragraph.of(Badge("warn", Tone.WARNING), Plain(" "), Strong("x"), Plain(": y"))
+    # The remedy is the to-do list's, not the item's.
+    assert Finding("x", "y", Verdict.WARN, "because", "do this").item() == (
+        head,
+        Paragraph.of(Plain("because")),
+    )
+    assert Finding("x", "y", Verdict.WARN).item() == (head,)
+
+
+def test_what_slurm_does_at_the_time_limit_comes_from_the_same_config(monkeypatch, capsys):
+    calls = _fake(monkeypatch)
+    report = _report(capsys)
+    assert _finding(report, "KillWait")["value"] == "120 s"
+    assert _finding(report, "ProctrackType")["verdict"] == "ok"
+    assert _finding(report, "OverTimeLimit")["value"] == "0 min"
+    assert _finding(report, "UnkillableStepTimeout")["value"] == "60 sec"
+    assert _finding(report, "JobRequeue")["value"] == "1"
+    preemption = _finding(report, "preemption")
+    assert (preemption["value"], preemption["verdict"]) == ("(null), mode OFF", "ok")
+    assert sum(c[:3] == ["scontrol", "show", "config"] for c in calls) == 1
+
+
+def test_kill_wait_gives_the_shortest_sensible_time_limit(monkeypatch, capsys):
+    _fake(monkeypatch)
+    # DelftBlue's 120 s is a fifth of 10 min.
+    assert _finding(_report(capsys), "shortest time limit")["value"] == "10 min"
+
+
+@pytest.mark.parametrize(
+    ("kill_wait", "minutes"),
+    # Slurm's default 30 s is a fifth of 2.5 min, and limits are whole minutes.
+    [(30, 3), (120, 10), (0, 1), (1, 1)],
+)
+def test_the_shortest_time_limit_is_whole_minutes(kill_wait, minutes):
+    assert shortest_time_limit(kill_wait) == minutes
+
+
+def test_the_doctor_takes_no_campaign():
+    with pytest.raises(SystemExit):
+        cli.main(["doctor", "experiments/latest/tasks.json"])
+
+
+@pytest.mark.parametrize(
+    ("line", "topic", "verdict"),
+    [
+        ("ProctrackType = proctrack/pgid", "ProctrackType", "warn"),
+        ("ProctrackType = proctrack/linuxproc", "ProctrackType", "info"),
+        ("PreemptType = preempt/qos\nPreemptMode = REQUEUE", "preemption", "info"),
+    ],
+)
+def test_end_of_job_settings_scut_was_not_built_for(monkeypatch, capsys, line, topic, verdict):
+    _fake(monkeypatch, {**ANSWERS, ("scontrol", "show", "config"): f"{line}\n"})
+    report = _report(capsys)
+    assert _finding(report, topic)["verdict"] == verdict
+    assert _finding(report, "KillWait")["verdict"] == "unknown"
+
+
+def test_config_durations():
+    assert [config_seconds(v) for v in ("120 sec", "2 min", "UNLIMITED", "")] == [
+        120,
+        120,
+        None,
+        None,
+    ]

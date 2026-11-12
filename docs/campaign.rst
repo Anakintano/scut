@@ -12,7 +12,8 @@ previous one wrote; none of them leaves anything running on the login node.
 
    scut doctor
 
-Read every ``warn`` and ``unknown`` line before going on. The usual ones: the
+Read every ``warn`` and ``unknown`` finding before going on; where there is
+something to do about one, its "To do:" line says what. The usual ones: the
 wrapper's python3 is below 3.9 (load a module, :doc:`install`), or the quota
 was guessed from the first QOS (name yours with ``[slurm] qos``).
 

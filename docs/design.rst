@@ -312,9 +312,10 @@ pinned by a test in ``tests/test_invariants.py``:
    With one file per fact, it costs one run's record, and the rest of the campaign
    survives it. The test pins the most visible case: a rerun never overwrites a previous
    one.
-4. **A killed run keeps its data.** The event file is line-buffered and flushed per event,
-   and the wrapper forwards ``SIGTERM``/``SIGXCPU`` to your program rather than dying and
-   leaving it orphaned — because the runs you most want to inspect are the ones that hit the
+4. **A killed run keeps its data.** The wrapper hands each line of your program's output
+   on as soon as it arrives, the run dir's ``stdout``, ``stderr`` and event file are
+   flushed per line, and the wrapper forwards ``SIGTERM``/``SIGXCPU`` to your program
+   rather than dying and leaving it orphaned — because the runs you most want to inspect are the ones that hit the
    wall clock. Relatedly, **the wrapper never outlives its program**: its read loop used to
    be able to reach a ``select()`` with both pipes already closed, which blocks in
    ``epoll_wait`` for ever. A task that hit it spent its entire allocation doing nothing,
@@ -346,8 +347,11 @@ Notes for the curious
   says which kind of machine scut takes this one for, and marks what it refuses here.
 - ``scut doctor`` **says what scut takes this machine for**: the host kind, the ``python3``
   the wrapper would run under, where ``wrap.py`` lives, the submit quota and the QOS it was
-  read from, ``MaxArraySize``, the partitions and their node features, your associations,
-  whether ``sacct`` answers. It only asks; nothing is submitted or written. On a new
+  read from, ``MaxArraySize``, what Slurm does at the time limit (``KillWait`` and the
+  like), the partitions and their node features, your associations, whether ``sacct``
+  answers. It only asks; nothing is submitted or written. The report opens with what to do
+  (every finding's remedy in one list, alone with ``--todo``), then the findings grouped by
+  verdict, warnings first, so the part to act on is never below a screen of facts. On a new
   cluster, run it first, and paste its output (``--json`` for a machine) when asking for help.
 - **Slurm-only, on purpose.** The ``sacctmgr`` / ``sacct`` / ``submitit`` specifics are not hidden
   behind an abstraction — a scheduler abstraction over one scheduler is a liability.

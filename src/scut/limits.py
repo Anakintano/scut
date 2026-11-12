@@ -73,11 +73,12 @@ def parse_default_account(text: str) -> str | None:
     return _fields(first, 1)[0] or None
 
 
-#: The cluster's configuration; scut reads only the two limits on array size.
+#: The cluster's configuration: its limits on array size, and (for `scut doctor`)
+#: what it does at a job's time limit.
 CONFIG_QUERY = ["scontrol", "show", "config"]
 
 
-def _config_value(text: str, name: str) -> str | None:
+def config_value(text: str, name: str) -> str | None:
     """The value of `name` in `CONFIG_QUERY`'s ``Key = value`` lines."""
     for line in text.splitlines():
         key, _, value = line.partition("=")
@@ -89,14 +90,14 @@ def _config_value(text: str, name: str) -> str | None:
 def parse_max_array_size(text: str) -> int | None:
     """``MaxArraySize``: an array may have at most this many tasks, since its
     indices run 0..MaxArraySize-1.  Slurm's default is 1001."""
-    value = _config_value(text, "MaxArraySize")
+    value = config_value(text, "MaxArraySize")
     return _count(value) if value is not None else None
 
 
 def parse_max_array_tasks(text: str) -> int | None:
     """``SchedulerParameters=max_array_tasks=N``: a site's lower limit on the
     tasks in one array, below ``MaxArraySize``; None where it is not set."""
-    params = _config_value(text, "SchedulerParameters") or ""
+    params = config_value(text, "SchedulerParameters") or ""
     for param in params.split(","):
         name, _, value = param.partition("=")
         if name.strip() == "max_array_tasks":
@@ -464,7 +465,8 @@ def warnings(limits: Limits, account: str | None, time_limit_minutes: int | None
             f"{who} runs {n} task{'s' if n != 1 else ''} at a time "
             f"(MaxJobs {limits.running.shown} from {limits.running.level}): a large "
             f"campaign will take a long time. If this is a default or guest account, "
-            f"request a project or research account and set [slurm] account to it"
+            f"request a project or research account and set [slurm] account to it "
+            f"in this campaign's sweep.toml"
         )
     if (
         limits.wall.value is not None

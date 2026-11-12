@@ -212,9 +212,10 @@ def harness_advice() -> str | None:
     reading that directory, or when this was said before."""
     if os.environ.get("CLAUDECODE") != "1":
         return None
-    from scut import alerts, notify
+    from scut import alerts
+    from scut.alerts import settings
 
-    config_dir = notify.config_path().parent
+    config_dir = settings.config_path().parent
     if _denies_reading(claude_dir() / "settings.json", config_dir):
         return None
     if not alerts.first_time("harness-settings"):

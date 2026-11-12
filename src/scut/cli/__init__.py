@@ -15,7 +15,7 @@ Verbs, in the order a campaign uses them::
     scut schedule list                           # what is scheduled, and how it went
     scut alerts                                  # what happened while nobody watched
     scut agent-help                              # the operating manual for agents
-    scut doctor                                  # what scut infers about this machine
+    scut doctor [--todo]                         # what scut infers about this machine
 
 ``plan``/``submit``/``status``/``nodes``/``collect`` default to
 ``<experiment_root>/latest/tasks.json`` when given no path, because that is the
@@ -530,17 +530,17 @@ def cmd_alerts_ack(args: argparse.Namespace) -> int:
 
 
 def cmd_alerts_test(args: argparse.Namespace) -> int:
-    from scut import notify
+    from scut.alerts import delivery, settings
 
-    cfg = notify.load()
-    if cfg is None or not any(True for _ in notify.channels(cfg)):
+    cfg = settings.load()
+    if cfg is None or not any(True for _ in settings.channels(cfg)):
         raise Refusal(
-            f"no push channels: {notify.config_path()} does not exist or sets up none",
+            f"no push channels: {settings.config_path()} does not exist or sets up none",
             "write it as the Alerts page of scut's docs (docs/user/alerts.rst) shows; without it, "
             "alerts are only shown by the banner",
         )
-    results = notify.try_all(cfg)
-    advice = notify.advice(cfg)
+    results = delivery.try_all(cfg)
+    advice = settings.advice(cfg)
     if args.json:
         print(json.dumps({"channels": results, "advice": advice}, indent=2))
     else:
@@ -648,9 +648,11 @@ def cmd_replay(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    """No campaign argument: the doctor is about the machine, and is run before
+    there is any campaign on it."""
     from scut import doctor
 
-    return doctor.main(json_out=args.json)
+    return doctor.main(json_out=args.json, todo=args.todo)
 
 
 def _here() -> str:
@@ -947,6 +949,9 @@ def _add_doctor_parser(sub: Subcommands) -> None:
     d = sub.add_parser(
         "doctor",
         help="what scut infers about this machine (read-only; paste it when asking for help)",
+    )
+    d.add_argument(
+        "--todo", action="store_true", help="only what to do: every finding's remedy, in one list"
     )
     d.add_argument("--json", action="store_true")
     d.set_defaults(func=cmd_doctor)

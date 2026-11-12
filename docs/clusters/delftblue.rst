@@ -83,6 +83,45 @@ Maximum wall time
    config``; Konstantin, 2026-11-07): scut's default of 1000 tasks per array
    fits.
 
+End of a job
+============
+
+What Slurm does at a job's time limit (:doc:`../slurm`, "At the time limit"),
+from ``scontrol show config`` (Konstantin, 2026-11-09); ``scut doctor``
+reports the same settings, on this cluster or any other:
+
+- ``KillWait`` 120 s: from ``SIGTERM`` at the limit to ``SIGKILL``, Slurm's
+  default being 30 s :footcite:p:`slurm-conf`;
+- ``OverTimeLimit`` 0: no minutes past ``--time``;
+- ``ProctrackType`` ``proctrack/cgroup``: a step's processes are tracked by
+  cgroup, so none escapes the kill;
+- ``JobRequeue`` 1, but ``PreemptType`` unset and ``PreemptMode`` ``OFF``: no
+  job is preempted.
+
+Which processes get which signal, from a probe job of bash processes that
+trap and log every signal: the one srun started, a child of it in its process
+group, and one in a session of its own (Konstantin, 2026-11-10, two jobs, one
+with each kind of ``--signal``):
+
+- **At the time limit, only the process srun started gets** ``SIGTERM``,
+  twice, and a ``SIGCONT``. The other two got nothing, and ran on until
+  ``SIGKILL``: the step ended ``KillWait`` after the limit.
+- With ``--signal=USR2@60``, the process srun started got a ``SIGCONT`` in
+  the minute before the warning time, and no ``SIGUSR2``, although it did not
+  ignore it; the other two got nothing. In #59, submitit's Python, in that
+  process's place, did catch ``SIGUSR2``: why the two differ is not known.
+- With ``--signal=B:USR2@60``, the batch shell got ``SIGUSR2``, and no process
+  of the step got anything.
+- With scut passing that ``SIGTERM`` on to its wrapper (#68), the run is told
+  and writes its ``outcome.json``, with ``signal`` 15, within seconds, well
+  inside ``KillWait``: so for a ``SIGTERM`` sent to the process srun started,
+  and for ``scancel`` (Konstantin, 2026-11-11, #68's rehearsal). sacct says
+  ``FAILED`` for the first, since the run exits nonzero, and ``CANCELLED`` for
+  the second.
+- The processes of a step start with ``SIGPIPE`` ignored. Programs started by
+  scut's wrapper get it back at its default, which Python's ``subprocess``
+  restores.
+
 Software
 ========
 
@@ -136,3 +175,7 @@ Scheduler
 
 Accounting tools
    ``sacct``.
+
+.. rubric:: Sources
+
+.. footbibliography::
