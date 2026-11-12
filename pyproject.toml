@@ -89,6 +89,7 @@ ignore = [
 # Run under the compute node's python3, not scut's; see CONTRIBUTING.md.
 "src/scut/wrap.py" = "py39"
 "src/scut/parsers/*.py" = "py39"
+"examples/**/*.py" = "py39"
 
 [tool.mypy]
 python_version = "3.11"

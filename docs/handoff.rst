@@ -147,3 +147,13 @@ and the ``features`` columns of the two ``nodes.tsv`` say on what hardware.
 Campaigns built with a scut older than the ``campaign_dir`` field are not
 re-rooted: ``status`` and ``collect`` look for runs at the paths of the
 machine that built them.
+
+Trying it before a real hand-back
+=================================
+
+`examples/pi-array <https://github.com/k-sidorov/scut/tree/master/examples/pi-array>`__
+in scut's repository is a small campaign for exactly this: 32 tasks, each a
+Monte Carlo estimate of pi from its own seed, run on the cluster and pooled on
+another machine. Its ``analyze.py`` checks that the copied campaign's runs are
+found where it now is, that every seed was collected once, and that the pooled
+estimate is close to pi. Its README has the steps on both sides.
