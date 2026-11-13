@@ -157,6 +157,9 @@ class Report:
     qos: list[limits.Qos] = field(default_factory=list)
     associations: list[limits.Association] = field(default_factory=list)
     account_limits: list[limits.AccountLimits] = field(default_factory=list)
+    #: What each command printed, before parsing (`Machine.transcript`):
+    #: for whoever has to make sense of a cluster scut was not tested on.
+    raw: dict[str, object] = field(default_factory=dict)
 
     def tier(self, verdict: Verdict) -> list[Finding]:
         """The findings with this verdict, in the order the queries gave them."""
@@ -175,6 +178,7 @@ class Report:
             "qos": [asdict(q) for q in self.qos],
             "associations": [asdict(a) for a in self.associations],
             "account_limits": [asdict(a) for a in self.account_limits],
+            "raw": self.raw,
         }
 
 
@@ -186,7 +190,7 @@ def examine(machine: Machine | None = None) -> Report:
     asked = queries()
     findings = [f for q in asked if slurm or not q.needs_slurm for f in q(machine)]
     if not slurm:
-        return Report(__version__, findings)
+        return Report(__version__, findings, raw=machine.transcript())
     # The tables, as Slurm printed them.  The queries have already run these
     # commands, and the machine remembers what they printed, so none runs again.
     user = machine.user
@@ -199,6 +203,7 @@ def examine(machine: Machine | None = None) -> Report:
         account_limits=limits.parse_account_limits(
             machine.run(limits.account_limits_query(user)).text()
         ),
+        raw=machine.transcript(),
     )
 
 
