@@ -408,6 +408,8 @@ def test_a_partition_that_mixes_node_kinds_is_reported_before_a_campaign(monkeyp
 def test_node_kinds_only_for_partitions_you_may_use(monkeypatch, capsys):
     """M3 has 17 partitions, most for one group: listing their kinds of node
     put eleven items in the to-do list of someone who can use two."""
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
     mixed = (
         "a1|comp*|1:00:00|amd\ni1|comp*|1:00:00|intel\na2|gpu|1:00:00|amd\ni2|gpu|1:00:00|intel\n"
     )
@@ -424,6 +426,8 @@ def test_node_kinds_only_for_partitions_you_may_use(monkeypatch, capsys):
 
 
 def test_a_feature_every_kind_has_is_named_once_not_in_each_kind(monkeypatch, capsys):
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
     mixed = "a1|comp*|1:00:00|amd,EPYC9534,r9\ni1|comp*|1:00:00|Xeon-Gold-6338,intel,r9\n"
     _fake(monkeypatch, {**ANSWERS, ("sinfo",): mixed})
     found = _finding(_report(capsys), "node kinds (comp)")

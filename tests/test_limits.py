@@ -176,6 +176,8 @@ def test_partitions_parse_from_scontrol():
 
 
 def test_partitions_parse_who_may_run_there():
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
     text = (
         "PartitionName=fitc AllowGroups=ALL AllowAccounts=co33,jy32 AllowQos=fitcq\n"
         "PartitionName=peach AllowGroups=peach DenyAccounts=x DenyQos=normal\n"
