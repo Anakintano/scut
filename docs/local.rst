@@ -7,6 +7,56 @@ On a machine without Slurm (your own Linux machine, or WSL2: see
 scheduler. On a Slurm login node it is refused: a shared login node is no place
 for them, and a smoke test belongs in the queue (:doc:`campaign`).
 
+Your first local campaign
+=========================
+
+After :doc:`install`, try two small runs on a Linux machine without Slurm.
+This example needs only the system ``python3`` that ``scut doctor`` checks.
+Create a new directory and save the following as ``sweep.toml`` there:
+
+.. code-block:: toml
+
+   experiment_root = "${here}/experiments"
+
+   [input.example]
+   arguments = ["config", "path|${here}/*.toml"]
+
+   [factors]
+   seed = [1, 2]
+
+   [program.example]
+   command = ["python3", "-c", "import sys; print('seed:', sys.argv[1])", "${seed}"]
+
+   [slurm]
+   experiment_name = "local-example"
+   partition = "local"
+
+   [resource_limits]
+   time_limit_minutes = 1
+   cpus = 1
+   mem_per_cpu = 200
+
+The config is its own input; use a directory with no other TOML files so the
+glob matches only this file. The two seed values produce two tasks. The
+``[slurm]`` section is required by the config even for a local run; the
+partition name here is a placeholder and is not used to submit a local job.
+
+From that directory, run:
+
+.. code-block:: bash
+
+   scut doctor
+   scut build sweep.toml -Dhere="$PWD"
+   scut plan
+   scut submit --local --jobs 1
+   scut status
+
+Check that ``plan`` reports two tasks and shows the command you expect before
+submitting. After both have finished, ``status`` reports two done. Each run's
+output and outcome are under ``experiments/latest/experiments/``; see
+:doc:`on-disk` for the layout. A new ``build`` creates a new numbered campaign.
+For a real experiment, replace the input and command and read :doc:`config`.
+
 Now
 ===
 

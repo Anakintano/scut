@@ -14,6 +14,11 @@ into your home directory too:
    scut --version
    scut doctor                                         # what scut makes of this machine
 
+Replace ``<host>/scut`` with the SSH repository address you were given. If you
+already have a full checkout on the Linux machine, you can install from it
+instead: run ``uv tool install .`` from the checkout directory. To work on the
+checkout itself, follow the development setup in the repository README.
+
 Two things differ per cluster: **where uv keeps its files**, which matters
 where the home directory is small, and **which python3 the wrapper runs
 under**. scut starts every task through ``wrap.py`` under a *system* python3
