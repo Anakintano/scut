@@ -20,7 +20,11 @@ Find out
    scut doctor        # the "Partitions" table: node counts and features per partition
 
 A partition listed with more than one feature set (``amd,EPYC9534`` and
-``cascadelake,intel`` on the same partition) is mixed.
+``cascadelake,intel`` on the same partition) is mixed. The doctor also says
+so, as a "node kinds" finding, for each mixed partition your accounts, QOS
+and groups may use (by the partition's ``AllowAccounts``, ``AllowQos``,
+``AllowGroups`` and their ``Deny`` lists); a feature every kind has, such as
+M3's ``r9``, is named once rather than in each kind.
 
 Choose
 ======

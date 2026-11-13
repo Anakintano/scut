@@ -175,6 +175,46 @@ def test_partitions_parse_from_scontrol():
     ]
 
 
+def test_partitions_parse_who_may_run_there():
+    text = (
+        "PartitionName=fitc AllowGroups=ALL AllowAccounts=co33,jy32 AllowQos=fitcq\n"
+        "PartitionName=peach AllowGroups=peach DenyAccounts=x DenyQos=normal\n"
+    )
+    fitc, peach = limits.parse_partitions(text)
+    assert (fitc.allow_accounts, fitc.allow_qos, fitc.allow_groups) == ("co33,jy32", "fitcq", "ALL")
+    assert (peach.allow_groups, peach.deny_accounts, peach.deny_qos) == ("peach", "x", "normal")
+
+
+def _assoc(account: str, qos: str) -> limits.Association:
+    return limits.Association(account, qos, "")
+
+
+@pytest.mark.parametrize(
+    ("partition", "admitted"),
+    [
+        (Partition("p", "", "", False), True),
+        # An allowed account, and one of its QOS allowed.
+        (Partition("p", "", "", False, allow_accounts="co33", allow_qos="fitcq"), True),
+        # The account is allowed, but none of its QOS is (jy32 has no fitcq).
+        (Partition("p", "", "", False, allow_accounts="jy32", allow_qos="fitcq"), False),
+        (Partition("p", "", "", False, allow_accounts="other"), False),
+        (Partition("p", "", "", False, deny_accounts="co33,jy32"), False),
+        (Partition("p", "", "", False, deny_qos="normal,fitcq,shortq"), False),
+        (Partition("p", "", "", False, allow_groups="genomics"), False),
+        (Partition("p", "", "", False, allow_groups="genomics,staff"), True),
+    ],
+)
+def test_a_partition_admits_whom_its_allow_and_deny_lists_say(partition, admitted):
+    mine = [_assoc("co33", "fitcq,normal"), _assoc("jy32", "normal,shortq")]
+    assert partition.admits(mine, {"staff"}) is admitted
+
+
+def test_a_partition_admits_when_there_is_nothing_to_judge_by():
+    closed = Partition("p", "", "", False, allow_accounts="other", allow_groups="g")
+    # No associations and no groups known: not hidden on a guess.
+    assert closed.admits([], set())
+
+
 @pytest.mark.parametrize(
     ("text", "minutes"),
     [
