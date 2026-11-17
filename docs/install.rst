@@ -9,13 +9,12 @@ into your home directory too:
 
 .. code-block:: bash
 
-   curl -LsSf https://astral.sh/uv/install.sh | sh     # once; puts uv in ~/.local/bin
-   uv tool install git+ssh://<host>/scut               # scut, in its own environment
+   curl -LsSf https://astral.sh/uv/install.sh | sh         # once; puts uv in ~/.local/bin
+   uv tool install git+ssh://git@github.com/k-sidorov/scut # scut, in its own environment
    scut --version
-   scut doctor                                         # what scut makes of this machine
+   scut doctor                                             # what scut makes of this machine
 
-Replace ``<host>/scut`` with the SSH repository address you were given. If you
-already have a full checkout on the Linux machine, you can install from it
+If you already have a full checkout on the Linux machine, you can install from it
 instead: run ``uv tool install .`` from the checkout directory. To work on the
 checkout itself, follow the development setup in the repository README.
 
