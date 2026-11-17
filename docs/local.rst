@@ -27,15 +27,6 @@ Create a new directory and save the following as ``sweep.toml`` there:
    [program.example]
    command = ["python3", "-c", "import sys; print('seed:', sys.argv[1])", "${seed}"]
 
-   [slurm]
-   experiment_name = "local-example"
-   partition = "local"
-
-   [resource_limits]
-   time_limit_minutes = 1
-   cpus = 1
-   mem_per_cpu = 200
-
 **Why the example has an input.** scut builds every task from an *input* (the
 thing an experiment is run on: an instance file, a dataset) crossed with the
 *factors* (the settings you compare). An ``[input.*]`` table is required, because
@@ -46,9 +37,11 @@ input and the two seed values give two tasks. The program ignores it: the comman
 mentions no ``${input}``, so scut appends the input's kind and path to the
 arguments, and ``python3 -c`` simply does not read them. Use a directory with no
 other TOML files, or the glob matches those too and you get more tasks. In a real
-experiment the glob names your instance files (:doc:`config`). The
-``[slurm]`` section is required by the config even for a local run; the
-partition name here is a placeholder and is not used to submit a local job.
+experiment the glob names your instance files (:doc:`config`).
+
+There is no ``[slurm]`` or ``[resource_limits]``: a campaign that only runs
+locally needs neither. To submit it to Slurm later, add them and build again
+(:doc:`config`).
 
 From that directory, run:
 

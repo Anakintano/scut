@@ -36,6 +36,12 @@ the wrapper, job arrays, or ``sbatch``:
    cpus = 1
    mem_per_cpu = 8000
 
+- ``[slurm]`` and ``[resource_limits]`` are optional for a campaign that only runs locally
+  (:doc:`local`). Anything submitted to Slurm needs ``experiment_name`` and ``partition`` in
+  the first and all three keys of the second. On a machine with Slurm, ``scut build`` refuses
+  a config that lacks them; a campaign built elsewhere is refused at ``scut submit`` instead,
+  and the fix is to add them and build again.
+
 - ``${name}`` is filled from ``-Dname=value`` at build time. Anything left unfilled is
   **asked for** when ``build`` runs in a terminal, one variable at a time, with tab-completion
   for paths (see below).
