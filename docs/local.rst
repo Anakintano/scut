@@ -36,8 +36,17 @@ Create a new directory and save the following as ``sweep.toml`` there:
    cpus = 1
    mem_per_cpu = 200
 
-The config is its own input; use a directory with no other TOML files so the
-glob matches only this file. The two seed values produce two tasks. The
+**Why the example has an input.** scut builds every task from an *input* (the
+thing an experiment is run on: an instance file, a dataset) crossed with the
+*factors* (the settings you compare). An ``[input.*]`` table is required, because
+the tasks of one input are kept together (see :doc:`design`). This program has
+nothing to run on, so its input is a stand-in. The glob ``${here}/*.toml`` matches
+one file that is certain to exist, ``sweep.toml`` itself, so there is exactly one
+input and the two seed values give two tasks. The program ignores it: the command
+mentions no ``${input}``, so scut appends the input's kind and path to the
+arguments, and ``python3 -c`` simply does not read them. Use a directory with no
+other TOML files, or the glob matches those too and you get more tasks. In a real
+experiment the glob names your instance files (:doc:`config`). The
 ``[slurm]`` section is required by the config even for a local run; the
 partition name here is a placeholder and is not used to submit a local job.
 
