@@ -1,7 +1,10 @@
 """`scut doctor`: one read-only report, which degrades to "unknown" and never crashes.
 
 Slurm's answers are faked here, as in test_submit.py.  The outputs below are
-shaped like DelftBlue's, not copied from it.
+shaped like DelftBlue's, not copied from it.  A ``doctor.json`` from a real
+cluster keeps every command's raw output (``raw``), and
+``Machine.replaying(report["raw"])`` runs the doctor on it again: the way to
+turn a user's report into a test of their cluster.
 """
 
 from __future__ import annotations
@@ -612,3 +615,45 @@ def test_config_durations():
         None,
         None,
     ]
+
+
+def test_json_has_each_commands_raw_output(monkeypatch, capsys):
+    """For a cluster nobody here can log in to, the report is the test data."""
+    _fake(monkeypatch)
+    raw = _report(capsys)["raw"]
+    assert raw["user"]
+    by_command = {tuple(c["argv"][:3]): c for c in raw["commands"]}
+    config = by_command[("scontrol", "show", "config")]
+    assert config == {"argv": limits.CONFIG_QUERY, "outcome": "answer", "stdout": CONFIG}
+
+
+def test_a_failure_and_a_timeout_are_recorded_as_such(monkeypatch, capsys):
+    _fake(monkeypatch, fail=("sinfo",), hang=("sacct",))
+    commands = _report(capsys)["raw"]["commands"]
+    (sinfo,) = [c for c in commands if c["argv"][0] == "sinfo"]
+    (sacct,) = [c for c in commands if c["argv"][0] == "sacct"]
+    assert sinfo["outcome"] == "failure"
+    assert sinfo["return_code"] == 1
+    assert sinfo["message"] == "Unable to contact controller\n"
+    assert sacct == {"argv": sacct["argv"], "outcome": "timeout", "seconds": 20}
+
+
+def test_a_recorded_report_replays_to_the_same_findings(monkeypatch, capsys):
+    """Machine.replaying runs nothing: the recorded outputs answer instead."""
+    _fake(monkeypatch, fail=("sinfo",))
+    first = _report(capsys)
+
+    def nothing_runs(argv, **kwargs):
+        if argv[1:2] == ["-c"]:  # the wrapper's python: not a Slurm command
+            return subprocess.CompletedProcess(argv, 0, "3 11 4\n", "")
+        pytest.fail(f"ran {argv}")
+
+    monkeypatch.setattr("subprocess.run", nothing_runs)
+    again = doctor.examine(Machine.replaying(first["raw"])).to_json()
+    assert again["findings"] == first["findings"]
+    assert again["qos"] == first["qos"]
+
+
+def test_a_command_missing_from_a_recording_fails_without_running():
+    machine = Machine.replaying({"user": "jdekker", "commands": []})
+    assert machine.run(["sinfo", "-h"]) == Failure("sinfo", "not in the recorded output", None)
