@@ -20,7 +20,11 @@ Find out
    scut doctor        # the "Partitions" table: node counts and features per partition
 
 A partition listed with more than one feature set (``amd,EPYC9534`` and
-``cascadelake,intel`` on the same partition) is mixed.
+``cascadelake,intel`` on the same partition) is mixed. The doctor also says
+so, as a "node kinds" finding, for each mixed partition your accounts, QOS
+and groups may use (by the partition's ``AllowAccounts``, ``AllowQos``,
+``AllowGroups`` and their ``Deny`` lists); a feature every kind has, such as
+M3's ``r9``, is named once rather than in each kind.
 
 Choose
 ======
@@ -54,12 +58,13 @@ Choose
    .. tab-item:: Monash M3
       :sync: m3
 
-      M3 has Intel and AMD nodes, and node features name CPU vendor and model
-      (e.g. ``amd,EPYC9534,r9``), which ``--constraint`` selects. The
-      documentation does not say whether ``comp`` itself mixes them: ``scut
-      doctor`` says so before a campaign ("node kinds (comp)"), and the
-      ``features`` column of ``scut nodes`` after one; pin a type with
-      ``constraint`` if they differ.
+      M3's partitions mix Intel and AMD nodes, ``comp`` and FIT's ``fitc``
+      included, and node features name CPU vendor and model (e.g.
+      ``amd,EPYC9534,r9``), which ``--constraint`` selects. Pin one type:
+      ``constraint = "Xeon-Gold-6338"`` on ``fitc``, for example
+      (:doc:`clusters/m3`). ``scut doctor`` lists a partition's kinds of node
+      before a campaign ("node kinds"), and the ``features`` column of ``scut
+      nodes`` shows what each run had after one.
 
 ``scut nodes`` reads each node's features at report time, with one ``sinfo``
 call. Run it on the cluster soon after the campaign, while the nodes are

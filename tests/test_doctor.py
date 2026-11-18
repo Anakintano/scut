@@ -1,7 +1,10 @@
 """`scut doctor`: one read-only report, which degrades to "unknown" and never crashes.
 
 Slurm's answers are faked here, as in test_submit.py.  The outputs below are
-shaped like DelftBlue's, not copied from it.
+shaped like DelftBlue's, not copied from it.  A ``doctor.json`` from a real
+cluster keeps every command's raw output (``raw``), and
+``Machine.replaying(report["raw"])`` runs the doctor on it again: the way to
+turn a user's report into a test of their cluster.
 """
 
 from __future__ import annotations
@@ -12,11 +15,11 @@ from datetime import timedelta
 
 import pytest
 
-from scut import cli, doctor, host, limits
+from scut import cli, doctor, host, limits, tasks
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
-from scut.doctor.queries import config_seconds, parse_nodes, shortest_time_limit
+from scut.doctor.queries import WrapperQuery, config_seconds, parse_nodes, shortest_time_limit
 from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
 
@@ -405,6 +408,46 @@ def test_a_partition_that_mixes_node_kinds_is_reported_before_a_campaign(monkeyp
     assert not any(f["topic"] == "node kinds (short)" for f in report["findings"])
 
 
+def test_node_kinds_only_for_partitions_you_may_use(monkeypatch, capsys):
+    """M3 has 17 partitions, most for one group: listing their kinds of node
+    put eleven items in the to-do list of someone who can use two."""
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
+    mixed = (
+        "a1|comp*|1:00:00|amd\ni1|comp*|1:00:00|intel\na2|gpu|1:00:00|amd\ni2|gpu|1:00:00|intel\n"
+    )
+    partitions = (
+        "PartitionName=comp AllowAccounts=ALL\nPartitionName=gpu AllowAccounts=gpu-owners\n"
+    )
+    _fake(
+        monkeypatch,
+        {**ANSWERS, ("sinfo",): mixed, ("scontrol", "show", "partition"): partitions},
+    )
+    topics = [f["topic"] for f in _report(capsys)["findings"]]
+    assert "node kinds (comp)" in topics
+    assert "node kinds (gpu)" not in topics
+
+
+def test_a_feature_every_kind_has_is_named_once_not_in_each_kind(monkeypatch, capsys):
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
+    mixed = "a1|comp*|1:00:00|amd,EPYC9534,r9\ni1|comp*|1:00:00|Xeon-Gold-6338,intel,r9\n"
+    _fake(monkeypatch, {**ANSWERS, ("sinfo",): mixed})
+    found = _finding(_report(capsys), "node kinds (comp)")
+    assert found["value"] == "2 feature sets: amd,EPYC9534; Xeon-Gold-6338,intel"
+    assert found["note"].endswith("every kind also has r9")
+
+
+def test_wrap_py_is_shown_where_it_was_installed_not_where_a_link_leads(tmp_path, monkeypatch):
+    """On M3, /projects/<id> is a link to /fs04/<id>; people know the first."""
+    real = tmp_path / "fs04" / "scut"
+    real.mkdir(parents=True)
+    (tmp_path / "projects").symlink_to(tmp_path / "fs04")
+    monkeypatch.setattr(tasks, "__file__", str(tmp_path / "projects" / "scut" / "tasks.py"))
+    found = WrapperQuery()._wrap_py()
+    assert found.value == str(tmp_path / "projects" / "scut" / "wrap.py")
+
+
 def test_a_failing_sinfo_is_unknown_in_the_doctor_too(monkeypatch, capsys):
     _fake(monkeypatch, fail=("sinfo",))
     found = _finding(_report(capsys), "partitions")
@@ -572,3 +615,45 @@ def test_config_durations():
         None,
         None,
     ]
+
+
+def test_json_has_each_commands_raw_output(monkeypatch, capsys):
+    """For a cluster nobody here can log in to, the report is the test data."""
+    _fake(monkeypatch)
+    raw = _report(capsys)["raw"]
+    assert raw["user"]
+    by_command = {tuple(c["argv"][:3]): c for c in raw["commands"]}
+    config = by_command[("scontrol", "show", "config")]
+    assert config == {"argv": limits.CONFIG_QUERY, "outcome": "answer", "stdout": CONFIG}
+
+
+def test_a_failure_and_a_timeout_are_recorded_as_such(monkeypatch, capsys):
+    _fake(monkeypatch, fail=("sinfo",), hang=("sacct",))
+    commands = _report(capsys)["raw"]["commands"]
+    (sinfo,) = [c for c in commands if c["argv"][0] == "sinfo"]
+    (sacct,) = [c for c in commands if c["argv"][0] == "sacct"]
+    assert sinfo["outcome"] == "failure"
+    assert sinfo["return_code"] == 1
+    assert sinfo["message"] == "Unable to contact controller\n"
+    assert sacct == {"argv": sacct["argv"], "outcome": "timeout", "seconds": 20}
+
+
+def test_a_recorded_report_replays_to_the_same_findings(monkeypatch, capsys):
+    """Machine.replaying runs nothing: the recorded outputs answer instead."""
+    _fake(monkeypatch, fail=("sinfo",))
+    first = _report(capsys)
+
+    def nothing_runs(argv, **kwargs):
+        if argv[1:2] == ["-c"]:  # the wrapper's python: not a Slurm command
+            return subprocess.CompletedProcess(argv, 0, "3 11 4\n", "")
+        pytest.fail(f"ran {argv}")
+
+    monkeypatch.setattr("subprocess.run", nothing_runs)
+    again = doctor.examine(Machine.replaying(first["raw"])).to_json()
+    assert again["findings"] == first["findings"]
+    assert again["qos"] == first["qos"]
+
+
+def test_a_command_missing_from_a_recording_fails_without_running():
+    machine = Machine.replaying({"user": "jdekker", "commands": []})
+    assert machine.run(["sinfo", "-h"]) == Failure("sinfo", "not in the recorded output", None)

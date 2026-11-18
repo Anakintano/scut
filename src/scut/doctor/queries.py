@@ -190,9 +190,12 @@ class WrapperQuery(Query):
         )
 
     def _wrap_py(self) -> Finding:
-        wrap = Path(tasks.__file__).with_name("wrap.py").resolve()
+        # Shown as installed, not resolved: on M3, /projects/<id> is a link to
+        # /fs04/<id>, and the path people know (and set UV_TOOL_DIR to) is the
+        # first.  Resolved only to tell whether it is under $HOME.
+        wrap = Path(tasks.__file__).with_name("wrap.py").absolute()
         try:
-            in_home = wrap.is_relative_to(Path.home().resolve())
+            in_home = wrap.resolve().is_relative_to(Path.home().resolve())
         except (OSError, RuntimeError):  # no home directory to resolve
             in_home = False
         if in_home:
@@ -533,23 +536,39 @@ class PartitionsQuery(Query):
                 )
             ]
         nodes = parse_nodes(out.stdout)
+        closed = self._closed(machine)
         found = []
         # dict.fromkeys: distinct, in the order sinfo listed them.
         for name in dict.fromkeys(n.partition for n in nodes):
             kinds = list(dict.fromkeys(n.features for n in nodes if n.partition == name))
-            if len(kinds) > 1:
+            if len(kinds) > 1 and name not in closed:
                 found.append(self._mixed(name, kinds))
         return found
 
     @staticmethod
+    def _closed(machine: Machine) -> set[str]:
+        """The partitions Slurm would not run the user's jobs in (Monash M3
+        has 17, most of them for one group).  Only those it says so about:
+        one ``scontrol`` did not describe is kept."""
+        partitions = limits.parse_partitions(machine.run(limits.partition_query(None)).text())
+        associations = limits.parse_associations(
+            machine.run(limits.assoc_query(machine.user)).text()
+        )
+        return {p.name for p in partitions if not p.admits(associations, set(machine.groups))}
+
+    @staticmethod
     def _mixed(partition: str, kinds: list[tuple[str, ...]]) -> Finding:
-        shown = "; ".join(",".join(k) or "(none)" for k in kinds)
+        # A feature every node has (M3's "r9") tells no kind apart, and only
+        # makes the kinds longer to read.
+        common = set(kinds[0]).intersection(*kinds[1:])
+        shown = "; ".join(",".join(f for f in k if f not in common) or "(none)" for k in kinds)
+        also = f"; every kind also has {', '.join(sorted(common))}" if common else ""
         return Finding(
             f"node kinds ({partition})",
             f"{len(kinds)} feature sets: {shown}",
             Verdict.INFO,
             "a campaign in this partition may run on more than one kind of node; "
-            "`scut nodes` records which each run had",
+            f"`scut nodes` records which each run had{also}",
             "if you compare timings in this partition, set [slurm] constraint to a "
             "feature of one kind",
         )

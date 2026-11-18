@@ -58,7 +58,9 @@ login-node rules, mail).
    `GitHub <https://github.com/k-sidorov/scut/issues/new>`__ titled
    "Cluster: <name>", with ``doctor.json`` attached and a link to the
    cluster's user documentation. ``doctor.json`` names your user and account
-   and lists the cluster's partitions and QOS. If any of that may not be
+   and lists the cluster's partitions and QOS, and under ``raw`` it keeps
+   what each Slurm command printed, unparsed: that is what lets scut be
+   tested against your cluster's real output. If any of that may not be
    shared, remove it first, or send the file privately.
 
 #. **Or write the page yourself**, in a pull request:

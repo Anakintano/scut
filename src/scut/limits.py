@@ -191,6 +191,42 @@ class Partition:
     #: ``MaxTime``: caps every job's wall time; ``""`` for ``UNLIMITED``.
     max_time: str
     default: bool
+    #: Who may run here, as Slurm prints it: comma-separated names, ``ALL``
+    #: for anyone; a ``Deny*`` list is empty when none is set.
+    allow_accounts: str = "ALL"
+    deny_accounts: str = ""
+    allow_qos: str = "ALL"
+    deny_qos: str = ""
+    allow_groups: str = "ALL"
+
+    def admits(self, associations: list[Association], groups: set[str]) -> bool:
+        """Whether Slurm would run the user's jobs here: they are in an allowed
+        group, and have an account the partition allows with a QOS it allows.
+
+        Sites limit partitions this way to their owners (M3 has 17, most of
+        them for one group), and a report about partitions nobody may use is
+        noise.  Without associations to go by, it says yes: better a finding
+        too many than one hidden on a guess.
+        """
+        # No groups (they could not be looked up) is not a reason to say no.
+        if groups and not _admitted(groups, self.allow_groups, ""):
+            return False
+        if not associations:
+            return True
+        for a in associations:
+            if not _admitted({a.account}, self.allow_accounts, self.deny_accounts):
+                continue
+            qos = {q for q in a.qos.split(",") if q} | ({a.default_qos} - {""})
+            if not qos or _admitted(qos, self.allow_qos, self.deny_qos):
+                return True
+        return False
+
+
+def _admitted(names: set[str], allow: str, deny: str) -> bool:
+    """Whether any of `names` is in `allow` (``ALL``, or empty, for anyone)
+    and not in `deny`."""
+    allowed = names if allow in ("", "ALL") else names & set(allow.split(","))
+    return bool(allowed - set(deny.split(",")))
 
 
 def parse_qos(text: str) -> list[Qos]:
@@ -226,6 +262,11 @@ def parse_partitions(text: str) -> list[Partition]:
             qos=unset(p.get("QoS", "")),
             max_time=unset(p.get("MaxTime", "")),
             default=p.get("Default") == "YES",
+            allow_accounts=p.get("AllowAccounts", "ALL"),
+            deny_accounts=p.get("DenyAccounts", ""),
+            allow_qos=p.get("AllowQos", "ALL"),
+            deny_qos=p.get("DenyQos", ""),
+            allow_groups=p.get("AllowGroups", "ALL"),
         )
         for p in found
     ]
