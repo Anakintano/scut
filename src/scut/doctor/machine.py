@@ -14,6 +14,8 @@ Remembering it here makes that hold whichever queries ask, in whatever order.
 from __future__ import annotations
 
 import getpass
+import grp
+import os
 import subprocess
 from dataclasses import dataclass, field
 
@@ -87,12 +89,25 @@ def run(argv: list[str], timeout: int = TIMEOUT) -> Outcome:
     return Answer(r.stdout)
 
 
+def user_groups() -> frozenset[str]:
+    """This process's groups, by name; one without a name is left out."""
+    names = set()
+    for gid in os.getgroups():
+        try:
+            names.add(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            continue
+    return frozenset(names)
+
+
 @dataclass(frozen=True)
 class Machine:
     """This machine, as the queries see it: who is asking, and its commands' answers."""
 
     #: The user the Slurm accounts are looked up for.
     user: str = field(default_factory=getpass.getuser)
+    #: The user's Unix groups, which a partition's ``AllowGroups`` names.
+    groups: frozenset[str] = field(default_factory=user_groups)
     #: Each command's outcome, by argv, once run.  A frozen dataclass may still
     #: fill a dict it holds; what it may not do is rebind the field.
     _outcomes: dict[tuple[str, ...], Outcome] = field(default_factory=dict, repr=False)

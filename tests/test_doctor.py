@@ -12,11 +12,11 @@ from datetime import timedelta
 
 import pytest
 
-from scut import cli, doctor, host, limits
+from scut import cli, doctor, host, limits, tasks
 from scut.doctor import Finding, Partition, Verdict
 from scut.doctor.machine import Failure, Machine, Timeout
 from scut.doctor.machine import run as run_command
-from scut.doctor.queries import config_seconds, parse_nodes, shortest_time_limit
+from scut.doctor.queries import WrapperQuery, config_seconds, parse_nodes, shortest_time_limit
 from scut.markup import Badge, Bullets, Cell, Code, Paragraph, Plain, Strong, Table, Tone
 from scut.submit import slurm
 
@@ -403,6 +403,46 @@ def test_a_partition_that_mixes_node_kinds_is_reported_before_a_campaign(monkeyp
     )
     # short has one kind of node, so nothing to say about it.
     assert not any(f["topic"] == "node kinds (short)" for f in report["findings"])
+
+
+def test_node_kinds_only_for_partitions_you_may_use(monkeypatch, capsys):
+    """M3 has 17 partitions, most for one group: listing their kinds of node
+    put eleven items in the to-do list of someone who can use two."""
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
+    mixed = (
+        "a1|comp*|1:00:00|amd\ni1|comp*|1:00:00|intel\na2|gpu|1:00:00|amd\ni2|gpu|1:00:00|intel\n"
+    )
+    partitions = (
+        "PartitionName=comp AllowAccounts=ALL\nPartitionName=gpu AllowAccounts=gpu-owners\n"
+    )
+    _fake(
+        monkeypatch,
+        {**ANSWERS, ("sinfo",): mixed, ("scontrol", "show", "partition"): partitions},
+    )
+    topics = [f["topic"] for f in _report(capsys)["findings"]]
+    assert "node kinds (comp)" in topics
+    assert "node kinds (gpu)" not in topics
+
+
+def test_a_feature_every_kind_has_is_named_once_not_in_each_kind(monkeypatch, capsys):
+    # PENDING: shaped like M3's output, not copied from it; replace with the
+    # raw outputs of Jip's next `scut doctor --json` (Machine.replaying, #76).
+    mixed = "a1|comp*|1:00:00|amd,EPYC9534,r9\ni1|comp*|1:00:00|Xeon-Gold-6338,intel,r9\n"
+    _fake(monkeypatch, {**ANSWERS, ("sinfo",): mixed})
+    found = _finding(_report(capsys), "node kinds (comp)")
+    assert found["value"] == "2 feature sets: amd,EPYC9534; Xeon-Gold-6338,intel"
+    assert found["note"].endswith("every kind also has r9")
+
+
+def test_wrap_py_is_shown_where_it_was_installed_not_where_a_link_leads(tmp_path, monkeypatch):
+    """On M3, /projects/<id> is a link to /fs04/<id>; people know the first."""
+    real = tmp_path / "fs04" / "scut"
+    real.mkdir(parents=True)
+    (tmp_path / "projects").symlink_to(tmp_path / "fs04")
+    monkeypatch.setattr(tasks, "__file__", str(tmp_path / "projects" / "scut" / "tasks.py"))
+    found = WrapperQuery()._wrap_py()
+    assert found.value == str(tmp_path / "projects" / "scut" / "wrap.py")
 
 
 def test_a_failing_sinfo_is_unknown_in_the_doctor_too(monkeypatch, capsys):
