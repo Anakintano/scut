@@ -24,7 +24,9 @@ tar czf ~/pi-array.tgz -C experiments "$(readlink experiments/latest)"
 
 ## On your laptop
 
-In this directory:
+scut runs on Linux only (macOS is planned, #38): on a Mac, use WSL2's or a
+Linux machine's shell, or try it on the cluster itself by unpacking the
+archive into another directory there. In this directory:
 
 ```bash
 scp <cluster>:pi-array.tgz . && tar xzf pi-array.tgz      # -> 1/
