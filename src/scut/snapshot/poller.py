@@ -23,6 +23,7 @@ from scut.tui import MIN_INTERVAL
 from . import views
 from .model import (
     AcctRow,
+    Arm,
     ArmProgress,
     Backlog,
     Colocation,
@@ -281,7 +282,7 @@ class Poller:
         ]
         effective = Counter(v.state for v in task_views)
         missing = Counter(v.detail.split(" ")[0] for v in task_views if v.state == "missing")
-        per_arm: dict[str, Counter[str]] = {}
+        per_arm: dict[Arm, Counter[str]] = {}
         for v in task_views:
             per_arm.setdefault(v.arm, Counter())[v.state] += 1
         arms = [ArmProgress(arm, sum(c.values()), dict(c)) for arm, c in per_arm.items()]
@@ -307,7 +308,7 @@ class Poller:
             missing=dict(missing),
             arms=arms,
             inputs=len({v.input for v in task_views}),
-            colocation=Colocation.of(Placement(v.input, v.arm, v.node) for v in task_views),
+            colocation=Colocation.of(Placement(v.input, str(v.arm), v.node) for v in task_views),
             backlog=backlog,
             slurm=self._slurm_state,
             produced=produced,
