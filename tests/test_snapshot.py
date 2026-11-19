@@ -31,7 +31,7 @@ from scut.tui import MIN_INTERVAL, text
 NOW = datetime(2026, 10, 28, 14, 0, 0, tzinfo=timezone(timedelta(hours=1)))
 
 
-def task(tid: str, arm: str = "x", status: str = "pending", **extra) -> dict:
+def task(tid: str, arm: str = "x", status: str = "pending", **extra) -> Any:  # a partial Task
     """A partial Task: what the snapshot reads of one."""
     program = tid.partition("/")[0]
     return {
@@ -478,3 +478,20 @@ def test_help_imports_neither_the_snapshot_nor_textual():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_outcome_cache_tells_a_miss_from_a_hit_with_nothing():
+    from scut.snapshot.outcomes import Hit, Miss, OutcomeCache
+
+    cache = OutcomeCache()
+    settled = task("p/arm=x/s/a", status="done", job="1_0")
+    waiting = task("p/arm=x/s/b", status="submitted", job="1_1")
+    assert cache.lookup(settled) == Miss()
+    cache.remember(settled, None)
+    assert cache.lookup(settled) == Hit(None), "a settled task with no file is not asked again"
+    cache.remember(waiting, None)
+    assert cache.lookup(waiting) == Miss(), "a submitted task may still get its file"
+    cache.remember(waiting, {"exit_code": 0})
+    assert cache.lookup(waiting) == Hit({"exit_code": 0})
+    resubmitted = task("p/arm=x/s/b", status="submitted", job="2_1")
+    assert cache.lookup(resubmitted) == Miss(), "a new job id is read afresh"

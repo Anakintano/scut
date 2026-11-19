@@ -31,7 +31,7 @@ from .model import (
     QueueRow,
     Snapshot,
 )
-from .outcomes import OutcomeReader
+from .outcomes import OutcomeCache, OutcomeReader
 
 SQUEUE_FORMAT = "%i|%T|%r|%N|%M"
 SACCT_FIELDS = ("JobID", "State", "NodeList", "Elapsed", "ExitCode")
@@ -126,8 +126,7 @@ class Poller:
         self.monotonic = monotonic
         self._data: TasksFile | None = None
         self._stamp: tuple[int, int] | None = None
-        #: What `OutcomeReader` has looked for, kept for the session.
-        self._outcomes: dict[tuple[str, str | None], dict[str, Any] | None] = {}
+        self._outcomes = OutcomeCache()
         self._acct: dict[str, AcctRow] = {}
         self._queue: dict[str, QueueRow] | None = None
         self._queue_at: float | None = None

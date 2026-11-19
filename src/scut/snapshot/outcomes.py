@@ -9,6 +9,7 @@ the caller may show what has been read so far (`OutcomeReader.outcomes`).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 from scut.model import Task
@@ -17,6 +18,42 @@ from .model import Loading
 
 #: Seconds between the steps an `OutcomeReader` yields while it reads.
 PROGRESS_EVERY = 2.0
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    """The cache has looked at this task before.  `value` is what it found, or None
+    if the task had no ``outcome.json`` then."""
+
+    value: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class Miss:
+    """The cache has not looked at this task (or must look again)."""
+
+
+class OutcomeCache:
+    """What has been read of each task's ``outcome.json``, for the session.
+
+    A task is known by its id *and* its Slurm job id, so a resubmitted task is
+    read afresh.  What is kept depends on the task: a ``submitted`` task with no
+    file yet may still get one, so that is not remembered; a task that is
+    settled and has none never will, so that is (and is not asked about again).
+    """
+
+    def __init__(self) -> None:
+        self._found: dict[tuple[str, str | None], dict[str, Any] | None] = {}
+
+    def lookup(self, task: Task) -> Hit | Miss:
+        key = (task["id"], task.get("slurm_job_id"))
+        if key not in self._found:
+            return Miss()
+        return Hit(self._found[key])
+
+    def remember(self, task: Task, found: dict[str, Any] | None) -> None:
+        if found is not None or task["status"] != "submitted":
+            self._found[(task["id"], task.get("slurm_job_id"))] = found
 
 
 class OutcomeReader:
@@ -39,7 +76,7 @@ class OutcomeReader:
     def __init__(
         self,
         tasks: list[Task],
-        cache: dict[tuple[str, str | None], dict[str, Any] | None],
+        cache: OutcomeCache,
         monotonic: Callable[[], float],
     ) -> None:
         #: Task id -> its ``outcome.json``.  A task with none (yet) has no key:
@@ -48,22 +85,20 @@ class OutcomeReader:
         self.outcomes: dict[str, dict[str, Any]] = {}
         #: The ids of the tasks whose file has not been looked for yet.
         self.unread: set[str] = set()
-        #: (task id, Slurm job id) -> what was found, None if nothing.  A task
-        #: that has no key was not looked at; one whose value is None was, and
-        #: is not looked at again (the session's, shared by every reader).
         self._cache = cache
         self._monotonic = monotonic
         self._todo: list[Task] = []
         for t in tasks:
             if t["status"] == "pending":
                 continue
-            key = (t["id"], t.get("slurm_job_id"))
-            if key not in cache:
-                self._todo.append(t)
-                continue
-            found = cache[key]
-            if found is not None:
-                self.outcomes[t["id"]] = found
+            match cache.lookup(t):
+                case Miss():
+                    self._todo.append(t)
+                case Hit(value=None):
+                    pass  # looked, and nothing was there
+                case Hit(value=found):
+                    assert found is not None  # noqa: S101 -- narrowing: `Hit(value=None)` is above
+                    self.outcomes[t["id"]] = found
         self.unread = {t["id"] for t in self._todo}
 
     def __iter__(self) -> Iterator[Loading]:
@@ -77,8 +112,7 @@ class OutcomeReader:
             if found is not None:
                 self.outcomes[t["id"]] = found
             self.unread.discard(t["id"])
-            if found is not None or t["status"] != "submitted":
-                self._cache[(t["id"], t.get("slurm_job_id"))] = found
+            self._cache.remember(t, found)
             if n < total and self._monotonic() - due >= every:
                 yielded = self._monotonic()
                 yield Loading(n, total)
