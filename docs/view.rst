@@ -16,6 +16,12 @@ What it shows
 - Before anything has run it shows the plan: every task, and the full command line of the
   one under the cursor. ``/`` filters (``arm=run/seed=1``, ``set=hard``, ``state=failed``,
   or words of the task id), so checking one task per arm takes a few keys.
+- A task is named by one column per part of its id: ``program``, one column for each
+  factor of the config (its name in the header, its level in the cell), ``set`` (the
+  input set) and ``run`` (the run name). These come first, the same before and during a
+  run; what only one has follows them (``#`` in the plan, ``state``, ``node``, ``elapsed``
+  and the reason in a run). With many factors they can be wider than the terminal, and the
+  table then scrolls sideways.
 - Once it runs: state, node, run time and Slurm's reason per task; ``f`` cycles through
   failed, missing, running, queued, and so on. Enter shows one task in full: where it ran,
   its factor levels, its command, its ``outcome.json``, the end of its stdout and stderr,

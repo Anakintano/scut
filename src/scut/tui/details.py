@@ -14,7 +14,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import signal
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,12 +29,42 @@ STATE_FILTERS = ("all", "failed", "missing", "running", "queued", "pending", "do
 
 #: ``key=pattern`` in a filter: which field of a `TaskView` it matches.
 FILTER_KEYS: dict[str, Callable[[TaskView], str]] = {
-    "arm": lambda v: v.arm,
+    "arm": lambda v: str(v.arm),
     "state": lambda v: v.state,
     "input": lambda v: v.input,
-    "set": lambda v: v.input.split("/", 1)[0],
+    "set": lambda v: split_input(v)[0],
     "node": lambda v: v.node,
 }
+
+
+def split_input(view: TaskView) -> tuple[str, str]:
+    """``(input set, run name)`` of a task's ``<input set>/<run name>``.
+
+    The run name is a path and may contain ``/``; the set name is a key of the
+    config's ``[input.*]`` table and is taken not to.
+    """
+    input_set, _, run_name = view.input.partition("/")
+    return input_set, run_name
+
+
+def factor_names(views: Iterable[TaskView]) -> tuple[str, ...]:
+    """The factors of the config, in its order: one column each in the task table.
+
+    Read off the arms rather than a config: the viewer has only ``tasks.json``,
+    and a campaign extended with new arms may have gained a factor, which then
+    shows blank for the older tasks.  Distinct arms are few, tasks may be 10^5.
+    """
+    names: dict[str, None] = {}
+    for arm in {v.arm for v in views}:
+        names.update(dict.fromkeys(k for k, _ in arm.levels))
+    return tuple(names)
+
+
+def identity_cells(view: TaskView, factors: tuple[str, ...]) -> tuple[str, ...]:
+    """What names a task, one cell per column: program, each factor's level, set, run name."""
+    levels = dict(view.arm.levels)
+    input_set, run_name = split_input(view)
+    return (view.arm.program, *(levels.get(f, "") for f in factors), input_set, run_name)
 
 
 @dataclass(frozen=True, slots=True)

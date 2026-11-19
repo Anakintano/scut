@@ -516,7 +516,7 @@ def _details_of(tasks_path: Path, index: int, **changes: Any) -> details.TaskDet
     data.update(changes.pop("data", {}))
     t = data["tasks"][index]
     t.update(changes)
-    view = TaskView(index=index, id=t["id"], arm="", input="", state="failed")
+    view = TaskView(index=index, id=t["id"], arm=Arm(""), input="", state="failed")
     return details.details(t, view, data, tasks_path)
 
 
@@ -618,3 +618,16 @@ def test_arm_is_built_from_the_factors_and_described_as_key_values():
     assert arm.describe() == "solve  seed=1 cmd=a=b+c/d"
     bare = Arm.of(cast("Any", {"program": "solve", "factors": {}}))
     assert str(bare) == bare.describe() == "solve"
+
+
+def test_a_task_is_named_in_columns_one_per_part_of_its_id():
+    def v(program: str, levels: tuple[tuple[str, str], ...], input_: str) -> TaskView:
+        return TaskView(index=0, id="", arm=Arm(program, levels), input=input_, state="done")
+
+    a = v("solve", (("seed", "1"), ("cmd", "a=b")), "hard/j30/j3010_1")
+    b = v("solve", (("seed", "2"), ("cmd", "a=b"), ("new", "x")), "easy/i1")  # an arm added later
+    assert details.split_input(a) == ("hard", "j30/j3010_1")  # the run name is a path
+    assert details.factor_names([a, b]) == ("seed", "cmd", "new")
+    names = details.factor_names([a, b])
+    assert details.identity_cells(a, names) == ("solve", "1", "a=b", "", "hard", "j30/j3010_1")
+    assert details.identity_cells(b, names) == ("solve", "2", "a=b", "x", "easy", "i1")

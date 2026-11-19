@@ -64,8 +64,19 @@ from .modals.help import HELP, HelpScreen
 from .modals.task import DetailsScreen
 from .states import styled_state
 
-PLAN_COLUMNS = ("#", "task", "arm", "input")
-RUN_COLUMNS = ("task", "state", "node", "elapsed", "reason / exit")
+
+def table_columns(plan: bool, factors: tuple[str, ...]) -> tuple[str, ...]:
+    """The task table's columns, the same identity in the plan and in a run.
+
+    A task is named by one column per part of its id: its program, a column for each
+    factor of the config, its input set and its run name.  The keys of ``factor=level``
+    are then in the header once, not in every row (about 15 columns narrower for a config
+    with 4 factors than one id column), and the table can be sorted by a factor.  What
+    only one view has follows: the position in the plan, the state and where it ran in a
+    run.  The identity can be wider than the terminal; the table scrolls sideways.
+    """
+    identity = ("program", *factors, "set", "run")
+    return (*identity, "#") if plan else (*identity, "state", "node", "elapsed", "reason / exit")
 
 
 class ViewApp(App[int]):
@@ -95,6 +106,8 @@ class ViewApp(App[int]):
         self.plan_mode: bool | None = None
         self._shown: list[TaskView] = []
         self._rows: list[tuple[Any, ...]] = []
+        #: The columns the task table has now; it is rebuilt when they change.
+        self._columns: tuple[str, ...] = ()
         #: A read is under way; see `refresh_snapshot`.
         self._reading = False
         #: The newest partial snapshot of the first read.  The reading thread
@@ -223,19 +236,24 @@ class ViewApp(App[int]):
             return
         table = self.query_one("#tasks", DataTable)
         plan = not snap.started
+        factors = details.factor_names(snap.tasks)
+        columns = table_columns(plan, factors)
+        if columns != self._columns:
+            table.clear(columns=True)
+            table.add_columns(*columns)
+            self._columns = columns
+            self._rows = []
+            self._shown = []
         if plan != self.plan_mode:
             self.plan_mode = plan
-            table.clear(columns=True)
-            table.add_columns(*(PLAN_COLUMNS if plan else RUN_COLUMNS))
-            self._rows = []
             self.query_one("#preview", Static).display = plan
         state = details.STATE_FILTERS[self.state_filter]
         shown = details.select(snap, self.query_text, state)
         rows: list[tuple[Any, ...]] = [
-            (str(v.index), v.id, v.arm, v.input)
+            (*details.identity_cells(v, factors), str(v.index))
             if plan
             else (
-                v.id,
+                *details.identity_cells(v, factors),
                 styled_state(v),
                 v.node,
                 v.elapsed,
@@ -284,11 +302,11 @@ class ViewApp(App[int]):
 
     def _draw_nodes(self, snap: Snapshot) -> None:
         table = self.query_one("#nodes", DataTable)
-        arms = [a.arm for a in snap.arms]
+        arms = [str(a.arm) for a in snap.arms]
         per_node: dict[str, Counter[str]] = {}
         for v in snap.tasks:
             if v.node:
-                per_node.setdefault(v.node, Counter())[v.arm] += 1
+                per_node.setdefault(v.node, Counter())[str(v.arm)] += 1
         table.clear(columns=True)
         table.add_columns("node", *arms, "total")
         for node in sorted(per_node):

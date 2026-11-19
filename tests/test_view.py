@@ -39,7 +39,7 @@ def run_app(tasks_path: Path, keys: list[str], check) -> None:
 
 def rows(app: ViewApp) -> list[str]:
     table = app.query_one("#tasks", DataTable)
-    return [str(table.get_row_at(i)[0 if not app.plan_mode else 1]) for i in range(table.row_count)]
+    return [str(row.key.value) for row in table.ordered_rows]
 
 
 def test_plan_mode_shows_every_task_and_the_command(tmp_path):
@@ -58,6 +58,33 @@ def test_plan_mode_shows_every_task_and_the_command(tmp_path):
     run_app(tasks_path, ["down"], check)
     assert tasks_path.stat().st_mtime_ns == before
     assert not lock.exists(), "the viewer touched the lock"
+
+
+def test_the_table_has_a_column_per_part_of_the_id(tmp_path):
+    tasks_path = build_sleeper(tmp_path)
+
+    def check_plan(app: ViewApp) -> None:
+        table = app.query_one("#tasks", DataTable)
+        assert [str(c.label) for c in table.ordered_columns] == [
+            "program",
+            "arm",  # the sleeper config's one factor
+            "set",
+            "run",
+            "#",
+        ]
+        assert table.get_row_at(0)[:4] == ["sleep", "x", "cases", "a"]
+
+    run_app(tasks_path, [], check_plan)
+
+    local.run_local(tasks_path, jobs=2)
+
+    def check_run(app: ViewApp) -> None:
+        table = app.query_one("#tasks", DataTable)
+        labels = [str(c.label) for c in table.ordered_columns]
+        assert labels[:4] == ["program", "arm", "set", "run"]  # as in the plan
+        assert labels[4:] == ["state", "node", "elapsed", "reason / exit"]
+
+    run_app(tasks_path, [], check_run)
 
 
 def test_run_mode_filter_and_details(tmp_path):
@@ -139,7 +166,7 @@ def submitted_campaign(tmp_path: Path) -> Path:
 
 def states(app: ViewApp) -> list[str]:
     table = app.query_one("#tasks", DataTable)
-    return [str(table.get_row_at(i)[1]) for i in range(table.row_count)]
+    return [str(table.get_row_at(i)[4]) for i in range(table.row_count)]
 
 
 def test_the_first_read_is_shown_as_it_goes_and_filled_in_place(tmp_path, monkeypatch):
