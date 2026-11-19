@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_schedule import build_sleeper, tasks_of
@@ -23,7 +23,16 @@ from scut import cli
 from scut import clock as scut_clock
 from scut.snapshot import poller as poller_module
 from scut.snapshot import views
-from scut.snapshot.model import AcctRow, Backlog, Colocation, Loading, QueueRow, Snapshot, TaskView
+from scut.snapshot.model import (
+    AcctRow,
+    Arm,
+    Backlog,
+    Colocation,
+    Loading,
+    QueueRow,
+    Snapshot,
+    TaskView,
+)
 from scut.snapshot.poller import Poller, parse_sacct, parse_squeue
 from scut.submit import local, slurm
 from scut.tui import MIN_INTERVAL, details, text
@@ -163,12 +172,12 @@ def test_arm_progress_imbalance_and_colocation(tmp_path, monkeypatch):
                     "host": f"n{i % 3 if arm == 'x' else 0}",
                 }
     snap = refresh(tmp_path, monkeypatch, tasks, outcomes=outcomes)
-    assert [(a.arm, a.finished, a.total) for a in snap.arms] == [
+    assert [(str(a.arm), a.finished, a.total) for a in snap.arms] == [
         ("p/arm=x", 10, 10),
         ("p/arm=y", 5, 10),
     ]
     assert snap.imbalanced
-    assert text.behind(snap) == {"p/arm=y"}
+    assert {str(a) for a in text.behind(snap)} == {"p/arm=y"}
     # inputs 0..4 have both arms on a node; x ran on n{i%3}, y on n0: same for i=0, 3
     assert snap.colocation == Colocation(same=2, complete=5)
     assert snap.inputs == 10
@@ -599,3 +608,13 @@ def test_outcome_cache_tells_a_miss_from_a_hit_with_nothing():
     assert cache.lookup(waiting) == Hit({"exit_code": 0})
     resubmitted = task("p/arm=x/s/b", status="submitted", job="2_1")
     assert cache.lookup(resubmitted) == Miss(), "a new job id is read afresh"
+
+
+def test_arm_is_built_from_the_factors_and_described_as_key_values():
+    # A level may contain the separators, which is why the text is never taken apart again.
+    arm = Arm.of(cast("Any", {"program": "solve", "factors": {"seed": 1, "cmd": "a=b+c/d"}}))
+    assert arm.levels == (("seed", "1"), ("cmd", "a=b+c/d"))
+    assert str(arm) == "solve/seed=1+cmd=a=b+c/d"  # the text task ids and --json use
+    assert arm.describe() == "solve  seed=1 cmd=a=b+c/d"
+    bare = Arm.of(cast("Any", {"program": "solve", "factors": {}}))
+    assert str(bare) == bare.describe() == "solve"

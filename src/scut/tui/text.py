@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TextIO
 
-from scut.snapshot.model import IMBALANCE, MISSING_KINDS, STATES, ArmProgress, Snapshot
+from scut.snapshot.model import IMBALANCE, MISSING_KINDS, STATES, Arm, ArmProgress, Snapshot
 from scut.snapshot.poller import Poller
 
 
@@ -53,7 +53,8 @@ def arm_line(a: ArmProgress, width: int, *, skewed: bool = False) -> str:
     if left:
         ended.append(f"left {number(left)}")
     flag = "  (!) behind" if skewed else ""
-    return f"{a.arm:<{width}s} {bar(a.fraction)} {a.fraction:4.0%}  {'  '.join(ended)}{flag}"
+    name = f"{a.arm.describe():<{width}s}"
+    return f"{name} {bar(a.fraction)} {a.fraction:4.0%}  {'  '.join(ended)}{flag}"
 
 
 def colocation_line(s: Snapshot) -> str:
@@ -66,7 +67,7 @@ def colocation_line(s: Snapshot) -> str:
     )
 
 
-def behind(s: Snapshot) -> set[str]:
+def behind(s: Snapshot) -> set[Arm]:
     """The arms to flag when the campaign is imbalanced: the slowest ones."""
     if not s.imbalanced:
         return set()
@@ -100,7 +101,7 @@ def summary(s: Snapshot, *, max_arms: int = 12) -> list[str]:
     ]
     if b := backlog_line(s):
         lines.append(b)
-    width = max((len(a.arm) for a in s.arms[:max_arms]), default=0)
+    width = max((len(a.arm.describe()) for a in s.arms[:max_arms]), default=0)
     slow = behind(s)
     lines += [arm_line(a, width, skewed=a.arm in slow) for a in s.arms[:max_arms]]
     if len(s.arms) > max_arms:
