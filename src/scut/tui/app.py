@@ -52,7 +52,7 @@ from textual.widgets import (
 
 from scut import __version__, clock, host
 from scut.model import Task
-from scut.snapshot.model import Snapshot, TaskView
+from scut.snapshot.model import Arm, Snapshot, TaskView
 from scut.snapshot.poller import Poller
 from scut.tasks import task_argv
 
@@ -302,13 +302,13 @@ class ViewApp(App[int]):
 
     def _draw_nodes(self, snap: Snapshot) -> None:
         table = self.query_one("#nodes", DataTable)
-        arms = [str(a.arm) for a in snap.arms]
-        per_node: dict[str, Counter[str]] = {}
+        arms = [a.arm for a in snap.arms]
+        per_node: dict[str, Counter[Arm]] = {}
         for v in snap.tasks:
             if v.node:
-                per_node.setdefault(v.node, Counter())[str(v.arm)] += 1
+                per_node.setdefault(v.node, Counter())[v.arm] += 1
         table.clear(columns=True)
-        table.add_columns("node", *arms, "total")
+        table.add_columns("node", *(a.describe() for a in arms), "total")
         for node in sorted(per_node):
             c = per_node[node]
             table.add_row(node, *(str(c.get(a, 0)) for a in arms), str(sum(c.values())))

@@ -87,6 +87,17 @@ def test_the_table_has_a_column_per_part_of_the_id(tmp_path):
     run_app(tasks_path, [], check_run)
 
 
+def test_the_nodes_tab_names_arms_as_status_does(tmp_path):
+    tasks_path = build_sleeper(tmp_path, seconds=0.1)
+    local.run_local(tasks_path, jobs=2)
+
+    def check(app: ViewApp) -> None:
+        labels = [str(c.label) for c in app.query_one("#nodes", DataTable).ordered_columns]
+        assert labels == ["node", "sleep  arm=x", "sleep  arm=y", "total"]
+
+    run_app(tasks_path, [], check)
+
+
 def test_run_mode_filter_and_details(tmp_path):
     tasks_path = build_sleeper(tmp_path, seconds=0.1)
     local.run_local(tasks_path, jobs=2)
