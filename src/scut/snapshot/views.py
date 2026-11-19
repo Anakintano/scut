@@ -17,9 +17,6 @@ from scut.tasks import variant_slug
 
 from .model import AcctRow, QueueRow, TaskView
 
-#: squeue states (``%T``) that mean "has a node".  Anything else is waiting.
-_ON_NODE = frozenset({"RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "STOPPED", "SIGNALING"})
-
 
 def missing_kind(row: AcctRow | None) -> str:
     """Why a task went missing, from its ``sacct`` State (``CANCELLED by 1234`` too)."""
@@ -161,7 +158,10 @@ def task_view(  # noqa: PLR0911 -- one return per row of the docstring's table
         return _replace(base, state="submitted" if jid else "pending")
     row = queue.get(jid)
     if row is not None:
-        if row.state in _ON_NODE:
+        # squeue states (``%T``) that mean "has a node"; any other is waiting
+        # (``PENDING``, ``REQUEUED``, ...), and its reason says why.
+        on_node = {"RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "STOPPED", "SIGNALING"}
+        if row.state in on_node:
             return _replace(base, state="running", node=row.node, elapsed=row.elapsed)
         return _replace(base, state="queued", detail=row.reason or row.state.lower())
     a = acct.get(jid)

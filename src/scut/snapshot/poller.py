@@ -11,9 +11,10 @@ import socket
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from scut import clock
 from scut.model import TasksFile
@@ -30,9 +31,7 @@ from .model import (
     QueueRow,
     Snapshot,
 )
-
-#: Seconds between partial snapshots while outcomes are read (`Poller.refresh`).
-PROGRESS_EVERY = 2.0
+from .outcomes import OutcomeReader
 
 SQUEUE_FORMAT = "%i|%T|%r|%N|%M"
 SACCT_FIELDS = ("JobID", "State", "NodeList", "Elapsed", "ExitCode")
@@ -66,9 +65,14 @@ def parse_sacct(text: str) -> dict[str, AcctRow]:
     return out
 
 
-Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
-#: How far reading has got, the outcomes read so far, the task ids not read yet.
-PartialReport = Callable[[Loading, Mapping[str, Mapping[str, Any] | None], Collection[str]], None]
+class Runner(Protocol):
+    """Runs a Slurm command; tests pass a fake."""
+
+    def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
+        """Run `argv` (``squeue``, ``sacct`` or ``sacctmgr`` and its arguments) and
+        return the finished process; raise `FileNotFoundError` if there is no such
+        command on this machine."""
+        ...
 
 
 def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -122,7 +126,7 @@ class Poller:
         self.monotonic = monotonic
         self._data: TasksFile | None = None
         self._stamp: tuple[int, int] | None = None
-        #: (task id, job id) -> its outcome; only found ones are kept.
+        #: What `OutcomeReader` has looked for, kept for the session.
         self._outcomes: dict[tuple[str, str | None], dict[str, Any] | None] = {}
         self._acct: dict[str, AcctRow] = {}
         self._queue: dict[str, QueueRow] | None = None
@@ -142,53 +146,6 @@ class Poller:
             data = self._data = json.loads(self.tasks_path.read_text())
             self._stamp = stamp
         return data
-
-    def _outcomes_for(
-        self, data: TasksFile, partial: PartialReport | None = None
-    ) -> dict[str, dict[str, Any] | None]:
-        """Each started task's ``outcome.json``, read as rarely as possible.
-
-        A ``submitted`` task's is looked for on every refresh until it appears.
-        A settled task's is read once per session, found or not: it only adds
-        the node and the run time, but that is what the co-location count needs
-        without asking ``sacct`` about every finished task.
-
-        The files are read in task order, so the top of a table fills first.
-        `partial`, if given, is called before the first read and then every
-        `PROGRESS_EVERY` seconds or so, with how far reading has got, what was
-        read so far, and the ids not looked for yet.
-        """
-        from scut.products import read_outcome
-
-        out: dict[str, dict[str, Any] | None] = {}
-        todo = []
-        for t in data["tasks"]:
-            if t["status"] == "pending":
-                continue
-            key = (t["id"], t.get("slurm_job_id"))
-            if key in self._outcomes:
-                out[t["id"]] = self._outcomes[key]
-            else:
-                todo.append(t)
-        unread = {t["id"] for t in todo}
-        if partial is not None:
-            partial(Loading(0, len(todo)), out, unread)
-        due, every = self.monotonic(), PROGRESS_EVERY
-        for n, t in enumerate(todo, 1):
-            found = read_outcome(t["run_dir"])
-            out[t["id"]] = found
-            unread.discard(t["id"])
-            if found is not None or t["status"] != "submitted":
-                self._outcomes[(t["id"], t.get("slurm_job_id"))] = found
-            if partial is not None and n < len(todo) and self.monotonic() - due >= every:
-                start = self.monotonic()
-                partial(Loading(n, len(todo)), out, unread)
-                due = self.monotonic()
-                # Spend at most a tenth of the time on partial snapshots: each
-                # goes over every task, 0.3 s for 20 000 of them on a laptop,
-                # and the viewer then draws it on the same interpreter.
-                every = max(PROGRESS_EVERY, 9 * (due - start))
-        return out
 
     def _squeue(self) -> dict[str, QueueRow] | None:
         now = self.monotonic()
@@ -251,107 +208,114 @@ class Poller:
 
     def refresh(self, progress: Callable[[Snapshot], None] | None = None) -> Snapshot:
         """The campaign now.  With `progress`, partial snapshots (`Snapshot.loading`
-        set) go to it while the outcomes are read; see `_outcomes_for`.
+        set) go to it while the outcomes are read; see `OutcomeReader`.
 
         ``squeue`` is asked before the outcomes are read, not after: a task that
         ends in between is then running in one and done in the other, and the
         outcome wins, where the other order made it ``missing`` for a refresh.
         """
         data = self.data()
-        queue = quota = None
-        if self.slurm:
-            queue = self._squeue()
-            if queue is not None:
-                quota = self._read_quota()
+        if self.slurm and self._squeue() is not None:
+            self._read_quota()
         local_running = read_running(self.tasks_path)
-        schedules: list[dict[str, Any]] = []
-        if self.schedules:
-            schedules = _schedules(self.tasks_path)
-
+        schedules = _schedules(self.tasks_path) if self.schedules else []
         now = clock.now()
 
-        def snapshot(
-            outcomes: Mapping[str, Mapping[str, Any] | None],
-            unread: Collection[str] = (),
-            loading: Loading | None = None,
-        ) -> Snapshot:
-            task_views = [
-                views.task_view(
-                    i,
-                    t,
-                    outcome=outcomes.get(t["id"]),
-                    queue=queue,
-                    acct=self._acct,
-                    local_running=local_running,
-                    now=now,
-                    read=t["id"] not in unread,
-                )
-                for i, t in enumerate(data["tasks"])
-            ]
-            effective = Counter(v.state for v in task_views)
-            missing = Counter(v.detail.split(" ")[0] for v in task_views if v.state == "missing")
-            per_arm: dict[str, Counter[str]] = {}
-            for v in task_views:
-                per_arm.setdefault(v.arm, Counter())[v.state] += 1
-            arms = [ArmProgress(arm, sum(c.values()), dict(c)) for arm, c in per_arm.items()]
-            produced = None
-            if any(t.get("products") for t in data["tasks"]):
-                produced = sum(
-                    1
-                    for t in data["tasks"]
-                    if t.get("produced") is True
-                    or (
-                        t["status"] == "submitted" and (outcomes.get(t["id"]) or {}).get("produced")
+        reader = OutcomeReader(data["tasks"], self._outcomes, self.monotonic)
+        for loading in reader:
+            if progress is not None:
+                progress(
+                    self._snapshot(
+                        data,
+                        reader,
+                        loading,
+                        local_running=local_running,
+                        schedules=schedules,
+                        now=now,
                     )
                 )
-            backlog = None
-            if queue is not None:
-                not_submitted = effective["pending"] + effective["interrupted"]
-                backlog = Backlog(not_submitted=not_submitted, quota=quota, in_use=len(queue))
-            return Snapshot(
-                tasks_path=str(self.tasks_path),
-                taken_at=clock.iso(now),
-                tasks=task_views,
-                # ``tasks.json``'s own statuses, as ``status`` has always counted them.
-                recorded=dict(Counter(t["status"] for t in data["tasks"])),
-                effective=dict(effective),
-                missing=dict(missing),
-                arms=arms,
-                inputs=len({v.input for v in task_views}),
-                colocation=Colocation.of(Placement(v.input, v.arm, v.node) for v in task_views),
-                backlog=backlog,
-                slurm=self._slurm_state if self.slurm else "off",
-                produced=produced,
-                started=any(v.state != "pending" for v in task_views),
-                schedules=schedules,
-                loading=loading,
-            )
-
-        partial: PartialReport | None = None
-        if progress is not None:
-            report = progress
-
-            def partial(
-                loading: Loading,
-                outcomes: Mapping[str, Mapping[str, Any] | None],
-                unread: Collection[str],
-            ) -> None:
-                report(snapshot(outcomes, unread, loading))
-
-        outcomes = self._outcomes_for(data, partial)
-        if queue is not None:
+        if self._queue is not None:
             # Missing now, and not asked about before.
-            newly = [
-                str(t["slurm_job_id"])
+            self._sacct(
+                [
+                    str(t["slurm_job_id"])
+                    for t in data["tasks"]
+                    if t["status"] == "submitted"
+                    and t.get("slurm_job_id")
+                    and t["id"] not in reader.outcomes
+                    and str(t["slurm_job_id"]) not in self._queue
+                    and str(t["slurm_job_id"]) not in self._acct
+                ]
+            )
+        return self._snapshot(
+            data, reader, None, local_running=local_running, schedules=schedules, now=now
+        )
+
+    def _snapshot(
+        self,
+        data: TasksFile,
+        reader: OutcomeReader,
+        loading: Loading | None,
+        *,
+        local_running: dict[str, str],
+        schedules: list[dict[str, Any]],
+        now: datetime,
+    ) -> Snapshot:
+        """The campaign as `reader` has read it so far, with what `refresh` observed.
+
+        `loading` is set for a partial snapshot, which has the tasks whose file
+        is not read yet as ``reading``.
+        """
+        outcomes = reader.outcomes
+        task_views = [
+            views.task_view(
+                i,
+                t,
+                outcome=outcomes.get(t["id"]),
+                queue=self._queue,
+                acct=self._acct,
+                local_running=local_running,
+                now=now,
+                read=t["id"] not in reader.unread,
+            )
+            for i, t in enumerate(data["tasks"])
+        ]
+        effective = Counter(v.state for v in task_views)
+        missing = Counter(v.detail.split(" ")[0] for v in task_views if v.state == "missing")
+        per_arm: dict[str, Counter[str]] = {}
+        for v in task_views:
+            per_arm.setdefault(v.arm, Counter())[v.state] += 1
+        arms = [ArmProgress(arm, sum(c.values()), dict(c)) for arm, c in per_arm.items()]
+        produced = None
+        if any(t.get("products") for t in data["tasks"]):
+            produced = sum(
+                1
                 for t in data["tasks"]
-                if t["status"] == "submitted"
-                and t.get("slurm_job_id")
-                and outcomes.get(t["id"]) is None
-                and str(t["slurm_job_id"]) not in queue
-                and str(t["slurm_job_id"]) not in self._acct
-            ]
-            self._sacct(newly)
-        return snapshot(outcomes)
+                if t.get("produced") is True
+                or (t["status"] == "submitted" and outcomes.get(t["id"], {}).get("produced"))
+            )
+        backlog = None
+        if self._queue is not None:
+            not_submitted = effective["pending"] + effective["interrupted"]
+            backlog = Backlog(not_submitted, self._quota, in_use=len(self._queue))
+        return Snapshot(
+            tasks_path=str(self.tasks_path),
+            taken_at=clock.iso(now),
+            tasks=task_views,
+            # ``tasks.json``'s own statuses, as ``status`` has always counted them.
+            recorded=dict(Counter(t["status"] for t in data["tasks"])),
+            effective=dict(effective),
+            missing=dict(missing),
+            arms=arms,
+            inputs=len({v.input for v in task_views}),
+            colocation=Colocation.of(Placement(v.input, v.arm, v.node) for v in task_views),
+            backlog=backlog,
+            slurm=self._slurm_state,
+            produced=produced,
+            started=any(v.state != "pending" for v in task_views),
+            schedules=schedules,
+            loading=loading,
+        )
 
 
 def _schedules(tasks_path: Path) -> list[dict[str, Any]]:

@@ -2,14 +2,16 @@
 
 ``tasks.json`` records what scut *did* (``pending``, ``submitted``, ...); this
 package works out what is *happening*, for display only, and never writes it
-back.  Three modules, from the bottom up:
+back.  Four modules, from the bottom up:
 
 * `scut.snapshot.model`: the dataclasses a snapshot is made of.
 * `scut.snapshot.views`: from what was read about one task (its ``tasks.json``
   entry, its ``outcome.json``, ``squeue``, ``sacct``, a local run's
   ``running.json``) to that task's effective state.  Pure, so it is testable
   without Slurm.
-* `scut.snapshot.poller`: `Poller` does the reading, builds the `Snapshot`, and is
+* `scut.snapshot.outcomes`: `OutcomeReader` reads the ``outcome.json`` files, in
+  task order, and says how far it has got as it goes.
+* `scut.snapshot.poller`: `Poller` does the rest of the reading, builds the `Snapshot`, and is
   where the load on a cluster is bounded:
 
   - **One ``squeue`` per refresh, and never more often than `MIN_INTERVAL`**,
