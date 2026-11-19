@@ -409,7 +409,9 @@ def test_a_slurm_campaign_halts_drains_is_refused_and_resumes(tmp_path, fake_slu
 
     rebuild(tmp_path)  # while the jobs wait in the queue
     assert on_nodes(fake_slurm) == ["halted"] * 3
-    assert kinds() == ["campaign.halted"], "one alert, from the run that halted it"
+    assert kinds() == ["campaign.halted", "campaign.started"], (
+        "one halt alert, from the run that halted it; the first task also started the campaign"
+    )
     # A halted run reruns later, so it must not count towards the campaign's end.
     assert not (tasks.parent / "finished" / "campaign").exists(), "a halted run took a ticket"
 
@@ -438,7 +440,7 @@ def test_run_one_halts_when_the_node_imports_another_scut(tmp_path, fake_slurm, 
     assert change["dependency"] == "scut"
     assert not (run_dir(tasks) / "argv.json").exists(), "the wrapper was started"
     assert outcome_of(tasks)["halted"] is True
-    assert kinds() == ["campaign.halted"]
+    assert kinds() == ["campaign.halted", "campaign.started"]
 
 
 def test_a_job_queued_by_an_older_scut_still_runs(tmp_path):

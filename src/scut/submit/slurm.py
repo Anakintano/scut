@@ -41,7 +41,9 @@ quietly corrupting a comparison:
   mail is the push that needs no network on the nodes.
 * **The last task of an array, and of the campaign, says so from the node**
   (`run_one`, `scut.tally`): ``array.finished`` and ``campaign.finished``
-  alerts, which the user's ``[mail]`` channel sends at once.
+  alerts, which the user's ``[mail]`` channel sends at once.  So does the
+  first task to start: ``campaign.started`` (`report_start`), since arrays can
+  wait in the queue for hours and the user wants to know when they stop.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **A run goes on to its time limit.**  submitit asks Slurm for ``SIGUSR2``
@@ -433,6 +435,8 @@ def run_one(
     signal.signal(signal.SIGUSR2, _ignore_signal)
     tasks = Path(ref["tasks_path"]) if ref is not None else None
     task_id = ref["task_id"] if ref is not None else None
+    if ref is not None:
+        report_start(ref)
     if tasks is not None and scut_sha256 is not None:
         found = halt.scut_fingerprint()
         if found != scut_sha256:
@@ -501,6 +505,39 @@ def _alert_halt(tasks_path: Path, run_dir: str) -> None:
     record = halt.read(tasks_path)
     if record is not None and record.run_dir == Path(run_dir):
         alerts.campaign_halted(tasks_path, record)
+
+
+def report_start(ref: TaskRef) -> None:
+    """The first task of the campaign to get here says that it has started.
+
+    The tasks race for ``<version_dir>/started``, an exclusive create (`scut.tally.claim`),
+    which the file server decides for the whole cluster; the one that creates it
+    emits ``campaign.started``.  It is the first thing `run_one` does, so the
+    alert comes when Slurm gives the campaign a node, not when a task ends,
+    and a task that then halts on a changed dependency has still started the
+    campaign: ``campaign.halted`` follows, which is what happened.  A task put
+    back to ``pending`` and run again finds the file, and so does a campaign
+    extended later: it started once.  Never raises: alerting must not fail a
+    run that is about to happen.
+    """
+    import socket
+
+    from scut import tally
+
+    tasks_path = Path(ref["tasks_path"])
+    try:
+        if tally.claim(tasks_path.parent / "started"):
+            alerts.campaign_started(
+                tasks_path,
+                alerts.CampaignStarted(
+                    array_job_id=os.environ.get("SLURM_ARRAY_JOB_ID") or None,
+                    position=ref["position"],
+                    total=ref["total"],
+                    host=socket.gethostname(),
+                ),
+            )
+    except Exception as e:  # the run goes on; only the report of its start is lost
+        logger.warning(f"could not report the start of {tasks_path}: {e!r}")
 
 
 def report_end(ref: TaskRef, run_dir: str, code: int) -> None:
