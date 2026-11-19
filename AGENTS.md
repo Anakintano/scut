@@ -111,7 +111,8 @@ src/scut/
   limits.py          which Slurm limit applies (QOS, association, partition) and why
   snapshot/          a campaign as it stands now: model.py (the types), views.py (a task's state), outcomes.py (reading outcome.json), poller.py (squeue/sacct, bounded load)
   tui/               status --watch (text.py, no Textual) and the Textual viewer, app.py
-                     (`scut view`); details.py holds its logic as plain functions
+                     (`scut view`, layout in app.tcss) with one screen per file in modals/;
+                     details.py holds its logic as plain functions
   wrap.py            the per-run wrapper (see constraints)
   parsers/           the stock parser, loguru_evt
   events.py          emit_event, for experiment programs to import
@@ -157,7 +158,8 @@ Also keep in mind, though nothing checks them:
   `tasks.json`. Only code that holds the lock (`submit/common.task_lock`) persists it.
   They may write the user's alert store (the banner records schedule alerts and
   acknowledges `info` ones), never a campaign's files.
-- **Textual only in `tui/app.py`**, imported only by the command that opens it: it is an
+- **Textual only in `tui/app.py` and `tui/modals/`** (one screen per file; `app.py` is
+  orchestration), imported only by the command that opens it: it is an
   optional extra (`scut-cli[tui]`), and `--help` must stay fast.
 - **No new runtime dependencies without asking**, and no validation frameworks
   (pydantic, attrs, ...): dataclasses and `TypedDict` are the house style.

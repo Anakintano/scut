@@ -7,7 +7,7 @@ fast without it:
 
 .. code-block:: bash
 
-   uv tool install 'scut-cli[tui] @ git+ssh://<host>/scut'   # the viewer needs Textual
+   uv tool install 'scut-cli[tui] @ git+ssh://git@github.com/k-sidorov/scut'   # the viewer needs Textual
    scut view                    # experiments/latest/tasks.json
 
 What it shows
@@ -25,6 +25,27 @@ What it shows
   schedules.
 - ``s`` runs ``scut submit`` (or, on your own machine, a local run that carries on after
   you quit), and ``c`` runs ``scut collect``, each after showing you the command.
+
+Copying
+-------
+
+``c`` in a task's details copies its command with an OSC 52 escape sequence, which your
+*terminal emulator* turns into a clipboard write. Over a bare SSH connection that is all it
+takes: nothing on the cluster needs installing, and no X11 forwarding. ``scut`` cannot see
+whether your terminal obeyed, since there is no reply, so the message says "sent", not
+"copied". If the paste is empty:
+
+- **The terminal must support it, and may need to be told to allow it.** kitty, WezTerm,
+  foot, Alacritty, Windows Terminal and Ghostty do; iTerm2 has a switch ("Applications in
+  terminal may access clipboard"); GNOME Terminal and other VTE-based terminals, and macOS's
+  Terminal.app, do not. Which is the cause is not something ``scut`` can tell from the
+  cluster side.
+- **Inside tmux**, tmux sits between the two and drops the request unless ``set -g
+  set-clipboard on`` is in ``~/.tmux.conf`` (its default, ``external``, ignores programs
+  inside it). ``scut`` checks this when ``$TMUX`` is set and says so in the notification.
+  Local tmux on your laptop and tmux on the cluster each need it if you nest them.
+- **Otherwise**, the command is shown in full under "command" in the same view: select it
+  with the mouse (hold Shift to bypass Textual's mouse handling).
 
 What it costs
 -------------

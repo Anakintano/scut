@@ -18,7 +18,8 @@ from scut.snapshot.model import Snapshot
 from scut.snapshot.poller import Poller
 from scut.submit import local
 from scut.tui import details
-from scut.tui.app import DetailsScreen, ViewApp
+from scut.tui.app import ViewApp
+from scut.tui.modals.task import DetailsScreen
 
 
 def run_app(tasks_path: Path, keys: list[str], check) -> None:
@@ -115,7 +116,7 @@ def test_dependencies_as_rows_with_the_changed_ones_marked():
 
 
 def test_dependencies_open_only_when_one_changed():
-    from scut.tui.app import _dependencies
+    from scut.tui.modals.task import _dependencies
 
     same = details.Dependency("a", "/x/a", "1" * 64)
     assert _dependencies((same,)).collapsed
@@ -193,3 +194,23 @@ def test_no_second_read_while_one_is_under_way(tmp_path, monkeypatch):
         assert reads == []
 
     run_app(tasks_path, [], check)
+
+
+def test_tmux_hint_only_when_tmux_will_not_forward(monkeypatch):
+    import subprocess
+
+    from scut.tui import clipboard
+
+    def tmux_says(value: str, code: int = 0):
+        return lambda argv, **_: subprocess.CompletedProcess(argv, code, stdout=value + "\n")
+
+    monkeypatch.delenv("TMUX", raising=False)
+    assert clipboard.tmux_hint() is None  # not in tmux: nothing to ask
+
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+    monkeypatch.setattr(subprocess, "run", tmux_says("on"))
+    assert clipboard.tmux_hint() is None
+    monkeypatch.setattr(subprocess, "run", tmux_says("external"))
+    assert "set-clipboard on" in (clipboard.tmux_hint() or "")
+    monkeypatch.setattr(subprocess, "run", tmux_says("", code=1))
+    assert clipboard.tmux_hint() is None  # cannot ask: no claim
