@@ -55,11 +55,19 @@ from .details import (
     ArrayFinished,
     CampaignFinished,
     CampaignRef,
+    CampaignStarted,
     FailedRun,
     ScheduleEnded,
     UnknownDetail,
 )
-from .emitters import array_finished, campaign_finished, campaign_halted, emit, schedule_ended
+from .emitters import (
+    array_finished,
+    campaign_finished,
+    campaign_halted,
+    campaign_started,
+    emit,
+    schedule_ended,
+)
 from .kinds import CATALOGUE, Severity
 from .mute import MUTE_FILE, is_muted, mute, unmute
 from .record import SUBJECT_MAX, Alert
@@ -85,6 +93,7 @@ __all__ = [
     "ArrayFinished",
     "CampaignFinished",
     "CampaignRef",
+    "CampaignStarted",
     "FailedRun",
     "ScheduleEnded",
     "Severity",
@@ -95,6 +104,7 @@ __all__ = [
     "banner",
     "campaign_finished",
     "campaign_halted",
+    "campaign_started",
     "emit",
     "find",
     "first_time",

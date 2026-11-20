@@ -173,16 +173,16 @@ def test_the_last_task_of_each_array_reports_it_and_the_last_of_all_the_campaign
 ):
     tasks, data = campaign
     assert run_task(monkeypatch, tasks, data, 1, "900", 2) == 0
-    assert kinds() == []
+    assert kinds() == ["campaign.started"]
     run_task(monkeypatch, tasks, data, 2, "900", 2)
-    [a] = alerts.load_all()
+    [a] = [a for a in alerts.load_all() if a.kind == "array.finished"]
     assert (a.kind, a.severity) == ("array.finished", Severity.INFO)
     assert a.subject == f"lift#{tasks.parent.name}: tasks 1-2 of 4 finished, 0 failed"
 
     assert run_task(monkeypatch, tasks, data, 4, "901", 2) != 0  # b, arm y
-    assert kinds() == ["array.finished"]
+    assert kinds() == ["array.finished", "campaign.started"]
     run_task(monkeypatch, tasks, data, 3, "901", 2)
-    assert kinds() == ["array.finished", "array.finished", "campaign.finished"]
+    assert kinds() == ["array.finished", "array.finished", "campaign.finished", "campaign.started"]
 
     arrays = [a.detail for a in alerts.load_all() if isinstance(a.detail, ArrayFinished)]
     [second] = [d for d in arrays if d.array_job_id == "901"]
@@ -214,6 +214,7 @@ def test_a_task_that_runs_again_is_not_counted_twice_for_the_campaign(campaign, 
     assert "campaign.finished" not in kinds()
     run_task(monkeypatch, tasks, data, 4, "900", 4)
     assert "campaign.finished" in kinds()
+    assert kinds().count("campaign.started") == 1, "four tasks and a rerun, one start"
 
 
 def test_no_campaign_finished_while_tasks_are_pending(campaign, monkeypatch):
@@ -249,14 +250,11 @@ def test_the_array_mail_goes_out_from_the_node(campaign, monkeypatch):
 
     monkeypatch.setattr("scut.alerts.channels.subprocess.run", fake_run)
     run_task(monkeypatch, tasks, data, 1, "900", 1)
-    assert mails == [
-        [
-            "/bin/mail",
-            "-s",
-            f"lift#{tasks.parent.name}: tasks 1-1 of 4 finished, 0 failed",
-            "me@example.org",
-        ]
+    assert [m[2] for m in mails] == [
+        f"lift#{tasks.parent.name}: started, task 1 of 4 is running",
+        f"lift#{tasks.parent.name}: tasks 1-1 of 4 finished, 0 failed",
     ]
+    assert all(m[0] == "/bin/mail" and m[-1] == "me@example.org" for m in mails)
 
 
 def test_a_broken_report_does_not_fail_the_run(campaign, monkeypatch):
@@ -277,3 +275,59 @@ def test_without_a_ref_nothing_is_reported(campaign, monkeypatch):
     t = data["tasks"][0]
     assert slurm.run_one(task_argv(t, data), t["run_dir"]) == 0
     assert not (tasks.parent / "finished").exists()
+
+
+def test_the_first_task_to_start_says_so_and_only_it(campaign, monkeypatch):
+    tasks, data = campaign
+    assert kinds() == []
+    run_task(monkeypatch, tasks, data, 3, "900", 4)  # not the lowest position: the first to run
+    [a] = alerts.load_all()
+    assert (a.kind, a.severity) == ("campaign.started", Severity.INFO)
+    assert a.subject == f"lift#{tasks.parent.name}: started, task 3 of 4 is running"
+    assert a.key == f"campaign.started:{tasks}"
+    assert a.detail.to_json() == {
+        "array_job_id": "900",
+        "position": 3,
+        "total": 4,
+        "host": socket.gethostname(),
+    }
+    for position in (1, 2, 4):
+        run_task(monkeypatch, tasks, data, position, "900", 4)
+    assert kinds().count("campaign.started") == 1
+
+
+def test_the_start_is_alerted_before_the_program_ends(campaign, monkeypatch):
+    """The point of the alert: it comes while the task is still running."""
+    tasks, data = campaign
+    seen: list[list[str]] = []
+    real = slurm._run_wrapper
+
+    def spy(argv, run_dir):
+        seen.append(kinds())
+        return real(argv, run_dir)
+
+    monkeypatch.setattr(slurm, "_run_wrapper", spy)
+    run_task(monkeypatch, tasks, data, 1, "900", 4)
+    assert seen == [["campaign.started"]]
+
+
+def test_a_broken_start_report_does_not_fail_the_run(campaign, monkeypatch, warnings):
+    tasks, data = campaign
+
+    def broken(*_args, **_kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tally, "claim", broken)
+    # The end is reported with `claim` too, and that failing is already survived.
+    assert run_task(monkeypatch, tasks, data, 1, "900", 4) == 0
+    assert any("could not report the start" in w for w in warnings)
+
+
+def test_a_task_that_halts_has_still_started_the_campaign(campaign, monkeypatch):
+    """Slurm gave the campaign a node, so it started; the halt is the next thing said."""
+    tasks, data = campaign
+    t = data["tasks"][0]
+    ref = TaskRef(tasks_path=str(tasks), task_id=t["id"], position=1, total=4)
+    with pytest.raises(slurm.CampaignHaltedError):
+        slurm.run_one(task_argv(t, data), t["run_dir"], ref, scut_sha256="not-this-scut")
+    assert kinds() == ["campaign.halted", "campaign.started"]
