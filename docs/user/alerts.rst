@@ -37,7 +37,7 @@ Who issues an alert, with no daemon
 
 Nothing of scut keeps running to watch a campaign: login nodes are shared, and a
 process left polling there gets killed and reported. An alert is recorded, and pushed to your channels, by a scut process that is
-running anyway, at the moment it notices the event. There are three such processes:
+running anyway, at the moment it notices the event. There are four such processes:
 
 **The job of the task that finishes.** On Slurm, every array task runs scut's
 ``run_one`` inside its own job: it starts the wrapper, waits for it, and, once the
@@ -49,6 +49,11 @@ same job, before the job ends: that is why these arrive within seconds of the la
 program exiting, with no process left behind. A task whose run halts the campaign
 records ``campaign.halted`` the same way. The wrapper itself never records alerts: it
 is standard-library only, and writes files that scut reads.
+
+**The postprocess hook.** Its job, on the node, records ``postprocess.finished`` when the
+hook succeeded and ``postprocess.failed`` when it did not (:doc:`../postprocess`), after
+its result is in place. A hook that did not run (a halted or cancelled campaign) records
+nothing.
 
 **The local runner.** ``scut submit --local``, run by you or by a systemd timer, records
 ``campaign.finished`` when its last task ends, ``campaign.halted`` when a run halts, and

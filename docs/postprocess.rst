@@ -1,0 +1,133 @@
+==========================================
+Running a script when the campaign is done
+==========================================
+
+A campaign usually ends with a script that reads every run's files and writes one table.
+On a large campaign that takes hours: too long for a login node, and a chore to start
+by hand once the last task has finished. Declare it in the config, and scut runs it for
+you, where the tasks ran:
+
+.. code-block:: toml
+
+   [postprocess]
+   command = ["python3", "report/collect.py", "${tasks_json}", "--out", "${postprocess_dir}/results.csv"]
+   time_limit_minutes = 180      # required: how long it may run
+   cpus = 1                      # optional, default 1
+   mem_per_cpu = 4000            # optional, default: the campaign's [resource_limits]
+
+The ``command`` is a token list, like a program's: nothing runs through a shell. It is run
+by the ``python3`` of the machine it runs on, with nothing of scut's or the project's
+environment, exactly as a task's program is. A relative path in it is relative to the
+directory ``scut submit`` was run in. Three placeholders are filled in when it starts, and
+only here:
+
+``${tasks_json}``
+   the campaign's ``tasks.json``: the script can read the task list, and each task's
+   ``run_dir``, instead of searching the tree for run directories.
+
+``${campaign_dir}``
+   the numbered directory the campaign lives in.
+
+``${postprocess_dir}``
+   the directory of *this run* of the hook: write the output there.
+
+When it runs
+============
+
+**On Slurm**, the hook is one more job, queued by the ``scut submit`` that leaves nothing
+pending. It waits for the arrays still in the queue (``--dependency=afterany``, which lets
+a job begin once the jobs it names have terminated :footcite:p:`slurm-sbatch`), so the
+queue starts it and nothing of scut keeps running or polls. ``afterany``, not ``afterok``:
+a campaign with failed or timed-out tasks is still one to report on. The hook takes one
+slot of your submit quota, which ``scut submit`` keeps free for it; if the queue was full,
+the log says so, and the next ``scut submit`` queues it. Its time limit is checked by Slurm
+when it is queued, like a task's.
+
+**Locally**, ``scut submit --local`` runs it right after the last task, in the same
+process. A run that stopped early (``--until``, Ctrl-C, ``--limit``) or halted has not
+finished the campaign, so it does not run the hook; the run that does, does.
+
+Either way it runs through the wrapper, as a task does: in its own process group, with
+SIGTERM passed on and a grace period, and with ``stdout``, ``stderr`` and ``outcome.json``
+in its directory. It is not a task: it is not in ``tasks.json``'s task list, and no count,
+array or ordering of tasks knows of it.
+
+Each run is a generation
+========================
+
+.. code-block:: text
+
+   experiments/3/postprocess/
+     1/   out.csv  stdout  stderr  outcome.json  ...    the first run
+     2/   ...                                           a later one
+     latest -> 2                                        the newest that succeeded
+
+A run never overwrites an earlier one: every start is a new numbered directory, and that
+is what ``${postprocess_dir}`` names. ``postprocess/latest`` is a symlink to the newest
+generation that **succeeded**, so whatever reads the result can use
+``postprocess/latest/results.csv`` without knowing which generation made it. It is moved by
+the hook that has just succeeded, atomically, and never backwards, so a run that failed or
+was cancelled leaves it where it was.
+
+New work replaces it
+====================
+
+If work is submitted after a hook was queued (a failed task rerun, ``scut build --extend``),
+the hook would report on a campaign that is not finished. So the next ``scut submit`` **cancels
+a hook that has not ended** (``scancel``, marked in ``tasks.json``) and queues a new one after
+the new work. A hook that has already finished is left alone, with its output; the new
+one becomes the next generation. A hook that was running when it was cancelled is told
+SIGTERM, as any run is, and keeps what it wrote in its directory.
+
+The hook of an extended campaign is the one the config declares *now*: it is not a task,
+so changing it does not change the campaign (:doc:`chaining`).
+
+Halted and cancelled campaigns get no hook
+==========================================
+
+A halted campaign (:doc:`dependencies`) means the setup that made the results is not the
+one that was declared; a campaign you cancelled is not one you want a report on. In both
+cases the hook does not run its command, and its ``outcome.json`` says why (``halted``, or
+``skipped``).
+
+A halt is checked by ``HALTED.json``. A cancelled campaign is recognised by what
+``scancel`` leaves of it: tasks with no ``outcome.json``. When the hook starts it looks for
+such tasks, and looks again for a minute and a half before it believes it, because a task that
+has just ended on another node may not be visible yet on a network filesystem. The hook of a
+campaign cancelled *after* every task had begun does not notice and runs.
+
+Seeing where it is
+==================
+
+``scut status`` ends its header with the hook's state:
+
+========================================  ============================================================
+``postprocess: none``                     the config declares none
+``waiting for the campaign to finish``    declared, and not queued: work is pending, or submit has
+                                          not been run
+``generation N in flight``                queued or running, no outcome yet
+``generation N landed``                   succeeded; ``postprocess/latest`` points at it
+``generation N failed (exit code 3)``     the command failed, or was killed (the time limit, ``scancel``)
+``generation N skipped (...)``            it did not run, and the reason says why
+========================================  ============================================================
+
+It is read from the files, never from Slurm, so a hook cancelled by hand with ``scancel``
+reads as in flight until the next ``scut submit``. ``scut status --json`` has the same under
+``postprocess``. A hook that succeeded or failed raises ``postprocess.finished`` or
+``postprocess.failed`` (:doc:`user/alerts`), from the node, as the result lands.
+
+If it failed
+============
+
+Read its ``stderr`` in the generation's directory, fix the script, and run it again:
+
+.. code-block:: bash
+
+   scut submit --postprocess            # Slurm: queues it again, once nothing is pending
+   scut submit --local --postprocess    # here
+
+This is a new generation; ``latest`` is unchanged until it succeeds.
+
+.. rubric:: Sources
+
+.. footbibliography::

@@ -45,6 +45,10 @@ array_size = 1000                            # optional: tasks per array; leave 
 time_limit_minutes = 40
 cpus = 1
 mem_per_cpu = 4000
+
+[postprocess]                                # optional: runs once the campaign has finished
+command = ["python3", "report.py", "${tasks_json}", "--out", "${postprocess_dir}/results.csv"]
+time_limit_minutes = 180                     # required; cpus (default 1), mem_per_cpu optional
 ```
 
 ## Variables
@@ -101,6 +105,17 @@ mem_per_cpu = 4000
 - Leave `[slurm] array_size` unset unless the user asks for it: larger arrays mean later,
   coarser `array.finished` alerts. The cluster's limits cut it anyway; `scut plan` shows the
   arrays it makes.
+
+## Postprocess
+
+- `[postprocess]` is for the script that turns the runs' files into a table, when it takes
+  longer than a login node should be asked for: scut runs it as one more job after the last
+  task (on Slurm), or after the last task of a local run. Do not start such a script on a
+  login node by hand if the config can declare it. See `scut agent-help run`.
+- Its `command` is a token list, like a program's, run by the node's `python3` (no
+  environment of scut's or the project's). Only it may use `${tasks_json}`,
+  `${campaign_dir}` and `${postprocess_dir}`: write output into the last, since every
+  run of the hook has a directory of its own.
 
 ## Checking it
 

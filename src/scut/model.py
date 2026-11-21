@@ -135,6 +135,37 @@ class ResourceLimitsTable(TypedDict, total=False):
     mem_per_cpu: int
 
 
+class PostprocessTable(TypedDict):
+    """``[postprocess]``, checked at build and kept in ``tasks.json``: a command
+    that runs once the campaign has finished (see `scut.postprocess`)."""
+
+    #: Argv tokens; ``${tasks_json}``, ``${campaign_dir}`` and ``${postprocess_dir}``
+    #: are filled in when the hook is started, the rest at build.
+    command: list[str]
+    #: What the hook's own job may take, as for ``[resource_limits]``.
+    time_limit_minutes: int
+    #: Defaults to 1.
+    cpus: NotRequired[int]
+    #: Defaults to the campaign's ``[resource_limits]``.
+    mem_per_cpu: NotRequired[int]
+
+
+class PostprocessRun(TypedDict):
+    """One generation of the hook, appended to ``TasksFile.postprocess_runs``
+    by whichever runner started it."""
+
+    #: 1, 2, ...: also the name of its directory under ``postprocess/``.
+    generation: int
+    #: The Slurm job; None for a local run.
+    job_id: str | None
+    #: When it was started (``clock.iso``).
+    at: str
+    #: The Slurm arrays it waits for; empty when nothing was left to wait for.
+    after: list[str]
+    #: A later ``scut submit`` cancelled it, since the campaign had work again.
+    cancelled: NotRequired[bool]
+
+
 class ExtensionRecord(TypedDict):
     """One ``scut build --extend``, appended to ``TasksFile.extensions``."""
 
@@ -225,6 +256,12 @@ class TasksFile(TypedDict):
     # reader of a campaign copied elsewhere (`products.read_campaign`) puts
     # run dirs back under wherever tasks.json now is.  Older files lack it.
     campaign_dir: NotRequired[str]
+    # Only present when the config declares a hook (`scut.postprocess`).
+    postprocess: NotRequired[PostprocessTable]
+    postprocess_runs: NotRequired[list[PostprocessRun]]
+    #: Work has been submitted since the hook was last started, so the next
+    #: one is due once nothing is pending.  Readers default it to True.
+    postprocess_due: NotRequired[bool]
 
 
 class HaltPoint(StrEnum):
@@ -425,6 +462,8 @@ class Config:
     factors: dict[str, Factor]
     #: ``[dependency.<name>]``, in file order; empty when none are declared.
     dependencies: dict[str, DependencySpec]
+    #: ``[postprocess]``; None when the config has none.
+    postprocess: PostprocessTable | None = None
 
     def levels(self) -> dict[str, list[FactorValue]]:
         """Factor -> its levels, a table factor's being its level names: what

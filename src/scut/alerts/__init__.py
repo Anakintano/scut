@@ -56,10 +56,18 @@ from .details import (
     CampaignFinished,
     CampaignRef,
     FailedRun,
+    PostprocessEnded,
     ScheduleEnded,
     UnknownDetail,
 )
-from .emitters import array_finished, campaign_finished, campaign_halted, emit, schedule_ended
+from .emitters import (
+    array_finished,
+    campaign_finished,
+    campaign_halted,
+    emit,
+    postprocess_ended,
+    schedule_ended,
+)
 from .kinds import CATALOGUE, Severity
 from .mute import MUTE_FILE, is_muted, mute, unmute
 from .record import SUBJECT_MAX, Alert
@@ -86,6 +94,7 @@ __all__ = [
     "CampaignFinished",
     "CampaignRef",
     "FailedRun",
+    "PostprocessEnded",
     "ScheduleEnded",
     "Severity",
     "UnknownDetail",
@@ -101,6 +110,7 @@ __all__ = [
     "is_muted",
     "load_all",
     "mute",
+    "postprocess_ended",
     "prune",
     "retry_pushes",
     "rewrite",

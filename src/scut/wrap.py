@@ -571,6 +571,26 @@ def write_halted_outcome(run_dir: Path, started_at_us: int | None = None) -> dic
     return outcome
 
 
+def write_skipped_outcome(run_dir: Path, reason: str) -> dict[str, Any]:
+    """``outcome.json`` for a run that was decided not to start, and says why.
+
+    For the postprocess hook (`scut.postprocess`), which a campaign that was
+    cancelled has no use for.  Not ``halted``: a halt puts a task back to
+    ``pending``, and the hook is not a task.  The times as in `write_outcome`.
+    """
+    outcome: dict[str, Any] = {
+        "exit_code": None,
+        "signal": None,
+        "finished_at_us": now_us(),
+        "products": {},
+        "produced": False,
+        "skipped": reason,
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _publish_outcome(run_dir, outcome)
+    return outcome
+
+
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="scut-wrap")
     sub = parser.add_subparsers(dest="mode", required=True)

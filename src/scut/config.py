@@ -67,6 +67,7 @@ from .model import (
     Factor,
     FactorValue,
     ListFactor,
+    PostprocessTable,
     ProgramSpec,
     TableFactor,
     Tokens,
@@ -192,6 +193,10 @@ def substitute(
 #: Resolved per task in `tasks.py`, not per config: the input file, its kind
 #: (the first token of the [input] arguments) and its glob-relative run name.
 TASK_PLACEHOLDERS = ("input", "kind", "name")
+#: Resolved when the ``[postprocess]`` hook is started, which is after the
+#: campaign exists: its ``tasks.json`` and the directory of this generation of
+#: the hook.  Only ``[postprocess].command`` may use them (`validate`).
+POSTPROCESS_PLACEHOLDERS = ("tasks_json", "campaign_dir", "postprocess_dir")
 
 
 def referenced_names(text: str, config_path: Path) -> dict[str, int]:
@@ -219,8 +224,9 @@ def referenced_names(text: str, config_path: Path) -> dict[str, int]:
 def deferred_names(factor_names: list[str]) -> list[str]:
     """Per-task placeholders are legitimate ${...} that must survive the config
     pass intact: they are resolved once per task, after the product is
-    expanded.  Factor names, plus the built-ins every task carries."""
-    return factor_names + list(TASK_PLACEHOLDERS)
+    expanded.  Factor names, plus the built-ins every task carries and the
+    ones the postprocess hook is given."""
+    return factor_names + list(TASK_PLACEHOLDERS) + list(POSTPROCESS_PLACEHOLDERS)
 
 
 def missing_names(
@@ -401,6 +407,7 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
 
     factors = {name: factor_spec(name, raw) for name, raw in cfg.get("factors", {}).items()}
     _check_table_references(factors, cfg["program"])
+    _check_hook_placeholders(cfg["program"])
 
     return Config(
         experiment_root=cfg["experiment_root"],
@@ -412,6 +419,7 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
         dependencies={
             name: dependency_spec(name, dcfg) for name, dcfg in cfg.get("dependency", {}).items()
         },
+        postprocess=postprocess_table(cfg["postprocess"]) if "postprocess" in cfg else None,
     )
 
 
@@ -517,6 +525,22 @@ def _check_table_references(factors: dict[str, Factor], programs: dict[str, Any]
                     )
 
 
+def _check_hook_placeholders(programs: dict[str, Any]) -> None:
+    """The hook's placeholders mean nothing to a task, and a task's command is
+    only filled in for the names it knows, so one used there would reach the
+    program as the literal ``${tasks_json}``: refuse it instead."""
+    for pname, pcfg in programs.items():
+        for tok in pcfg["command"]:
+            if not isinstance(tok, str):
+                continue
+            used = [n for n in _placeholders(tok) if n in POSTPROCESS_PLACEHOLDERS]
+            if used:
+                raise ScutError(
+                    f"[program.{pname}] token {tok!r} uses ${{{used[0]}}}, which only "
+                    f"[postprocess].command is given"
+                )
+
+
 def _placeholders(token: str) -> list[str]:
     """The ``${name}`` in `token` (not ``$$``-escaped ones)."""
     return [m.group("braced") for m in PLACEHOLDER.finditer(token) if m.group("braced")]
@@ -560,6 +584,48 @@ def dependency_spec(name: str, dcfg: Any) -> DependencySpec:
         command=list(command) if command is not None else None,
         expect=dcfg.get("expect"),
     )
+
+
+POSTPROCESS_KEYS = ("command", "time_limit_minutes", "cpus", "mem_per_cpu")
+
+
+def postprocess_table(raw: Any) -> PostprocessTable:
+    """``[postprocess]``, checked: a command, and the time it may take.
+
+    The time has no default: a hook runs for as long as the analysis takes, and
+    a guess that is too short kills it at the end, which is the worst moment.
+    """
+    where = "[postprocess]"
+    if not isinstance(raw, dict):
+        raise ScutError(f"{where} must be a table with `command` and `time_limit_minutes`")
+    unknown = sorted(set(raw) - set(POSTPROCESS_KEYS))
+    if unknown:
+        raise ScutError(f"{where} has unknown key(s) {unknown}; known: {list(POSTPROCESS_KEYS)}")
+    command = raw.get("command")
+    if not (
+        isinstance(command, list) and command and all(isinstance(t, str) and t for t in command)
+    ):
+        raise ScutError(
+            f"{where}.command must be a non-empty list of tokens, not a string — "
+            f"scut never runs anything through a shell"
+        )
+    for key in ("time_limit_minutes", "cpus", "mem_per_cpu"):
+        value = raw.get(key)
+        if key == "time_limit_minutes" and value is None:
+            raise ScutError(f"{where} has no `time_limit_minutes`: say how long the hook may run")
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            raise ScutError(f"{where}.{key} must be a positive whole number")
+    table: PostprocessTable = {
+        "command": list(command),
+        "time_limit_minutes": raw["time_limit_minutes"],
+    }
+    if "cpus" in raw:
+        table["cpus"] = raw["cpus"]
+    if "mem_per_cpu" in raw:
+        table["mem_per_cpu"] = raw["mem_per_cpu"]
+    return table
 
 
 def program_spec(pcfg: dict[str, Any]) -> ProgramSpec:

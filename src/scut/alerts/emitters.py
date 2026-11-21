@@ -20,6 +20,7 @@ from .details import (
     CampaignRef,
     Detail,
     FailedRun,
+    PostprocessEnded,
     ScheduleEnded,
 )
 from .kinds import CATALOGUE, Severity
@@ -229,3 +230,32 @@ def _failed_runs(data: TasksFile | None, failed: list[FinishedRun]) -> list[Fail
         for r in failed
         if 0 < r.position <= len(tasks)
     ]
+
+
+def postprocess_ended(
+    tasks_path: Path, generation: int, outcome: dict[str, Any], directory: Path
+) -> Alert | None:
+    """``postprocess.finished`` or ``postprocess.failed``, from a generation's
+    ``outcome.json``.
+
+    Keyed by the generation: it ends once, and the hook's job and a local run
+    never both report one.  Emitted on the node, so that the mail comes when the
+    result has landed.
+    """
+    ok = outcome.get("exit_code") == 0 and outcome.get("signal") is None
+    kind = "postprocess.finished" if ok else "postprocess.failed"
+    try:
+        campaign: CampaignRef | None = campaign_ref(tasks_path)
+    except (OSError, json.JSONDecodeError, KeyError):
+        campaign = None
+    return emit(
+        kind,
+        key=f"postprocess:{tasks_path.resolve()}:{generation}",
+        detail=PostprocessEnded(
+            generation=generation,
+            exit_code=outcome.get("exit_code"),
+            signal=outcome.get("signal"),
+            directory=str(directory),
+        ),
+        campaign=campaign,
+    )

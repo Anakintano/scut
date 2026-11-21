@@ -42,6 +42,13 @@ quietly corrupting a comparison:
 * **The last task of an array, and of the campaign, says so from the node**
   (`run_one`, `scut.tally`): ``array.finished`` and ``campaign.finished``
   alerts, which the user's ``[mail]`` channel sends at once.
+* **A ``[postprocess]`` hook is one more job, attached last** (`attach_postprocess`,
+  `scut.postprocess`): the ``scut submit`` that leaves nothing pending queues it
+  with ``--dependency=afterany`` on the arrays still live, holding back one slot
+  of the quota for it.  Work submitted later cancels one that has not ended
+  (`cancel_stale_postprocess`) and has a new one attached after it.  The job
+  (`run_postprocess`) reads the campaign when it starts: halted, or with a task
+  that has no outcome, it runs nothing.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **A run goes on to its time limit.**  submitit asks Slurm for ``SIGUSR2``
@@ -73,6 +80,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, fields
@@ -81,13 +89,13 @@ from typing import Any
 
 from loguru import logger
 
-from scut import alerts, clock, halt
+from scut import alerts, clock, halt, postprocess
 from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT
+from scut.wrap import HALT_EXIT, write_skipped_outcome
 
 from .common import (
     LOCKED,
@@ -225,6 +233,14 @@ def record_batch(data: TasksFile, tasks_path: Path, batch: UnrecordedBatch) -> N
 #: ``scancel`` of an array takes.  The cluster's limits can only lower it.
 CHUNK = 1000
 FALLBACK_QUOTA = 500
+#: A hook that finds tasks without an outcome looks again `SETTLE_TRIES` times,
+#: `SETTLE_PAUSE` seconds apart, before deciding the campaign was cancelled.  A
+#: task that has just ended on another node may not be visible yet: NFS clients
+#: cache what a directory lacked for up to a minute (see `scut.tally`), and
+#: 6 x 15 s is a minute and a half.  A cancelled campaign pays that once, in a
+#: job that is otherwise idle; a sleep, not a poll of the file server in a loop.
+SETTLE_TRIES = 7
+SETTLE_PAUSE = 15  # seconds
 
 
 def _query(argv: list[str]) -> str:
@@ -319,6 +335,23 @@ def current_submitted_count() -> int:
     except subprocess.CalledProcessError as e:
         raise ScutError(f"squeue failed: {e.stderr.strip()}") from e
     return sum(_array_task_count(j) for j in out.split())
+
+
+def queued_array_ids() -> set[str]:
+    """The array job ids of ours that ``squeue`` shows: pending, running, or
+    held until their dependency ends.  One query, made when the hook is queued."""
+    try:
+        out = subprocess.run(
+            ["squeue", "--me", "--noheader", "--format=%F"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except FileNotFoundError:
+        raise ScutError("squeue not found; please check your Slurm configuration") from None
+    except subprocess.CalledProcessError as e:
+        raise ScutError(f"squeue failed: {e.stderr.strip()}") from e
+    return set(out.split())
 
 
 def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLimits]:
@@ -546,6 +579,150 @@ def _campaign_finished_here(tasks_path: Path) -> None:
     alerts.campaign_finished(data, tasks_path)
 
 
+def cancel_stale_postprocess(data: TasksFile, tasks_path: Path) -> None:
+    """Cancel the newest hook if it has not ended, because work is coming that
+    it must not be taken for the end of.
+
+    Marked cancelled in ``tasks.json`` *before* ``scancel``: a hook that is
+    already running is told SIGTERM, ends ``failed`` (signal 15), and must see
+    on the node that it was meant to, or it would send a failure alert for what
+    was asked.  ``scancel`` of a job that has just ended is an error that
+    changes nothing, so its exit code is not looked at.
+    """
+    run = postprocess.supersede(data, tasks_path)
+    if run is None:
+        return
+    persist(data, tasks_path)
+    job = run["job_id"]
+    logger.info(
+        f"cancelling postprocess generation {run['generation']} (job {job}): "
+        f"the campaign has work again, and a new hook will be queued after it"
+    )
+    if job is None:  # a local run's: nothing in Slurm to cancel
+        return
+    try:
+        subprocess.run(["scancel", job], capture_output=True, check=False)
+    except FileNotFoundError:
+        raise ScutError("scancel not found; please check your Slurm configuration") from None
+
+
+def attach_postprocess(
+    data: TasksFile, tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits
+) -> None:
+    """Queue the hook, to start when the arrays still live have ended (at once
+    if there are none), and record it.
+
+    Like an array (`_submit_batch`), nothing may stop scut from sbatch until
+    the record is written.  If it cannot be, the job is queued all the same, so
+    the error says which, and what to do.
+    """
+    # Only arrays still in the queue: Slurm's documentation says what ``afterany``
+    # waits for, and nothing of a job it has already forgotten, which a task
+    # whose wrapper was killed (so still ``submitted``) may name.
+    queued = queued_array_ids()
+    after = [a for a in postprocess.live_arrays(data) if a in queued]
+    extra = {"dependency": "afterany:" + ":".join(after)} if after else None
+    hook = postprocess.resources(data["postprocess"], limits)
+    executor = _executor(tasks_path, slurm_cfg, hook, extra)
+    executor.update_parameters(
+        name=f"{slurm_cfg.experiment_name}-v{tasks_path.parent.name}:postprocess"
+    )
+    with signals_deferred():
+        generation = postprocess.begin(data, tasks_path)
+        job = executor.submit(
+            run_postprocess,
+            postprocess.wrapper_argv(data, tasks_path, generation),
+            str(postprocess.generation_dir(tasks_path, generation)),
+            str(tasks_path.resolve()),
+            generation,
+        )
+        job_id = str(job.job_id)
+        postprocess.record(data, generation, job_id=job_id, after=after)
+        try:
+            persist(data, tasks_path)
+        except OSError as e:
+            raise ScutError(
+                f"sbatch accepted the postprocess hook (job {job_id}), but {tasks_path} "
+                f"could not be written ({e}): free space, `scancel {job_id}`, and submit again"
+            ) from e
+    waits = f"after array(s) {', '.join(after)}" if after else "now: nothing is left to wait for"
+    logger.success(f"queued the postprocess hook, generation {generation} (job {job_id}), {waits}")
+
+
+def _wait_until_settled(tasks_path: Path) -> int:
+    """How many tasks have no outcome, once `SETTLE_TRIES` looks have been taken
+    (fewer if every task has one sooner)."""
+    left = 0
+    for attempt in range(SETTLE_TRIES):
+        left = postprocess.unsettled(json.loads(tasks_path.read_text()))
+        if left == 0 or attempt == SETTLE_TRIES - 1:
+            break
+        time.sleep(SETTLE_PAUSE)
+    return left
+
+
+def _was_cancelled(tasks_path: Path, generation: int) -> bool:
+    """Whether ``scut submit`` cancelled this generation (`cancel_stale_postprocess`)."""
+    try:
+        data: TasksFile = json.loads(tasks_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    return any(
+        r["generation"] == generation and r.get("cancelled")
+        for r in data.get("postprocess_runs", [])
+    )
+
+
+def run_postprocess(argv: list[str], run_dir: str, tasks_path: str, generation: int) -> int:
+    """Executed on the compute node, for the hook's job.  Picklable, like `run_one`.
+
+    Starts the hook's command through the wrapper unless the campaign was
+    halted or cancelled (see `scut.postprocess`); either way ``outcome.json``
+    in `run_dir` says what happened.  Plain values only, as in `run_one`.  A
+    command that fails raises `RunFailedError`, so Slurm says ``FAILED``.
+
+    Never touches ``tasks.json``, which only ``scut submit`` writes under its
+    lock.  On success the hook's ``postprocess/latest`` is pointed at it, and
+    the alert is sent from here, with the result already in place.
+    """
+    signal.signal(signal.SIGUSR2, _ignore_signal)  # as in `run_one`
+    tasks, directory = Path(tasks_path), Path(run_dir)
+    if halt.path(tasks).exists():
+        write_skipped_outcome(directory, "the campaign is halted")
+        return 0
+    left = _wait_until_settled(tasks)
+    if left:
+        write_skipped_outcome(
+            directory,
+            f"{left} task(s) have no outcome: the campaign was cancelled, or is not finished",
+        )
+        return 0
+    code = _run_wrapper(argv, run_dir)
+    outcome = read_outcome(directory)
+    if code == HALT_EXIT and halt.halted_outcome(outcome):
+        return code
+    if not _was_cancelled(tasks, generation):
+        _report_postprocess(tasks, generation, directory, code, outcome)
+    if code != 0:
+        raise RunFailedError(code)
+    return code
+
+
+def _report_postprocess(
+    tasks: Path, generation: int, directory: Path, code: int, outcome: dict[str, Any] | None
+) -> None:
+    """The result of a hook that ran: ``latest`` if it succeeded, and its alert.
+    Never raises: the hook's result is safe, only the report of it would be lost."""
+    try:
+        # A wrapper that was killed outright leaves no outcome: the exit code stands in.
+        ended = outcome or {"exit_code": code, "signal": None}
+        if code == 0:
+            postprocess.repoint_latest(tasks, generation)
+        alerts.postprocess_ended(tasks, generation, ended, directory)
+    except Exception as e:
+        logger.warning(f"could not report the end of postprocess generation {generation}: {e!r}")
+
+
 def array_name(experiment_name: str, tasks_path: Path, first: int, last: int, total: int) -> str:
     """``<experiment>-v<version>:<first>-<last>/<total>``, 1-based task positions.
 
@@ -574,12 +751,12 @@ def mail_parameters(tasks_path: Path) -> dict[str, str]:
     return {"mail-type": settings.SLURM_MAIL_TYPES[cfg.slurm_mail]}
 
 
-def submit(tasks_path: Path, *, limit: int | None = None) -> int:
+def submit(tasks_path: Path, *, limit: int | None = None, rerun_postprocess: bool = False) -> int:
     with task_lock(tasks_path) as held:
         if not held:
             logger.error(f"{tasks_path} is locked by a running local scut run; not submitting")
             return LOCKED
-        return _submit(tasks_path, limit=limit)
+        return _submit(tasks_path, limit=limit, rerun_postprocess=rerun_postprocess)
 
 
 def _submit_batch(
@@ -612,9 +789,15 @@ def _submit_batch(
         record_batch(data, tasks_path, batch)
 
 
-def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) -> Any:
+def _executor(
+    tasks_path: Path,
+    slurm_cfg: SlurmSpec,
+    limits: ResourceLimits,
+    extra: dict[str, str] | None = None,
+) -> Any:
     """A submitit executor carrying the campaign's sbatch options; each of
-    its batches is one ``sbatch --array``."""
+    its batches is one ``sbatch --array``.  `extra` adds sbatch options of
+    its own (the hook's ``dependency``)."""
     import submitit
 
     executor = submitit.AutoExecutor(folder=str(tasks_path.parent / "slurmlogs"))
@@ -636,19 +819,38 @@ def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) ->
             "ntasks": 1,
             "signal": TIME_LIMIT_SIGNAL,
             **mail_parameters(tasks_path),
+            **(extra or {}),
         },
     )
     # No name here: each array is named after its range of tasks (`array_name`).
     return executor
 
 
-def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
+def _quota_budget(slurm_cfg: SlurmSpec, limits: ResourceLimits) -> tuple[int, int]:
+    """-> (jobs of ours queued or running, how many more may be submitted)."""
+    quota = get_submit_quota(slurm_cfg, limits.time_limit_minutes)
+    if quota is None:
+        logger.warning(f"MaxSubmitJobsPU not found — using fallback of {FALLBACK_QUOTA}")
+        quota = FALLBACK_QUOTA
+    queued = current_submitted_count()
+    return queued, max(0, quota - queued)
+
+
+def _submit(  # noqa: PLR0915 -- one submission, top to bottom; the hook adds its steps to it
+    tasks_path: Path, *, limit: int | None = None, rerun_postprocess: bool = False
+) -> int:
     data: TasksFile = json.loads(tasks_path.read_text())
     tasks = data["tasks"]
     wrapper: WrapperInvocation = {
         "wrapper_python": data["wrapper_python"],
         "wrapper_path": data["wrapper_path"],
     }
+    hooked = postprocess.is_declared(data)
+    if rerun_postprocess and not hooked:
+        raise Refusal(
+            f"{tasks_path} declares no [postprocess] hook, so there is none to run again",
+            "add [postprocess] to the config and build a new campaign (docs/postprocess.rst)",
+        )
 
     # First, arrays an interrupted submit queued but could not record.
     settle_unrecorded(data, tasks_path)
@@ -657,21 +859,31 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
     if reconcile(data):
         persist(data, tasks_path)
     alerts.campaign_finished(data, tasks_path)
+    if rerun_postprocess:
+        data["postprocess_due"] = True
 
     remaining = pending_tasks(data, limit)
     if not remaining:
-        logger.info("nothing submitted this run (no pending tasks)")
+        if hooked and postprocess.is_due(data):
+            slurm_cfg, limits = slurm_spec(data, tasks_path)
+            _, budget = _quota_budget(slurm_cfg, limits)
+            _attach_if_room(data, tasks_path, slurm_cfg, limits, budget)
+        else:
+            logger.info("nothing submitted this run (no pending tasks)")
         return 0
     check_wrapper_python(data, remaining)
     halt.check(data, tasks_path)
     slurm_cfg, limits = slurm_spec(data, tasks_path)
+    if hooked:
+        # Work is about to be submitted, so a hook that has not ended would
+        # report on an unfinished campaign: cancel it, and queue a new one
+        # after this work.
+        cancel_stale_postprocess(data, tasks_path)
+        data["postprocess_due"] = True
 
-    quota = get_submit_quota(slurm_cfg, limits.time_limit_minutes)
-    if quota is None:
-        logger.warning(f"MaxSubmitJobsPU not found — using fallback of {FALLBACK_QUOTA}")
-        quota = FALLBACK_QUOTA
-    queued = current_submitted_count()
-    budget = max(0, quota - queued)
+    queued, budget = _quota_budget(slurm_cfg, limits)
+    # One slot is kept for the hook, which is attached once nothing is pending.
+    task_budget = max(0, budget - (1 if hooked else 0))
     cap = array_cap(slurm_cfg)
     log = logger.debug if cap.set_by == "scut's default" else logger.info
     log(f"arrays of at most {cap.value} tasks ({cap.set_by})")
@@ -683,7 +895,8 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         f"budget={budget} array-size={cap.value} block={group}"
     )
 
-    if budget == 0:
+    submitted = 0
+    if task_budget == 0:
         logger.info("nothing submitted this run (no quota headroom)")
     else:
         executor = _executor(tasks_path, slurm_cfg, limits)
@@ -692,15 +905,14 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
         checks = halt.node_checks(data, tasks_path)
         scut_sha256 = halt.scut_fingerprint()
         campaign = str(tasks_path.resolve())
-        submitted = 0
-        while remaining and budget > 0:
-            batch_size = min(cap.value, budget, len(remaining))
+        while remaining and task_budget > 0:
+            batch_size = min(cap.value, task_budget, len(remaining))
             if batch_size < len(remaining):
                 # Only a partial batch can split a block; the final batch takes
                 # the rest.  If headroom is too small for even one whole block,
                 # submit unaligned rather than stalling on a budget that will
                 # never fit.
-                batch_size = (batch_size // group) * group or min(budget, len(remaining))
+                batch_size = (batch_size // group) * group or min(task_budget, len(remaining))
             chunk, remaining = remaining[:batch_size], remaining[batch_size:]
 
             name = array_name(
@@ -729,14 +941,32 @@ def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
                     scut_sha256,
                 ),
             )
-            budget -= batch_size
+            task_budget -= batch_size
             submitted += batch_size
             logger.info(
-                f"submitted batch of {batch_size} (budget remaining: {budget}, "
+                f"submitted batch of {batch_size} (budget remaining: {task_budget}, "
                 f"pending remaining: {len(remaining)})"
             )
 
+    if hooked and postprocess.is_due(data) and not any(t["status"] == "pending" for t in tasks):
+        _attach_if_room(data, tasks_path, slurm_cfg, limits, budget - submitted)
     n_pending = sum(1 for t in tasks if t["status"] == "pending")
     n_submitted = sum(1 for t in tasks if t["status"] == "submitted")
     logger.success(f"still-pending={n_pending}  total-submitted-so-far={n_submitted}")
     return 0
+
+
+def _attach_if_room(
+    data: TasksFile, tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits, budget: int
+) -> None:
+    """Attach the hook if one more job fits in the quota; otherwise say that the
+    next ``scut submit`` will."""
+    if budget < 1:
+        logger.warning(
+            "no quota headroom to queue the postprocess hook: run `scut submit` again "
+            "once some of the queue has drained"
+        )
+        persist(data, tasks_path)  # the flag set above, which makes that submit attach it
+        return
+    cancel_stale_postprocess(data, tasks_path)  # for `--postprocess`: one hook at a time
+    attach_postprocess(data, tasks_path, slurm_cfg, limits)

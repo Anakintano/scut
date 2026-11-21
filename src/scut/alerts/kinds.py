@@ -12,6 +12,7 @@ from .details import (
     CampaignFinished,
     CampaignHalted,
     Detail,
+    PostprocessEnded,
     ScheduleEnded,
 )
 
@@ -39,6 +40,11 @@ def _schedule(outcome: str) -> Callable[[dict[str, Any]], Detail]:
     """A `ScheduleEnded` reader that takes the outcome from the kind when the
     record lacks one (``schedule.missed`` -> ``missed``)."""
     return lambda record: ScheduleEnded.from_json({"outcome": outcome, **record})
+
+
+def _postprocess(outcome: str) -> Callable[[dict[str, Any]], Detail]:
+    """A `PostprocessEnded` reader that takes the outcome from the kind."""
+    return lambda record: PostprocessEnded.from_json({"outcome": outcome, **record})
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,5 +110,16 @@ CATALOGUE: dict[str, Kind] = {
         severity=Severity.ERROR,
         parse=_schedule("lost"),
         means="a timed local run started and never recorded an end (reboot, OOM)",
+    ),
+    "postprocess.finished": Kind(
+        severity=Severity.INFO,
+        parse=_postprocess("finished"),
+        means="the postprocess hook succeeded; its output is in `detail.directory`",
+    ),
+    "postprocess.failed": Kind(
+        severity=Severity.ERROR,
+        parse=_postprocess("failed"),
+        means="the postprocess hook exited nonzero or was killed (the time limit, `scancel`); "
+        "see `detail.directory`",
     ),
 }

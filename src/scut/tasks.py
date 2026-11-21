@@ -347,7 +347,7 @@ def status_counts(data: TasksFile) -> dict[str, int]:
 
 
 def status(tasks_path: Path, json_out: bool = False) -> int:
-    from . import alerts, halt, products
+    from . import alerts, halt, postprocess, products
 
     data = products.read_campaign(tasks_path)
     halted = halt.read(tasks_path)
@@ -359,6 +359,7 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
     total = len(data["tasks"])
     declares = any(t.get("products") for t in data["tasks"])
     produced = sum(1 for t in data["tasks"] if products.is_produced(t)) if declares else None
+    hook = postprocess.status(data, tasks_path)
     if json_out:
         print(
             json.dumps(
@@ -369,6 +370,7 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
                     "produced": produced,
                     "halted": halted.to_json() if halted else None,
                     "muted": muted,
+                    "postprocess": hook.to_json(),
                 },
                 indent=2,
             )
@@ -376,7 +378,7 @@ def status(tasks_path: Path, json_out: bool = False) -> int:
         return 0
     print(
         f"{tasks_path}  ({total} tasks, "
-        f"{data.get('variants_per_instance', '?')} variants per input)"
+        f"{data.get('variants_per_instance', '?')} variants per input, {hook.line()})"
     )
     for k in sorted(counts):
         print(f"  {k:12s} {counts[k]:6d}")

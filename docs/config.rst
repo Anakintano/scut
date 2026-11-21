@@ -82,6 +82,13 @@ the wrapper, job arrays, or ``sbatch``:
   ``produced`` (it exited cleanly without its file, say a timeout reported as data), but never
   the reverse. ``scut status`` counts it.
 
+A script for when it is done
+----------------------------
+
+``[postprocess]`` names a command that scut runs once the campaign has finished, as one more
+Slurm job (or after the last task of a local run), instead of you running it by hand on a login
+node. See :doc:`postprocess`.
+
 Variables you'd rather not retype
 ---------------------------------
 

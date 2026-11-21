@@ -187,6 +187,12 @@ def extend(
         if ext.level_tokens:
             data["level_tokens"] = ext.level_tokens
         data["variants_per_instance"] = ext.variants_per_instance
+        # The hook is not a task, so a changed one does not change the campaign:
+        # the config as it is now says what runs after the new work.
+        if cfg.postprocess:
+            data["postprocess"] = cfg.postprocess
+        else:
+            data.pop("postprocess", None)
         record: ExtensionRecord = {
             "at": clock.iso(clock.now()),
             "config": str(config_path),
