@@ -224,6 +224,15 @@ class Poller:
         schedules = _schedules(self.tasks_path) if self.schedules else []
         now = clock.now()
 
+        # TODO(#82): once #82 is merged, every finished campaign has
+        # postprocess/<n>/summary.json, every started task's outcome in one file.
+        # Seed `self._outcomes` from `postprocess.newest_summary(self.tasks_path)`
+        # (each entry via `Summary.outcome_of(task)`, so only for the Slurm job
+        # it was written for) before the reader is made: a finished campaign
+        # then costs two reads instead of one per task.  Trust only the outcomes
+        # it has, not its nulls; an outcome may have appeared since.  #82 also
+        # brings `products.iter_outcomes`, the same read-ahead window as
+        # `OutcomeReader._read_ahead`: keep one of the two.
         reader = OutcomeReader(data["tasks"], self._outcomes, self.monotonic, self.readers)
         for loading in reader:
             if progress is not None:
