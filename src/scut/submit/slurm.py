@@ -83,7 +83,7 @@ from typing import Any
 
 from loguru import logger
 
-from scut import alerts, clock, halt
+from scut import abort, alerts, clock, halt
 from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
@@ -680,6 +680,7 @@ def _executor(tasks_path: Path, slurm_cfg: SlurmSpec, limits: ResourceLimits) ->
 
 
 def _submit(tasks_path: Path, *, limit: int | None = None) -> int:
+    abort.check(tasks_path)
     data: TasksFile = json.loads(tasks_path.read_text())
     tasks = data["tasks"]
     wrapper: WrapperInvocation = {

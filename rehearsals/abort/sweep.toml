@@ -1,0 +1,35 @@
+# `scut abort` on a campaign that is running: its jobs must end, its task
+# must be recorded `aborted`, and the program must have been told (SIGTERM)
+# rather than killed outright.
+#
+#   python3 check.py experiments/latest [sacct.txt]
+#
+# Run it as: scut build, scut submit, wait until `scut status` shows the first
+# task has started (its run dir holds `started`), then `scut abort`, then wait
+# for the jobs to leave the queue.
+experiment_root = "${here}/experiments"
+
+[input.self]
+arguments = ["config", "path|${here}/*.toml"]
+
+# Each task says it started, then sleeps for the whole time limit; a SIGTERM
+# is caught and noted, so that the check can tell SIGTERM from SIGKILL.
+[program.sleeper]
+command = [
+  "bash", "-c",
+  "trap 'echo got-sigterm > got-sigterm; exit 143' TERM; touch started; sleep 110 & wait",
+  "${input}", "${n}",
+]
+
+[factors]
+n = [1, 2]
+
+[slurm]
+experiment_name = "rehearsal-abort"
+partition = "${partition}"
+account = "${account}"
+
+[resource_limits]
+time_limit_minutes = 2
+cpus = 1
+mem_per_cpu = 100
