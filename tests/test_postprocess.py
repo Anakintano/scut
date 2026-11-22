@@ -9,8 +9,11 @@ would call it.
 
 from __future__ import annotations
 
+import csv
 import json
+import os
 import pickle
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -866,3 +869,46 @@ def test_extending_takes_the_hook_the_config_has_now(tmp_path):
     assert cli.main(args) == 0
     assert read(tasks)["postprocess"]["cpus"] == 4
     assert len(read(tasks)["tasks"]) == 3
+
+
+# --------------------------------------------------------------------------
+# the example: examples/pi-array/report.py
+# --------------------------------------------------------------------------
+
+PI_ARRAY = Path(__file__).parents[1] / "examples" / "pi-array"
+
+
+def test_the_pi_examples_report_writes_a_row_per_task_in_task_order(tmp_path):
+    """The example the docs point at: built as a user would, its runs given a
+    result and the campaign a summary, then the hook's command run on 2 CPUs."""
+    here = tmp_path / "pi-array"
+    shutil.copytree(PI_ARRAY, here)
+    args = ["build", str(here / "sweep.toml"), f"-Dhere={here}", "-Dpartition=p", "-Daccount=a"]
+    assert cli.main(args) == 0
+    tasks = (here / "experiments" / "latest" / "tasks.json").resolve()
+    data = read(tasks)
+    assert data["postprocess"]["cpus"] == 4
+    outcomes: dict = {}
+    for i, t in enumerate(data["tasks"]):
+        run_dir = Path(t["run_dir"])
+        run_dir.mkdir(parents=True, exist_ok=True)
+        result = {"seed": i + 1, "samples": 100, "hits": 78, "pi": 3.12, "seconds": 0.1}
+        (run_dir / "result.json").write_text(json.dumps(result))
+        t["status"] = "done"
+        outcomes[t["id"]] = {"exit_code": 0, "signal": None, "host": f"cn{i % 3}"}
+    postprocess.generation_dir(tasks, 1).mkdir(parents=True)
+    summary = postprocess.write_summary(tasks, postprocess.summarize(data, outcomes, 1))
+
+    argv = postprocess.command(data["postprocess"], tasks, 1)
+    assert argv[0] == "python3"
+    env = {**os.environ, "SLURM_CPUS_PER_TASK": "2"}
+    run = subprocess.run(
+        [sys.executable, *argv[1:]], capture_output=True, text=True, check=True, env=env
+    )
+    assert "read on 2 CPU(s)" in run.stdout
+    assert "pi ~ 3.12000" in run.stdout
+    with (summary.parent / "results.csv").open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    assert [r["id"] for r in rows] == [t["id"] for t in data["tasks"]]
+    assert [r["node"] for r in rows[:3]] == ["cn0", "cn1", "cn2"]
+    assert {r["exit_code"] for r in rows} == {"0"}

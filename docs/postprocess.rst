@@ -75,6 +75,38 @@ same. A halted or cancelled campaign gets its summary too; only the command is h
 (below). If that matters to you, ``summary = false`` turns it off; with no command either,
 nothing runs at the end, and the campaign is as it was before the summary existed.
 
+An example: one CSV row per task, on several CPUs
+=================================================
+
+`examples/pi-array <https://github.com/k-sidorov/scut/tree/master/examples/pi-array>`__ in
+scut's repository is a campaign of 32 tasks that each estimate pi from their own seed. Its
+``[postprocess]`` runs ``report.py``, which turns the runs into one table, and is meant to be
+copied as the start of a report of your own:
+
+.. code-block:: toml
+
+   [postprocess]
+   command = ["python3", "${here}/report.py",
+              "${summary_json}", "${tasks_json}", "${postprocess_dir}/results.csv"]
+   time_limit_minutes = 5
+   cpus = 4
+   mem_per_cpu = 200
+
+It takes what scut knows about each run (exit code, node) from the summary, and reads what
+the program wrote (each run's ``result.json``) in worker processes, one per CPU the job was
+given. That is the part that grows with the campaign. The CSV is written by the main
+process alone, row by row as the workers hand rows back in task order: rows from several
+processes writing one file can interleave, so the workers compute them and one writer writes
+them.
+
+.. literalinclude:: ../examples/pi-array/report.py
+   :language: python
+   :start-at: def cpus_given
+
+The job asks Slurm for the ``cpus`` it declares, and ``cpus_given`` reads back what Slurm
+allotted, so the pool never has more workers than the job has CPUs. With ``cpus = 1`` (the
+default) the same script runs with one worker.
+
 When it runs
 ============
 
