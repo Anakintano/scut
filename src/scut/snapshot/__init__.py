@@ -29,7 +29,9 @@ back.  Four modules, from the bottom up:
 
   The first refresh of a large campaign reads one ``outcome.json`` per task,
   and on a busy cluster filesystem that took more than 90 seconds for one
-  user.  So `Poller.refresh` can hand out partial snapshots while it reads
+  user.  So they are read a few at a time (`scut.snapshot.outcomes.READERS`):
+  each read is mostly a wait for the metadata server.  And `Poller.refresh`
+  can hand out partial snapshots while it reads
   (``progress=``), in task order: the viewer draws the top of the table at
   once and fills the rest in as it arrives.  A task whose file has not been
   looked at yet is ``reading``, and `Snapshot.loading` says how far the read
