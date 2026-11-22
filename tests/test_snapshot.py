@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -33,6 +34,7 @@ from scut.snapshot.model import (
     Snapshot,
     TaskView,
 )
+from scut.snapshot.outcomes import OutcomeCache, OutcomeReader
 from scut.snapshot.poller import Poller, parse_sacct, parse_squeue
 from scut.submit import local, slurm
 from scut.tui import MIN_INTERVAL, text
@@ -324,7 +326,10 @@ def test_a_task_ending_during_a_refresh_is_done_not_missing(tmp_path):
 
 def partial_campaign(tmp_path: Path, n: int, monkeypatch) -> tuple[Path, Clock]:
     """`n` submitted tasks whose outcomes are all there; each read takes 100 s
-    on the returned clock, so every read is followed by a partial snapshot."""
+    on the returned clock, so every read is followed by a partial snapshot.
+
+    Read with ``readers=1``: the clock moves inside the read, so reads on
+    other threads would move it at moments the test cannot fix."""
     from scut import products
 
     tasks = []
@@ -349,7 +354,7 @@ def partial_campaign(tmp_path: Path, n: int, monkeypatch) -> tuple[Path, Clock]:
 def test_poller_reports_partial_snapshots_from_the_top(tmp_path, monkeypatch):
     path, clock = partial_campaign(tmp_path, 4, monkeypatch)
     partials: list[Snapshot] = []
-    final = Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    final = Poller(path, slurm=False, monotonic=clock, readers=1).refresh(partials.append)
     assert [p.loading for p in partials] == [Loading(n, 4) for n in range(4)]
     for n, p in enumerate(partials):
         assert [v.state for v in p.tasks] == ["done"] * n + ["reading"] * (4 - n)
@@ -367,22 +372,105 @@ def test_poller_spaces_partial_snapshots_out(tmp_path, monkeypatch):
 
     monkeypatch.setattr(views, "task_view", slow_view)
     partials: list[Snapshot] = []
-    Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    Poller(path, slurm=False, monotonic=clock, readers=1).refresh(partials.append)
     # After the one at 1 read, the next is due 9 x 50 s later: not before the end.
     assert [p.loading.read for p in partials if p.loading] == [0, 1]
 
 
 def test_poller_without_progress_reports_nothing_partial(tmp_path, monkeypatch):
     path, clock = partial_campaign(tmp_path, 3, monkeypatch)
-    snap = Poller(path, slurm=False, monotonic=clock).refresh()
+    snap = Poller(path, slurm=False, monotonic=clock, readers=1).refresh()
     assert snap.loading is None
     assert snap.effective == {"done": 3}
+
+
+def outcome_campaign(tmp_path: Path, n: int) -> Path:
+    """`n` submitted tasks; task i's ``outcome.json`` says it ran on ``n<i>``."""
+    tasks = []
+    for i in range(n):
+        run_dir = tmp_path / f"run{i}"
+        run_dir.mkdir()
+        (run_dir / "outcome.json").write_text(
+            json.dumps({"exit_code": 0, "signal": None, "host": f"n{i}"})
+        )
+        tasks.append(
+            task(f"p/arm=x/s/i{i}", status="submitted", job=f"9_{i}", run_dir=str(run_dir))
+        )
+    return write_campaign(tmp_path, tasks)
+
+
+def test_outcomes_are_read_several_at_a_time(tmp_path, monkeypatch):
+    """On a cluster filesystem a read is mostly a wait for the metadata server,
+    so they overlap: here no read can end until four are under way at once."""
+    from scut import products
+
+    path = outcome_campaign(tmp_path, 8)
+    together = threading.Barrier(4, timeout=10)
+    real = products.read_outcome
+
+    def overlapping(run_dir):
+        together.wait()  # BrokenBarrierError, after 10 s, if reads come one by one
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", overlapping)
+    snap = Poller(path, slurm=False, readers=4).refresh()
+    assert snap.effective == {"done": 8}
+
+
+def test_outcomes_read_out_of_order_are_kept_in_task_order(tmp_path, monkeypatch):
+    """The last task's read ends first; each partial snapshot is still the top
+    of the table, and every outcome lands on its own task."""
+    from scut import products
+
+    n = 4
+    path = outcome_campaign(tmp_path, n)
+    ended = {str(tmp_path / f"run{i}"): threading.Event() for i in range(n)}
+    real = products.read_outcome
+
+    def backwards(run_dir):
+        i = int(Path(run_dir).name.removeprefix("run"))
+        if i + 1 < n:
+            assert ended[str(tmp_path / f"run{i + 1}")].wait(10)
+        found = real(run_dir)
+        ended[str(run_dir)].set()
+        return found
+
+    monkeypatch.setattr(products, "read_outcome", backwards)
+    ticks = iter(range(0, 10**6, 100))  # every step is due: a partial after each read
+    partials: list[Snapshot] = []
+    final = Poller(path, slurm=False, readers=n, monotonic=lambda: next(ticks)).refresh(
+        partials.append
+    )
+    for p in partials:
+        assert p.loading is not None
+        k = p.loading.read
+        assert [v.state for v in p.tasks] == ["done"] * k + ["reading"] * (n - k)
+    assert [v.node for v in final.tasks] == [f"n{i}" for i in range(n)]
+
+
+def test_a_dropped_reader_waits_only_for_the_reads_it_handed_out(monkeypatch):
+    """Ctrl-C under ``--watch``, or the viewer quitting, half way through a large
+    campaign: only the few reads already handed to the threads are made, not
+    the thousands still to go (Python lets a pool finish its queue at exit)."""
+    from scut import products
+
+    reads: list[str] = []
+    monkeypatch.setattr(products, "read_outcome", reads.append)  # returns None: no file
+    tasks = [task(f"p/arm=x/s/i{i}", status="submitted", job=f"9_{i}") for i in range(1000)]
+    ticks = iter(range(0, 10**6, 100))
+    reader = OutcomeReader(tasks, OutcomeCache(), lambda: next(ticks), readers=2)
+    steps = iter(reader)
+    assert next(steps) == Loading(0, 1000)
+    assert next(steps) == Loading(1, 1000)
+    steps.close()
+    # Four handed out at the start, one more for the one taken.
+    assert len(reads) <= 5
 
 
 def test_summary_of_a_partial_snapshot_is_its_progress_only(tmp_path, monkeypatch):
     path, clock = partial_campaign(tmp_path, 4, monkeypatch)
     partials: list[Snapshot] = []
-    Poller(path, slurm=False, monotonic=clock).refresh(partials.append)
+    Poller(path, slurm=False, monotonic=clock, readers=1).refresh(partials.append)
     lines = text.summary(partials[2])
     assert lines[0].startswith("4 tasks")
     assert lines[1].startswith("reading outcome.json: 2 / 4 ")
@@ -490,7 +578,7 @@ def test_help_imports_neither_the_snapshot_nor_textual():
 
 
 def test_outcome_cache_tells_a_miss_from_a_hit_with_nothing():
-    from scut.snapshot.outcomes import Hit, Miss, OutcomeCache
+    from scut.snapshot.outcomes import Hit, Miss
 
     cache = OutcomeCache()
     settled = task("p/arm=x/s/a", status="done", job="1_0")

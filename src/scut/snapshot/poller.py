@@ -32,7 +32,7 @@ from .model import (
     QueueRow,
     Snapshot,
 )
-from .outcomes import OutcomeCache, OutcomeReader
+from .outcomes import READERS, OutcomeCache, OutcomeReader
 
 SQUEUE_FORMAT = "%i|%T|%r|%N|%M"
 SACCT_FIELDS = ("JobID", "State", "NodeList", "Elapsed", "ExitCode")
@@ -106,7 +106,8 @@ class Poller:
     """Reads a campaign over and over, as cheaply as it can; see the package docstring.
 
     Not thread-safe: one thread calls `refresh`.  `slurm` says whether to ask
-    Slurm at all; `runner` runs ``squeue``/``sacct``/``sacctmgr`` (tests fake it).
+    Slurm at all; `runner` runs ``squeue``/``sacct``/``sacctmgr`` (tests fake it);
+    `readers` is how many ``outcome.json`` files are read at once (`OutcomeReader`).
     """
 
     def __init__(
@@ -118,6 +119,7 @@ class Poller:
         schedules: bool = False,
         min_interval: float = MIN_INTERVAL,
         monotonic: Callable[[], float] = time.monotonic,
+        readers: int = READERS,
     ) -> None:
         self.tasks_path = tasks_path
         self.slurm = slurm
@@ -125,6 +127,7 @@ class Poller:
         self.schedules = schedules
         self.min_interval = min_interval
         self.monotonic = monotonic
+        self.readers = readers
         self._data: TasksFile | None = None
         self._stamp: tuple[int, int] | None = None
         self._outcomes = OutcomeCache()
@@ -221,7 +224,7 @@ class Poller:
         schedules = _schedules(self.tasks_path) if self.schedules else []
         now = clock.now()
 
-        reader = OutcomeReader(data["tasks"], self._outcomes, self.monotonic)
+        reader = OutcomeReader(data["tasks"], self._outcomes, self.monotonic, self.readers)
         for loading in reader:
             if progress is not None:
                 progress(
