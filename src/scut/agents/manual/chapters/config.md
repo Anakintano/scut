@@ -47,8 +47,10 @@ cpus = 1
 mem_per_cpu = 4000
 
 [postprocess]                                # optional: runs once the campaign has finished
-command = ["python3", "report.py", "${tasks_json}", "--out", "${postprocess_dir}/results.csv"]
-time_limit_minutes = 180                     # required; cpus (default 1), mem_per_cpu optional
+command = ["python3", "report.py", "${summary_json}", "--out", "${postprocess_dir}/results.csv"]
+time_limit_minutes = 180                     # required with a command; mem_per_cpu optional
+cpus = 1                                     # the job's; summary reads this many at once
+summary = true                               # default; false: no summary.json
 ```
 
 ## Variables
@@ -114,8 +116,12 @@ time_limit_minutes = 180                     # required; cpus (default 1), mem_p
   login node by hand if the config can declare it. See `scut agent-help run`.
 - Its `command` is a token list, like a program's, run by the node's `python3` (no
   environment of scut's or the project's). Only it may use `${tasks_json}`,
-  `${campaign_dir}` and `${postprocess_dir}`: write output into the last, since every
-  run of the hook has a directory of its own.
+  `${campaign_dir}`, `${postprocess_dir}` and `${summary_json}`: write output into
+  `${postprocess_dir}`, since every run of the hook has a directory of its own.
+- Without `[postprocess]`, every campaign still ends with the job, for its `summary.json`:
+  every task's `outcome.json` in one file. A script should read that rather than walk the
+  run dirs (one file per task is slow on a cluster filesystem). The job keeps one quota
+  slot; `summary = false` (and no command) turns it off, if the user's quota is tight.
 
 ## Checking it
 

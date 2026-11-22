@@ -591,6 +591,24 @@ def write_skipped_outcome(run_dir: Path, reason: str) -> dict[str, Any]:
     return outcome
 
 
+def write_summary_only_outcome(run_dir: Path) -> dict[str, Any]:
+    """``outcome.json`` for a postprocess generation with no command to run: the
+    summary was all of it.  Its end, so a runner and ``scut status`` can tell
+    it has ended; exit code 0, as nothing failed.  The times as in `write_outcome`.
+    """
+    outcome: dict[str, Any] = {
+        "exit_code": 0,
+        "signal": None,
+        "finished_at_us": now_us(),
+        "products": {},
+        "produced": False,
+        "summary_only": True,
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _publish_outcome(run_dir, outcome)
+    return outcome
+
+
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="scut-wrap")
     sub = parser.add_subparsers(dest="mode", required=True)

@@ -85,9 +85,10 @@ the wrapper, job arrays, or ``sbatch``:
 A script for when it is done
 ----------------------------
 
-``[postprocess]`` names a command that scut runs once the campaign has finished, as one more
-Slurm job (or after the last task of a local run), instead of you running it by hand on a login
-node. See :doc:`postprocess`.
+Every campaign ends with a summary, ``summary.json``: every task's outcome in one file, written
+by one more Slurm job (or after the last task of a local run). ``[postprocess]`` can add a
+command that runs after it, instead of you running it by hand on a login node, give the job
+more CPUs, or turn the summary off (``summary = false``). See :doc:`postprocess`.
 
 Variables you'd rather not retype
 ---------------------------------

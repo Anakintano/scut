@@ -5,11 +5,17 @@
 #   scut submit
 #   scut submit --postprocess      # at once: generation 1 is still queued behind the tasks
 #   python3 check.py experiments/latest [sacct.txt]   # once both hooks have left the queue
+#
+# summary-only.toml is the same campaign with no [postprocess]: its job writes the
+# summary alone (its own experiment root, experiments-summary/).
+#   scut build summary-only.toml -Dhere=$PWD -Dpartition=... -Daccount=...
+#   scut submit
+#   python3 check.py --summary-only experiments-summary/latest   # once its job has left the queue
 experiment_root = "${here}/experiments"
 
 # scut needs an input; this file is it, and the programs ignore it ($0 of bash -c).
 [input.self]
-arguments = ["config", "path|${here}/*.toml"]
+arguments = ["config", "path|${here}/sweep.toml"]
 
 # Two tasks that outlast the first `scut submit --postprocess`, so that the hook
 # queued behind them is still queued when it is replaced.

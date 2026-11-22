@@ -194,9 +194,10 @@ def substitute(
 #: (the first token of the [input] arguments) and its glob-relative run name.
 TASK_PLACEHOLDERS = ("input", "kind", "name")
 #: Resolved when the ``[postprocess]`` hook is started, which is after the
-#: campaign exists: its ``tasks.json`` and the directory of this generation of
-#: the hook.  Only ``[postprocess].command`` may use them (`validate`).
-POSTPROCESS_PLACEHOLDERS = ("tasks_json", "campaign_dir", "postprocess_dir")
+#: campaign exists: its ``tasks.json``, the directory of this generation of
+#: the hook, and the summary in it.  Only ``[postprocess].command`` may use
+#: them (`validate`).
+POSTPROCESS_PLACEHOLDERS = ("tasks_json", "campaign_dir", "postprocess_dir", "summary_json")
 
 
 def referenced_names(text: str, config_path: Path) -> dict[str, int]:
@@ -419,7 +420,7 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
         dependencies={
             name: dependency_spec(name, dcfg) for name, dcfg in cfg.get("dependency", {}).items()
         },
-        postprocess=postprocess_table(cfg["postprocess"]) if "postprocess" in cfg else None,
+        postprocess=postprocess_table(cfg.get("postprocess", {})),
     )
 
 
@@ -586,22 +587,40 @@ def dependency_spec(name: str, dcfg: Any) -> DependencySpec:
     )
 
 
-POSTPROCESS_KEYS = ("command", "time_limit_minutes", "cpus", "mem_per_cpu")
+POSTPROCESS_KEYS = ("summary", "command", "time_limit_minutes", "cpus", "mem_per_cpu")
+#: Keys that only mean something with a ``command``.  ``cpus`` is the job's,
+#: and also says how many outcomes the summary reads at once.
+COMMAND_KEYS = ("time_limit_minutes", "mem_per_cpu")
 
 
-def postprocess_table(raw: Any) -> PostprocessTable:
-    """``[postprocess]``, checked: a command, and the time it may take.
+def postprocess_table(raw: Any) -> PostprocessTable | None:
+    """``[postprocess]``, checked; ``{}`` when the config has none.  -> None if it
+    turns the summary off and names no command: nothing runs at the end.
 
-    The time has no default: a hook runs for as long as the analysis takes, and
-    a guess that is too short kills it at the end, which is the worst moment.
+    The summary is on unless ``summary = false``.  ``cpus`` is the job's, with
+    or without a command; the summary reads as many outcomes at once as the
+    job has CPUs, so it is parallel only when asked to be.  A command's time has no
+    default: a hook runs for as long as the analysis takes, and a guess that
+    is too short kills it at the end, which is the worst moment.
     """
     where = "[postprocess]"
     if not isinstance(raw, dict):
-        raise ScutError(f"{where} must be a table with `command` and `time_limit_minutes`")
+        raise ScutError(f"{where} must be a table")
     unknown = sorted(set(raw) - set(POSTPROCESS_KEYS))
     if unknown:
         raise ScutError(f"{where} has unknown key(s) {unknown}; known: {list(POSTPROCESS_KEYS)}")
-    command = raw.get("command")
+    summary = raw.get("summary", True)
+    if not isinstance(summary, bool):
+        raise ScutError(f"{where}.summary must be true or false")
+    table: PostprocessTable = {"summary": summary}
+    if "cpus" in raw:
+        table["cpus"] = _positive_int(where, "cpus", raw["cpus"])
+    if "command" not in raw:
+        given = [k for k in COMMAND_KEYS if k in raw]
+        if given:
+            raise ScutError(f"{where} sets {given} but has no `command` for them to apply to")
+        return table if summary else None
+    command = raw["command"]
     if not (
         isinstance(command, list) and command and all(isinstance(t, str) and t for t in command)
     ):
@@ -609,23 +628,24 @@ def postprocess_table(raw: Any) -> PostprocessTable:
             f"{where}.command must be a non-empty list of tokens, not a string — "
             f"scut never runs anything through a shell"
         )
-    for key in ("time_limit_minutes", "cpus", "mem_per_cpu"):
-        value = raw.get(key)
-        if key == "time_limit_minutes" and value is None:
-            raise ScutError(f"{where} has no `time_limit_minutes`: say how long the hook may run")
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, int) or value < 1
-        ):
-            raise ScutError(f"{where}.{key} must be a positive whole number")
-    table: PostprocessTable = {
-        "command": list(command),
-        "time_limit_minutes": raw["time_limit_minutes"],
-    }
-    if "cpus" in raw:
-        table["cpus"] = raw["cpus"]
+    if not summary and any("summary_json" in _placeholders(t) for t in command):
+        raise ScutError(f"{where}.command uses ${{summary_json}}, but `summary = false`")
+    if "time_limit_minutes" not in raw:
+        raise ScutError(f"{where} has no `time_limit_minutes`: say how long the hook may run")
+    table["command"] = list(command)
+    table["time_limit_minutes"] = _positive_int(
+        where, "time_limit_minutes", raw["time_limit_minutes"]
+    )
     if "mem_per_cpu" in raw:
-        table["mem_per_cpu"] = raw["mem_per_cpu"]
+        table["mem_per_cpu"] = _positive_int(where, "mem_per_cpu", raw["mem_per_cpu"])
     return table
+
+
+def _positive_int(where: str, key: str, value: Any) -> int:
+    """`value`, if it is a whole number of at least 1 (TOML's ``true`` is not)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ScutError(f"{where}.{key} must be a positive whole number")
+    return value
 
 
 def program_spec(pcfg: dict[str, Any]) -> ProgramSpec:

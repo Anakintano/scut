@@ -10,15 +10,16 @@ you, where the tasks ran:
 .. code-block:: toml
 
    [postprocess]
-   command = ["python3", "report/collect.py", "${tasks_json}", "--out", "${postprocess_dir}/results.csv"]
-   time_limit_minutes = 180      # required: how long it may run
+   command = ["python3", "report/collect.py", "${summary_json}", "--out", "${postprocess_dir}/results.csv"]
+   time_limit_minutes = 180      # required with a command: how long it may run
    cpus = 1                      # optional, default 1
    mem_per_cpu = 4000            # optional, default: the campaign's [resource_limits]
+   summary = true                # optional, default true; see below
 
 The ``command`` is a token list, like a program's: nothing runs through a shell. It is run
 by the ``python3`` of the machine it runs on, with nothing of scut's or the project's
 environment, exactly as a task's program is. A relative path in it is relative to the
-directory ``scut submit`` was run in. Three placeholders are filled in when it starts, and
+directory ``scut submit`` was run in. Four placeholders are filled in when it starts, and
 only here:
 
 ``${tasks_json}``
@@ -31,11 +32,54 @@ only here:
 ``${postprocess_dir}``
    the directory of *this run* of the hook: write the output there.
 
+``${summary_json}``
+   the summary of this run (below): every task's outcome, in one file.
+
+The summary
+===========
+
+Every campaign ends with a summary, whether or not it has a ``command``:
+``summary.json`` in the hook's directory, with every started task's ``outcome.json``
+(its exit code, signal, node and times) in one file. It is written before the command
+starts, so the command can read one file instead of one per task, and so can anything that
+shows a finished campaign. On a cluster filesystem that is the difference between seconds
+and minutes: each file is a request to a metadata server, which answered six of them a
+second on DelftBlue's ``/scratch``.
+
+.. code-block:: json
+
+   {
+     "format": 1, "generation": 2, "written_at": "2026-11-22T18:04:11+01:00",
+     "tasks": {
+       "sat/arm=x/a": {"slurm_job_id": "662100_0", "outcome": {"exit_code": 0, "host": "cn12", "...": "..."}},
+       "sat/arm=y/a": {"slurm_job_id": "662100_1", "outcome": null}
+     }
+   }
+
+An ``outcome`` is the task's ``outcome.json``, as the wrapper wrote it; ``null`` means the
+task had none when the summary was written (it was cancelled, or killed outright). Each
+entry is for the Slurm job named beside it: a task run again since is in a later
+generation's summary, or only in its run directory.
+
+The summary is read one outcome at a time unless the hook is given more CPUs: ``cpus = 4``
+reads four at a time (at most eight), and so does a command it runs. Its time is added to the
+command's: five minutes, and a minute for every 120 tasks per CPU, which is three times what
+it took on DelftBlue. Without a command, the job asks for that time, one CPU unless ``cpus``
+says more, and 1000 MB.
+
+If the summary cannot be written, the job says so in its log and runs the command all the
+same. A halted or cancelled campaign gets its summary too; only the command is held back
+(below).
+
+**Turning it off.** The job takes one slot of your submit quota at the end of each campaign
+(below). If that matters to you, ``summary = false`` turns it off; with no command either,
+nothing runs at the end, and the campaign is as it was before the summary existed.
+
 When it runs
 ============
 
 **On Slurm**, the hook is one more job, queued by the ``scut submit`` that leaves nothing
-pending. It waits for the arrays still in the queue (``--dependency=afterany``, which lets
+pending (for every campaign, since every campaign has a summary unless it says otherwise). It waits for the arrays still in the queue (``--dependency=afterany``, which lets
 a job begin once the jobs it names have terminated :footcite:p:`slurm-sbatch`), so the
 queue starts it and nothing of scut keeps running or polls. ``afterany``, not ``afterok``:
 a campaign with failed or timed-out tasks is still one to report on. The hook takes one
@@ -43,11 +87,11 @@ slot of your submit quota, which ``scut submit`` keeps free for it; if the queue
 the log says so, and the next ``scut submit`` queues it. Its time limit is checked by Slurm
 when it is queued, like a task's.
 
-**Locally**, ``scut submit --local`` runs it right after the last task, in the same
-process. A run that stopped early (``--until``, Ctrl-C, ``--limit``) or halted has not
+**Locally**, ``scut submit --local`` writes the summary and runs the command right after
+the last task, in the same process. A run that stopped early (``--until``, Ctrl-C, ``--limit``) or halted has not
 finished the campaign, so it does not run the hook; the run that does, does.
 
-Either way it runs through the wrapper, as a task does: in its own process group, with
+Either way the command runs through the wrapper, as a task does: in its own process group, with
 SIGTERM passed on and a grace period, and with ``stdout``, ``stderr`` and ``outcome.json``
 in its directory. It is not a task: it is not in ``tasks.json``'s task list, and no count,
 array or ordering of tasks knows of it.
@@ -58,9 +102,9 @@ Each run is a generation
 .. code-block:: text
 
    experiments/3/postprocess/
-     1/   out.csv  stdout  stderr  outcome.json  ...    the first run
-     2/   ...                                           a later one
-     latest -> 2                                        the newest that succeeded
+     1/   summary.json  out.csv  stdout  stderr  outcome.json  ...    the first run
+     2/   ...                                                         a later one
+     latest -> 2                                                      the newest that succeeded
 
 A run never overwrites an earlier one: every start is a new numbered directory, and that
 is what ``${postprocess_dir}`` names. ``postprocess/latest`` is a symlink to the newest
@@ -82,13 +126,13 @@ SIGTERM, as any run is, and keeps what it wrote in its directory.
 The hook of an extended campaign is the one the config declares *now*: it is not a task,
 so changing it does not change the campaign (:doc:`chaining`).
 
-Halted and cancelled campaigns get no hook
-==========================================
+Halted and cancelled campaigns get no command
+=============================================
 
 A halted campaign (:doc:`dependencies`) means the setup that made the results is not the
 one that was declared; a campaign you cancelled is not one you want a report on. In both
-cases the hook does not run its command, and its ``outcome.json`` says why (``halted``, or
-``skipped``).
+cases the hook writes the summary, does not run its command, and its ``outcome.json`` says
+why (``halted``, or ``skipped``).
 
 A halt is checked by ``HALTED.json``. A cancelled campaign is recognised by what
 ``scancel`` leaves of it: tasks with no ``outcome.json``. When the hook starts it looks for
@@ -99,10 +143,11 @@ campaign cancelled *after* every task had begun does not notice and runs.
 Seeing where it is
 ==================
 
-``scut status`` ends its header with the hook's state:
+``scut status`` ends its header with the hook's state, as ``summary: ...`` when there is
+no command and ``postprocess: ...`` when there is:
 
 ========================================  ============================================================
-``postprocess: none``                     the config declares none
+``postprocess: none``                     nothing runs at the end (``summary = false``, no command)
 ``waiting for the campaign to finish``    declared, and not queued: work is pending, or submit has
                                           not been run
 ``generation N in flight``                queued or running, no outcome yet
@@ -113,8 +158,9 @@ Seeing where it is
 
 It is read from the files, never from Slurm, so a hook cancelled by hand with ``scancel``
 reads as in flight until the next ``scut submit``. ``scut status --json`` has the same under
-``postprocess``. A hook that succeeded or failed raises ``postprocess.finished`` or
-``postprocess.failed`` (:doc:`user/alerts`), from the node, as the result lands.
+``postprocess``. A command that succeeded or failed raises ``postprocess.finished`` or
+``postprocess.failed`` (:doc:`user/alerts`), from the node, as the result lands; a summary
+alone raises nothing.
 
 If it failed
 ============

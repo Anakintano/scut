@@ -1,4 +1,4 @@
-"""The postprocess hook: one command, run once the campaign has finished.
+"""The postprocess hook: the summary, then one command, once the campaign has finished.
 
 A campaign ends with a script that reads every run's files and writes one
 table; on a large campaign that takes hours, which is too long for a login
@@ -7,6 +7,18 @@ command, and scut runs it where the tasks ran: as one more Slurm job, or after
 the last task of a local run.  This module is what both ways share: where the
 hook's files go, what its command is, and what to say about it.  Starting it is
 `submit.slurm` (the job) and `submit.local` (the process).
+
+* **Every campaign gets the summary, command or not**, unless the config says
+  ``summary = false``: ``summary.json`` in the generation's directory, with
+  every started task's ``outcome.json`` in one file (`Summary`).  A viewer of a
+  finished campaign then reads two files where it read one per task, which on
+  ``/scratch`` took minutes for 6000 tasks; a script reads it instead of
+  walking the run dirs.  The job reads the outcomes anyway, to tell a finished
+  campaign from a cancelled one, so keeping them costs one more file.  It is
+  written before the command starts, and the command runs whether or not it
+  could be: the summary is a convenience, the command is what was asked for.
+  A halted or cancelled campaign gets its summary too; only the command is
+  held back.
 
 * **The hook is a job that waits for the arrays** (``--dependency=afterany``)
   and is attached by the ``scut submit`` that leaves nothing pending, so the
@@ -26,12 +38,16 @@ hook's files go, what its command is, and what to say about it.  Starting it is
   forwarded with a grace period, ``stdout``, ``stderr`` and ``outcome.json`` in
   its directory.  It is not a task: it is not in ``tasks.json``'s list, so no
   count, array or ordering invariant knows of it.
-* **A halted or cancelled campaign gets no hook.**  A halt means the setup
-  that made the results is not the one that was declared; a cancelled campaign
-  is not wanted.  The wrapper refuses to start while ``HALTED.json`` exists,
-  and the job refuses when a task has no outcome (`unsettled`), which is what
-  a cancelled task leaves.  Either way ``outcome.json`` says so (``skipped``
-  or ``halted``) and the hook's command never runs.
+* **A halted or cancelled campaign gets its summary and no command.**  A halt
+  means the setup that made the results is not the one that was declared; a
+  cancelled campaign is not wanted.  The wrapper refuses to start while
+  ``HALTED.json`` exists, and the job refuses when a task has no outcome
+  (`unsettled`), which is what a cancelled task leaves.  Either way
+  ``outcome.json`` says so (``skipped`` or ``halted``) and the command never runs.
+* **The summary is read one outcome per CPU at a time.**  The job asks for
+  ``[postprocess] cpus`` (default 1), and reads that many at once
+  (`products.default_readers`): a job runs no more threads than it was given,
+  so it is parallel only when the config says the hook may be.
 * **What is recorded is in ``tasks.json``**, written by ``scut submit`` or the
   local runner under the lock (``postprocess_runs``, ``postprocess_due``);
   what happened to a generation is in its own ``outcome.json``, so a status
@@ -40,20 +56,35 @@ hook's files go, what its command is, and what to say about it.  Starting it is
 
 from __future__ import annotations
 
+import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from . import clock, halt
 from .config import PLACEHOLDER
-from .model import PostprocessRun, PostprocessTable, ResourceLimits, TasksFile
-from .products import read_outcome, reconcile
+from .model import PostprocessRun, PostprocessTable, ResourceLimits, Task, TasksFile
+from .products import READERS, Found, read_outcome, read_outcomes, settle
 
 DIR = "postprocess"
 LATEST = "latest"
+SUMMARY_FILE = "summary.json"
+#: The summary's format, for a reader written for a later one.
+SUMMARY_FORMAT = 1
+#: The job's time for the summary, on top of the command's: `SUMMARY_BASE_MINUTES`,
+#: which covers the minute and a half a cancelled campaign is waited on
+#: (`submit.slurm.SETTLE_TRIES`), and a minute per `SUMMARY_TASKS_PER_MINUTE`
+#: tasks per CPU.  On DelftBlue's ``/scratch`` one reader read 6 outcomes a
+#: second and eight read 46, about 360 a minute per reader; this allows three
+#: times as long.
+SUMMARY_BASE_MINUTES = 5
+SUMMARY_TASKS_PER_MINUTE = 120
+#: A summary-only job's memory per CPU (MB): it holds the outcomes and nothing
+#: else, so the campaign's (sized for its programs) would be held for nothing.
+SUMMARY_MEM_PER_CPU = 1000
 #: The ``--task-id`` the wrapper is given for the hook, in a halt record it writes.
 TASK_ID = "postprocess"
 
@@ -68,7 +99,12 @@ def generation_dir(tasks_path: Path, generation: int) -> Path:
 
 
 def is_declared(data: TasksFile) -> bool:
+    """Whether anything runs at the end: the summary, a command, or both."""
     return "postprocess" in data
+
+
+def has_command(table: PostprocessTable) -> bool:
+    return "command" in table
 
 
 def is_due(data: TasksFile) -> bool:
@@ -91,12 +127,32 @@ def live_arrays(data: TasksFile) -> list[str]:
     return list(arrays)
 
 
-def unsettled(data: TasksFile) -> int:
-    """How many tasks are still ``pending`` or ``submitted``, once every
-    outcome that exists has been read; `data` is settled in memory, as ``scut
-    status`` does it, and not written."""
-    reconcile(data)
+def started(data: TasksFile) -> list[Task]:
+    """The tasks that have been run or submitted: those that may have an outcome."""
+    return [t for t in data["tasks"] if t["status"] != "pending"]
+
+
+def unsettled(data: TasksFile, outcomes: dict[str, Found]) -> int:
+    """How many tasks are still ``pending`` or ``submitted`` once `outcomes` (task
+    id -> what was read) are taken into account; `data` is settled in memory,
+    as ``scut status`` does it, and not written."""
+    settle(data, outcomes)
     return sum(1 for t in data["tasks"] if t["status"] in ("pending", "submitted"))
+
+
+def read_missing(data: TasksFile, outcomes: dict[str, Found], readers: int | None = None) -> None:
+    """Read every started task's outcome that `outcomes` lacks or has as None,
+    into it.  Only those: a look again for late ones reads only the late ones.
+    `readers` at a time; by default, one per CPU of the job this runs in
+    (`products.default_readers`)."""
+    todo = [t for t in started(data) if outcomes.get(t["id"]) is None]
+    outcomes.update(read_outcomes(todo, readers))
+
+
+def local_readers(table: PostprocessTable) -> int:
+    """How many outcomes a local run's summary reads at once: as many as the
+    table gives the hook CPUs, as a Slurm job would have."""
+    return min(table.get("cpus", 1), READERS)
 
 
 def values(tasks_path: Path, generation: int) -> dict[str, str]:
@@ -106,6 +162,7 @@ def values(tasks_path: Path, generation: int) -> dict[str, str]:
         "tasks_json": str(resolved),
         "campaign_dir": str(resolved.parent),
         "postprocess_dir": str(generation_dir(resolved, generation)),
+        "summary_json": str(summary_path(resolved, generation)),
     }
 
 
@@ -121,14 +178,17 @@ def command(table: PostprocessTable, tasks_path: Path, generation: int) -> list[
     def one(m: re.Match[str]) -> str:
         return known.get(m.group("braced") or "", m.group())
 
-    return [PLACEHOLDER.sub(one, token) for token in table["command"]]
+    return [PLACEHOLDER.sub(one, token) for token in table.get("command", [])]
 
 
 def wrapper_argv(data: TasksFile, tasks_path: Path, generation: int) -> list[str]:
     """The exact argv a runner starts for one generation: the wrapper, which
-    refuses to start while the campaign is halted, and the hook's command."""
+    refuses to start while the campaign is halted, and the hook's command.
+    Empty when there is no command: the summary is all that runs."""
     assert is_declared(data)  # noqa: S101 -- narrowing: callers ask `is_due` first
     table = data["postprocess"]
+    if not has_command(table):
+        return []
     return [
         data["wrapper_python"],
         data["wrapper_path"],
@@ -143,12 +203,22 @@ def wrapper_argv(data: TasksFile, tasks_path: Path, generation: int) -> list[str
     ]
 
 
-def resources(table: PostprocessTable, limits: ResourceLimits) -> ResourceLimits:
-    """What the hook's own job asks Slurm for: its time, one CPU unless it says
-    more, and the campaign's memory per CPU unless it says another."""
+def resources(table: PostprocessTable, limits: ResourceLimits, tasks: int) -> ResourceLimits:
+    """What the hook's own job asks Slurm for: the summary's time for `tasks`
+    tasks, read one per CPU at a time (`products.default_readers`), plus the
+    command's; one CPU unless the table says more; and the command's memory
+    per CPU, else the campaign's, or for a summary alone, a little."""
+    cpus = table.get("cpus", 1)
+    readers = min(cpus, READERS)
+    per_minute = SUMMARY_TASKS_PER_MINUTE * readers
+    minutes = SUMMARY_BASE_MINUTES + -(-tasks // per_minute) if table["summary"] else 0
+    if not has_command(table):
+        return ResourceLimits(
+            time_limit_minutes=minutes, cpus=cpus, mem_per_cpu=SUMMARY_MEM_PER_CPU
+        )
     return ResourceLimits(
-        time_limit_minutes=table["time_limit_minutes"],
-        cpus=table.get("cpus", 1),
+        time_limit_minutes=minutes + table.get("time_limit_minutes", 0),
+        cpus=cpus,
         mem_per_cpu=table.get("mem_per_cpu", limits.mem_per_cpu),
     )
 
@@ -232,6 +302,127 @@ def repoint_latest(tasks_path: Path, generation: int) -> bool:
     return True
 
 
+def summary_path(tasks_path: Path, generation: int) -> Path:
+    return generation_dir(tasks_path, generation) / SUMMARY_FILE
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryEntry:
+    """One task in a `Summary`."""
+
+    #: The Slurm job (``<array>_<index>``) the outcome is from; None for a local run.
+    slurm_job_id: str | None
+    #: Its ``outcome.json``, verbatim; None if it had none when the summary was written.
+    outcome: dict[str, Any] | None
+
+    def to_json(self) -> dict[str, Any]:
+        return {"slurm_job_id": self.slurm_job_id, "outcome": self.outcome}
+
+
+@dataclass(frozen=True)
+class Summary:
+    """``postprocess/<n>/summary.json``: every started task's outcome in one file.
+
+    An outcome is copied as the wrapper wrote it, so ``outcome.json`` stays
+    the one definition of what an outcome says.  An entry stands for the run
+    of its Slurm job only (`outcome_of`): a task run again since has a new job,
+    and is read from its run dir as before.
+    """
+
+    generation: int
+    #: When it was written (``clock.iso``).
+    written_at: str
+    #: Task id -> its entry; pending tasks have none.
+    tasks: dict[str, SummaryEntry]
+    #: Fields a later scut wrote, kept so a rewrite would not lose them.
+    unknown: dict[str, Any] = field(default_factory=dict)
+
+    def outcome_of(self, task: Task) -> dict[str, Any] | None:
+        """`task`'s outcome if the summary has it for the job the task ran as.
+        None says nothing more: an outcome may have appeared since."""
+        entry = self.tasks.get(task["id"])
+        if entry is None or entry.slurm_job_id != task.get("slurm_job_id"):
+            return None
+        return entry.outcome
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "format": SUMMARY_FORMAT,
+            "generation": self.generation,
+            "written_at": self.written_at,
+            "tasks": {tid: e.to_json() for tid, e in self.tasks.items()},
+            **self.unknown,
+        }
+
+    @classmethod
+    def from_json(cls, record: dict[str, Any]) -> Summary:
+        """Lenient about entries: one that is not what this scut writes is left out."""
+        known = ("format", "generation", "written_at", "tasks")
+        tasks = {}
+        for tid, entry in (record.get("tasks") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            outcome = entry.get("outcome")
+            job = entry.get("slurm_job_id")
+            tasks[str(tid)] = SummaryEntry(
+                slurm_job_id=str(job) if job is not None else None,
+                outcome=outcome if isinstance(outcome, dict) else None,
+            )
+        return cls(
+            generation=int(record["generation"]),
+            written_at=str(record.get("written_at", "")),
+            tasks=tasks,
+            unknown={k: v for k, v in record.items() if k not in known},
+        )
+
+
+def summarize(data: TasksFile, outcomes: dict[str, Found], generation: int) -> Summary:
+    """The summary of `data`'s started tasks, from `outcomes` (task id -> what was read)."""
+    return Summary(
+        generation=generation,
+        written_at=clock.iso(clock.now()),
+        tasks={
+            t["id"]: SummaryEntry(t.get("slurm_job_id"), outcomes.get(t["id"]))
+            for t in started(data)
+        },
+    )
+
+
+def write_summary(tasks_path: Path, summary: Summary) -> Path:
+    """Publish `summary` into its generation's directory, atomically: written
+    under another name and renamed, so a reader sees all of it or none."""
+    path = summary_path(tasks_path, summary.generation)
+    tmp = path.with_name(f".{SUMMARY_FILE}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(summary.to_json()))
+    tmp.replace(path)
+    return path
+
+
+def newest_summary(tasks_path: Path) -> Summary | None:
+    """The summary of the newest generation that has one, whatever became of
+    its command (``latest`` only follows commands that succeeded).  None if
+    there is none, or it cannot be read: a reader then reads the run dirs."""
+    root = hook_dir(tasks_path)
+    try:
+        generations = sorted(
+            (int(p.name) for p in root.iterdir() if p.name.isdigit()), reverse=True
+        )
+    except OSError:
+        return None
+    for generation in generations:
+        try:
+            record = json.loads(summary_path(tasks_path, generation).read_text())
+        except FileNotFoundError:
+            continue
+        except (OSError, json.JSONDecodeError):
+            return None
+        try:
+            return Summary.from_json(record)
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
+
+
 class Phase(StrEnum):
     """Where the hook stands, in the words of ``scut status``."""
 
@@ -254,13 +445,15 @@ class HookStatus:
     generation: int | None = None
     #: What went wrong, for ``failed``, or why it did not run, for ``skipped``.
     why: str | None = None
+    #: What runs: ``postprocess`` for a command, ``summary`` for the summary alone.
+    what: str = "postprocess"
 
     def line(self) -> str:
         """One fragment for ``scut status``'s header."""
         if self.generation is None:
-            return f"postprocess: {self.phase}"
+            return f"{self.what}: {self.phase}"
         why = f" ({self.why})" if self.why else ""
-        return f"postprocess: generation {self.generation} {self.phase}{why}"
+        return f"{self.what}: generation {self.generation} {self.phase}{why}"
 
     def to_json(self) -> dict[str, object]:
         return {"phase": str(self.phase), "generation": self.generation, "why": self.why}
@@ -272,14 +465,15 @@ def status(data: TasksFile, tasks_path: Path) -> HookStatus:
     reads as in flight."""
     if not is_declared(data):
         return HookStatus(Phase.NONE)
+    what = "postprocess" if has_command(data["postprocess"]) else "summary"
     runs = data.get("postprocess_runs", [])
     if is_due(data) or not runs or runs[-1].get("cancelled"):
-        return HookStatus(Phase.WAITING)
+        return HookStatus(Phase.WAITING, what=what)
     generation = runs[-1]["generation"]
     outcome = read_outcome(generation_dir(tasks_path, generation))
     if outcome is None:
-        return HookStatus(Phase.IN_FLIGHT, generation)
-    return _ended(generation, outcome)
+        return HookStatus(Phase.IN_FLIGHT, generation, what=what)
+    return replace(_ended(generation, outcome), what=what)
 
 
 def _ended(generation: int, outcome: dict[str, Any]) -> HookStatus:

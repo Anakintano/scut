@@ -47,8 +47,10 @@ quietly corrupting a comparison:
   with ``--dependency=afterany`` on the arrays still live, holding back one slot
   of the quota for it.  Work submitted later cancels one that has not ended
   (`cancel_stale_postprocess`) and has a new one attached after it.  The job
-  (`run_postprocess`) reads the campaign when it starts: halted, or with a task
-  that has no outcome, it runs nothing.
+  (`run_postprocess`) reads every outcome when it starts and writes them into
+  one ``summary.json``; then, halted or with a task that has no outcome, it
+  runs no command.  Every campaign gets the job, for its summary, unless its
+  config turns the summary off and names no command.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **A run goes on to its time limit.**  submitit asks Slurm for ``SIGUSR2``
@@ -93,9 +95,9 @@ from scut import alerts, clock, halt, postprocess
 from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
-from scut.products import read_outcome, reconcile
+from scut.products import Found, read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT, write_skipped_outcome
+from scut.wrap import HALT_EXIT, write_skipped_outcome, write_summary_only_outcome
 
 from .common import (
     LOCKED,
@@ -622,7 +624,7 @@ def attach_postprocess(
     queued = queued_array_ids()
     after = [a for a in postprocess.live_arrays(data) if a in queued]
     extra = {"dependency": "afterany:" + ":".join(after)} if after else None
-    hook = postprocess.resources(data["postprocess"], limits)
+    hook = postprocess.resources(data["postprocess"], limits, len(data["tasks"]))
     executor = _executor(tasks_path, slurm_cfg, hook, extra)
     executor.update_parameters(
         name=f"{slurm_cfg.experiment_name}-v{tasks_path.parent.name}:postprocess"
@@ -649,16 +651,32 @@ def attach_postprocess(
     logger.success(f"queued the postprocess hook, generation {generation} (job {job_id}), {waits}")
 
 
-def _wait_until_settled(tasks_path: Path) -> int:
+def _wait_until_settled(data: TasksFile, outcomes: dict[str, Found]) -> int:
     """How many tasks have no outcome, once `SETTLE_TRIES` looks have been taken
-    (fewer if every task has one sooner)."""
+    (fewer if every task has one sooner).  Each look reads only the outcomes
+    still missing, into `outcomes`; `data` is settled in memory, not written."""
     left = 0
     for attempt in range(SETTLE_TRIES):
-        left = postprocess.unsettled(json.loads(tasks_path.read_text()))
+        postprocess.read_missing(data, outcomes)
+        left = postprocess.unsettled(data, outcomes)
         if left == 0 or attempt == SETTLE_TRIES - 1:
             break
         time.sleep(SETTLE_PAUSE)
     return left
+
+
+def _write_summary(
+    tasks: Path, data: TasksFile, outcomes: dict[str, Found], generation: int
+) -> None:
+    """The generation's ``summary.json``, if the config wants one.  Never raises:
+    the command runs whether or not the summary could be written."""
+    if not data["postprocess"]["summary"]:
+        return
+    try:
+        path = postprocess.write_summary(tasks, postprocess.summarize(data, outcomes, generation))
+        logger.info(f"wrote {path}")
+    except Exception as e:  # the summary is a convenience; the command is what was asked
+        logger.warning(f"could not write the summary of generation {generation}: {e!r}")
 
 
 def _was_cancelled(tasks_path: Path, generation: int) -> bool:
@@ -676,21 +694,35 @@ def _was_cancelled(tasks_path: Path, generation: int) -> bool:
 def run_postprocess(argv: list[str], run_dir: str, tasks_path: str, generation: int) -> int:
     """Executed on the compute node, for the hook's job.  Picklable, like `run_one`.
 
-    Starts the hook's command through the wrapper unless the campaign was
-    halted or cancelled (see `scut.postprocess`); either way ``outcome.json``
-    in `run_dir` says what happened.  Plain values only, as in `run_one`.  A
-    command that fails raises `RunFailedError`, so Slurm says ``FAILED``.
+    Reads every started task's outcome and writes the summary, then starts the
+    hook's command (`argv`, empty when there is none) through the wrapper,
+    unless the campaign was halted or cancelled (see `scut.postprocess`);
+    either way ``outcome.json`` in `run_dir` says what happened.  Plain values
+    only, as in `run_one`.  A command that fails raises `RunFailedError`, so
+    Slurm says ``FAILED``.
 
     Never touches ``tasks.json``, which only ``scut submit`` writes under its
     lock.  On success the hook's ``postprocess/latest`` is pointed at it, and
-    the alert is sent from here, with the result already in place.
+    for a command the alert is sent from here, with the result already in place.
     """
     signal.signal(signal.SIGUSR2, _ignore_signal)  # as in `run_one`
     tasks, directory = Path(tasks_path), Path(run_dir)
-    if halt.path(tasks).exists():
+    data: TasksFile = json.loads(tasks.read_text())
+    outcomes: dict[str, Found] = {}
+    halted = halt.path(tasks).exists()
+    if halted:
+        postprocess.read_missing(data, outcomes)  # once: a halted campaign is not waited on
+        left = 0
+    else:
+        left = _wait_until_settled(data, outcomes)
+    _write_summary(tasks, data, outcomes, generation)
+    if not argv:
+        write_summary_only_outcome(directory)
+        postprocess.repoint_latest(tasks, generation)
+        return 0
+    if halted:
         write_skipped_outcome(directory, "the campaign is halted")
         return 0
-    left = _wait_until_settled(tasks)
     if left:
         write_skipped_outcome(
             directory,
@@ -848,8 +880,10 @@ def _submit(  # noqa: PLR0915 -- one submission, top to bottom; the hook adds it
     hooked = postprocess.is_declared(data)
     if rerun_postprocess and not hooked:
         raise Refusal(
-            f"{tasks_path} declares no [postprocess] hook, so there is none to run again",
-            "add [postprocess] to the config and build a new campaign (docs/postprocess.rst)",
+            f"{tasks_path} runs nothing at the end (no summary, no command), "
+            f"so there is nothing to run again",
+            "build a new campaign from a config that does not turn the summary off "
+            "(docs/postprocess.rst)",
         )
 
     # First, arrays an interrupted submit queued but could not record.

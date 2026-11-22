@@ -1,4 +1,5 @@
-"""The postprocess hook: declared in the config, run once the campaign has finished.
+"""The postprocess hook: the summary, and a command if the config declares one,
+run once the campaign has finished.
 
 Local runs are exercised end to end (a real wrapper, a real hook command).  On
 Slurm, nothing is submitted: a stand-in executor records what would be queued,
@@ -16,13 +17,14 @@ import tomllib
 import types
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
-from test_toolchain import MINIMAL_CONFIG
+from test_toolchain import MINIMAL_CONFIG, NO_SUMMARY
 
-from scut import alerts, cli, config, halt, postprocess
+from scut import alerts, cli, config, halt, postprocess, products
 from scut.config import Refusal, ScutError
-from scut.model import TasksFile
+from scut.model import ResourceLimits, TasksFile
 from scut.submit import slurm
 from scut.wrap import create_halt
 
@@ -72,10 +74,23 @@ def validate(extra: str):
     return config.validate(tomllib.loads(MINIMAL_CONFIG.replace("${root}", "/x") + extra), "c")
 
 
-def test_a_config_without_a_hook_builds_the_tasks_json_it_always_did(tmp_path):
+def test_a_config_without_postprocess_gets_the_summary(tmp_path):
     tasks = build(tmp_path, MINIMAL_CONFIG)
+    assert read(tasks)["postprocess"] == {"summary": True}
+    line = postprocess.status(read(tasks), tasks).line()
+    assert line == "summary: waiting for the campaign to finish"
+
+
+def test_with_the_summary_off_and_no_command_nothing_is_recorded(tmp_path):
+    """The tasks.json a campaign got before the summary: nothing runs at the end."""
+    tasks = build(tmp_path, MINIMAL_CONFIG + NO_SUMMARY)
     assert "postprocess" not in read(tasks)
     assert postprocess.status(read(tasks), tasks).line() == "postprocess: none"
+
+
+def test_cpus_may_be_given_for_the_summary_alone():
+    cfg = validate("[postprocess]\ncpus = 4\n")
+    assert cfg.postprocess == {"summary": True, "cpus": 4}
 
 
 def test_the_hook_is_recorded_with_its_placeholders_unfilled(tmp_path):
@@ -94,6 +109,14 @@ def test_the_hook_is_recorded_with_its_placeholders_unfilled(tmp_path):
         ('[postprocess]\ncommand = ["x"]\n', "time_limit_minutes"),
         ('[postprocess]\ncommand = ["x"]\ntime_limit_minutes = 0\n', "positive whole number"),
         ('[postprocess]\ncommand = ["x"]\ntime_limit_minutes = 5\ncpu = 2\n', "unknown key"),
+        ('[postprocess]\nsummary = "yes"\n', "true or false"),
+        ("[postprocess]\ntime_limit_minutes = 5\n", "no `command`"),
+        ("[postprocess]\ncpus = 0\n", "positive whole number"),
+        (
+            '[postprocess]\nsummary = false\ncommand = ["x", "${summary_json}"]\n'
+            "time_limit_minutes = 5\n",
+            "summary = false",
+        ),
     ],
 )
 def test_a_malformed_hook_is_refused_at_build(extra, message):
@@ -232,9 +255,9 @@ def test_a_halted_campaign_gets_no_hook(tmp_path, capsys):
 
 
 def test_a_rerun_flag_on_a_campaign_without_a_hook_is_refused(tmp_path, capsys):
-    tasks = build(tmp_path, MINIMAL_CONFIG)
+    tasks = build(tmp_path, MINIMAL_CONFIG + NO_SUMMARY)
     assert run_local(tasks, "--postprocess") == 1
-    assert "declares no [postprocess]" in capsys.readouterr().err
+    assert "runs nothing at the end" in capsys.readouterr().err
 
 
 def test_scheduling_with_the_flag_is_refused(tmp_path, capsys):
@@ -327,7 +350,8 @@ def test_the_hook_is_queued_after_the_last_array_and_waits_for_them(tmp_path, qu
     assert [a["size"] for a in queue.arrays] == [2, 1]
     [hook] = queue.hooks
     assert hook["slurm_additional_parameters"]["dependency"] == "afterany:100:101"
-    assert hook["timeout_min"] == 5
+    # The command's 5 minutes, and the summary's for 3 tasks read one at a time.
+    assert hook["timeout_min"] == 5 + postprocess.SUMMARY_BASE_MINUTES + 1
     assert hook["cpus_per_task"] == 1
     assert hook["name"] == f"t-v{tasks.parent.name}:postprocess"
     data = read(tasks)
@@ -359,11 +383,44 @@ def test_the_hook_asks_for_what_the_config_says(tmp_path, queue):
     assert hook["slurm_additional_parameters"]["mem-per-cpu"] == "777"
 
 
-def test_no_hook_is_queued_for_a_campaign_that_declares_none(tmp_path, queue):
+def test_a_campaign_without_postprocess_gets_a_small_summary_job(tmp_path, queue):
     tasks = build(tmp_path, MINIMAL_CONFIG)
+    assert slurm.submit(tasks) == 0
+    [hook] = queue.hooks
+    assert hook["args"][0] == [], "no command for the job to run"
+    assert hook["cpus_per_task"] == 1
+    assert hook["slurm_additional_parameters"]["mem-per-cpu"] == str(
+        postprocess.SUMMARY_MEM_PER_CPU
+    )
+    assert postprocess.status(read(tasks), tasks).line() == "summary: generation 1 in flight"
+
+
+def test_no_job_is_queued_with_the_summary_off_and_no_command(tmp_path, queue):
+    tasks = build(tmp_path, MINIMAL_CONFIG + NO_SUMMARY)
     assert slurm.submit(tasks) == 0
     assert queue.hooks == []
     assert "postprocess_runs" not in read(tasks)
+
+
+LIMITS = ResourceLimits(time_limit_minutes=60, cpus=1, mem_per_cpu=4000)
+
+
+@pytest.mark.parametrize(
+    ("table", "tasks", "minutes"),
+    [
+        ({"summary": True}, 6000, postprocess.SUMMARY_BASE_MINUTES + 50),  # one at a time
+        ({"summary": True, "cpus": 8}, 6000, postprocess.SUMMARY_BASE_MINUTES + 7),
+        ({"summary": True, "cpus": 32}, 6000, postprocess.SUMMARY_BASE_MINUTES + 7),  # capped
+        ({"summary": False, "command": ["x"], "time_limit_minutes": 30}, 6000, 30),
+        (
+            {"summary": True, "command": ["x"], "time_limit_minutes": 30},
+            100,
+            30 + postprocess.SUMMARY_BASE_MINUTES + 1,
+        ),
+    ],
+)
+def test_the_jobs_time_is_the_summarys_for_its_cpus_plus_the_commands(table, tasks, minutes):
+    assert postprocess.resources(table, LIMITS, tasks).time_limit_minutes == minutes
 
 
 def test_a_slot_of_the_quota_is_kept_for_the_hook(tmp_path, queue, monkeypatch):
@@ -455,8 +512,8 @@ def test_postprocess_replaces_a_hook_in_flight(tmp_path, queue):
 
 
 def test_the_flag_is_refused_for_a_campaign_without_a_hook(tmp_path, queue):
-    tasks = build(tmp_path, MINIMAL_CONFIG)
-    with pytest.raises(Refusal, match="declares no"):
+    tasks = build(tmp_path, MINIMAL_CONFIG + NO_SUMMARY)
+    with pytest.raises(Refusal, match="runs nothing at the end"):
         slurm.submit(tasks, rerun_postprocess=True)
 
 
@@ -587,6 +644,205 @@ def test_the_job_never_writes_tasks_json(finished):
     argv, directory, tasks, generation = node(finished)
     slurm.run_postprocess(argv, directory, tasks, generation)
     assert finished.read_bytes() == before
+
+
+def summary_of(directory: str) -> dict:
+    return json.loads((Path(directory) / "summary.json").read_text())
+
+
+def test_the_job_writes_every_started_tasks_outcome_into_the_summary(finished):
+    argv, directory, tasks, generation = node(finished)
+    assert slurm.run_postprocess(argv, directory, tasks, generation) == 0
+    summary = summary_of(directory)
+    assert summary["format"] == postprocess.SUMMARY_FORMAT
+    assert summary["generation"] == generation
+    for t in read(finished)["tasks"]:
+        own = json.loads((Path(t["run_dir"]) / "outcome.json").read_text())
+        assert summary["tasks"][t["id"]]["outcome"] == own
+
+
+def test_the_command_is_given_the_summary(finished):
+    data = read(finished)
+    script = (
+        "import json, pathlib, sys; n = len(json.load(open(sys.argv[1]))['tasks']); "
+        "pathlib.Path(sys.argv[2], 'n.txt').write_text(str(n))"
+    )
+    data["postprocess"]["command"] = [
+        sys.executable,
+        "-c",
+        script,
+        "${summary_json}",
+        "${postprocess_dir}",
+    ]
+    finished.write_text(json.dumps(data))
+    argv, directory, tasks, generation = node(finished)
+    assert slurm.run_postprocess(argv, directory, tasks, generation) == 0
+    assert (Path(directory) / "n.txt").read_text() == str(len(data["tasks"]))
+
+
+def test_a_summary_only_job_lands_and_moves_latest_quietly(finished):
+    data = read(finished)
+    data["postprocess"] = {"summary": True}
+    finished.write_text(json.dumps(data))
+    argv, directory, tasks, generation = node(finished)
+    assert argv == []
+    assert slurm.run_postprocess(argv, directory, tasks, generation) == 0
+    assert summary_of(directory)["tasks"]
+    assert (finished.parent / "postprocess" / "latest").readlink() == Path(str(generation))
+    data = read(finished)
+    postprocess.record(data, generation, job_id="1", after=[])
+    assert postprocess.status(data, finished).line() == f"summary: generation {generation} landed"
+    assert kinds() == [], "an alert for every campaign's summary would be noise"
+
+
+def test_a_halted_campaign_gets_its_summary_but_not_the_command(finished):
+    create_halt(halt.path(finished), [], when="start", task_id=None, run_dir=finished.parent)
+    argv, directory, tasks, generation = node(finished)
+    assert slurm.run_postprocess(argv, directory, tasks, generation) == 0
+    assert len(summary_of(directory)["tasks"]) == len(read(finished)["tasks"])
+    assert not (Path(directory) / "out.txt").exists()
+
+
+def test_a_cancelled_task_is_in_the_summary_with_no_outcome(finished):
+    data = read(finished)
+    victim = data["tasks"][0]
+    victim["status"], victim["slurm_job_id"] = "submitted", "7_0"
+    finished.write_text(json.dumps(data))
+    (Path(victim["run_dir"]) / "outcome.json").unlink()
+    argv, directory, tasks, generation = node(finished)
+    slurm.run_postprocess(argv, directory, tasks, generation)
+    entry = summary_of(directory)["tasks"][victim["id"]]
+    assert entry == {"slurm_job_id": "7_0", "outcome": None}
+
+
+def test_a_look_again_reads_only_the_outcomes_still_missing(finished, monkeypatch):
+    data = read(finished)
+    victim = data["tasks"][0]
+    victim["status"], victim["slurm_job_id"] = "submitted", "7_0"
+    finished.write_text(json.dumps(data))
+    (Path(victim["run_dir"]) / "outcome.json").unlink()
+    reads: list[str] = []
+    real = products.read_outcome
+
+    def counted(run_dir):
+        reads.append(str(run_dir))
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", counted)
+    argv, directory, tasks, generation = node(finished)
+    slurm.run_postprocess(argv, directory, tasks, generation)
+    n = len(data["tasks"])
+    assert len([r for r in reads if r != directory]) == n + slurm.SETTLE_TRIES - 1
+
+
+def test_the_command_runs_although_the_summary_could_not_be_written(finished, monkeypatch):
+    def broken(*_a):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(postprocess, "write_summary", broken)
+    argv, directory, tasks, generation = node(finished)
+    assert slurm.run_postprocess(argv, directory, tasks, generation) == 0
+    assert (Path(directory) / "out.txt").read_text() == "hi"
+    assert not (Path(directory) / "summary.json").exists()
+
+
+def test_a_job_with_one_cpu_reads_one_outcome_at_a_time(finished, monkeypatch):
+    """Parallel only when asked: the job's threads follow the CPUs it was given."""
+    import threading
+
+    monkeypatch.setenv("SLURM_JOB_ID", "5")
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+    threads: set[str] = set()
+    real = products.read_outcome
+
+    def which(run_dir):
+        threads.add(threading.current_thread().name)
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", which)
+    argv, directory, tasks, generation = node(finished)
+    slurm.run_postprocess(argv, directory, tasks, generation)
+    assert threads == {threading.current_thread().name}
+
+
+@pytest.mark.parametrize(
+    ("env", "readers"),
+    [
+        ({}, products.READERS),  # a login node, or one's own machine
+        ({"SLURM_JOB_ID": "5"}, 1),  # a job that asked for no CPUs has one
+        ({"SLURM_JOB_ID": "5", "SLURM_CPUS_PER_TASK": "4"}, 4),
+        ({"SLURM_JOB_ID": "5", "SLURM_CPUS_PER_TASK": "64"}, products.READERS),
+    ],
+)
+def test_readers_follow_the_jobs_cpus(monkeypatch, env, readers):
+    for key in ("SLURM_JOB_ID", "SLURM_CPUS_PER_TASK"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert products.default_readers() == readers
+
+
+def test_a_local_run_ends_with_the_summary(tmp_path):
+    tasks = build(
+        tmp_path, MINIMAL_CONFIG.replace('"echo"', f'"{sys.executable}", "-c", "pass", "echo"')
+    )
+    assert run_local(tasks) == 0
+    summary = summary_of(str(tasks.parent / "postprocess" / "1"))
+    assert all(e["outcome"]["exit_code"] == 0 for e in summary["tasks"].values())
+    assert postprocess.status(read(tasks), tasks).line() == "summary: generation 1 landed"
+
+
+def test_a_local_summary_reads_as_many_at_once_as_the_hook_has_cpus():
+    assert postprocess.local_readers({"summary": True}) == 1
+    assert postprocess.local_readers({"summary": True, "cpus": 4}) == 4
+    assert postprocess.local_readers({"summary": True, "cpus": 64}) == products.READERS
+
+
+# --------------------------------------------------------------------------
+# reading a summary
+# --------------------------------------------------------------------------
+
+
+def test_the_newest_summary_is_found_whatever_became_of_its_command(tmp_path):
+    tasks = tmp_path / "tasks.json"
+    for generation in (1, 2):
+        postprocess.generation_dir(tasks, generation).mkdir(parents=True)
+        postprocess.write_summary(
+            tasks,
+            postprocess.Summary(
+                generation, "t", {"a": postprocess.SummaryEntry("9_0", {"x": generation})}
+            ),
+        )
+    postprocess.generation_dir(tasks, 3).mkdir()  # in flight: no summary yet
+    postprocess.repoint_latest(tasks, 1)  # generation 2's command failed
+    found = postprocess.newest_summary(tasks)
+    assert found is not None
+    assert found.generation == 2
+
+
+def test_a_summary_stands_only_for_the_job_it_was_written_for():
+    summary = postprocess.Summary(1, "t", {"a": postprocess.SummaryEntry("9_0", {"exit_code": 0})})
+    same: Any = {"id": "a", "slurm_job_id": "9_0"}
+    rerun: Any = {"id": "a", "slurm_job_id": "12_0"}
+    assert summary.outcome_of(same) == {"exit_code": 0}
+    assert summary.outcome_of(rerun) is None
+
+
+def test_a_summary_keeps_what_a_later_scut_wrote():
+    record = {
+        "format": 2,
+        "generation": 1,
+        "written_at": "t",
+        "tasks": {"a": {"slurm_job_id": None, "outcome": None}, "b": "not an entry"},
+        "hosts": ["n1"],
+    }
+    summary = postprocess.Summary.from_json(record)
+    assert list(summary.tasks) == ["a"]
+    assert summary.to_json()["hosts"] == ["n1"]
+
+
+def test_no_summary_is_none(tmp_path):
+    assert postprocess.newest_summary(tmp_path / "tasks.json") is None
 
 
 # --------------------------------------------------------------------------

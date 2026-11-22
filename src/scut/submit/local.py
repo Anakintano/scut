@@ -29,10 +29,10 @@ done.  The lifecycle of one run (``run_local``, then ``_run_locally``):
    running on as an orphan; the run ends once every such group is gone.
    Cut-off tasks go back to ``pending`` (flagged ``interrupted``), not
    ``failed``; unstarted ones were never touched.
-5. **Postprocess.**  If the config declares a ``[postprocess]`` hook and nothing
-   is left pending, the hook runs now, in this process's lock, through the
-   wrapper (`scut.postprocess`); a run that stopped early or halted does not
-   run it.
+5. **Postprocess.**  If nothing is left pending, the summary is written and the
+   ``[postprocess]`` command, if there is one, runs now, in this process's
+   lock, through the wrapper (`scut.postprocess`); a run that stopped early or
+   halted does neither.
 6. **Wrap-up.**  Outcome is ``halted``, ``interrupted``, ``failed`` or ``done``.
    It is written to ``<version_dir>/schedules/<id>.json`` (if systemd started
    the run) and printed with ``--json``.  Exit code ``HALTED`` (75) if the
@@ -65,9 +65,9 @@ from loguru import logger
 from scut import alerts, clock, halt, postprocess
 from scut.config import Refusal
 from scut.model import HaltRecord, NodeChecks, Task, TasksFile, WrapperInvocation
-from scut.products import produced_from, read_outcome
+from scut.products import Found, produced_from, read_outcome
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT
+from scut.wrap import HALT_EXIT, write_summary_only_outcome
 
 from . import outcome
 from .common import (
@@ -245,8 +245,10 @@ def run_local(
         remaining = pending_tasks(data, limit)
         if rerun_postprocess and not postprocess.is_declared(data):
             raise Refusal(
-                f"{tasks_path} declares no [postprocess] hook, so there is none to run again",
-                "add [postprocess] to the config and build a new campaign (docs/postprocess.rst)",
+                f"{tasks_path} runs nothing at the end (no summary, no command), "
+                f"so there is nothing to run again",
+                "build a new campaign from a config that does not turn the summary off "
+                "(docs/postprocess.rst)",
             )
         try:
             check_wrapper_python(data, remaining)
@@ -326,6 +328,13 @@ def _postprocess_locally(
     postprocess.record(data, generation, job_id=None, after=[])
     persist(data, tasks_path)
     directory = postprocess.generation_dir(tasks_path, generation)
+    table = data["postprocess"]
+    if table["summary"]:
+        _summarize_locally(data, tasks_path, generation, postprocess.local_readers(table))
+    if not postprocess.has_command(table):
+        write_summary_only_outcome(directory)
+        postprocess.repoint_latest(tasks_path, generation)
+        return 0
     logger.info(f"running the postprocess hook, generation {generation}, in {directory}")
     code = _run_hook_process(
         postprocess.wrapper_argv(data, tasks_path, generation), str(directory), child_stdout
@@ -345,6 +354,20 @@ def _postprocess_locally(
         tasks_path, generation, ended or {"exit_code": code, "signal": None}, directory
     )
     return code
+
+
+def _summarize_locally(data: TasksFile, tasks_path: Path, generation: int, readers: int) -> None:
+    """The generation's ``summary.json``.  Never raises: the command runs
+    whether or not it could be written."""
+    try:
+        outcomes: dict[str, Found] = {}
+        postprocess.read_missing(data, outcomes, readers)
+        path = postprocess.write_summary(
+            tasks_path, postprocess.summarize(data, outcomes, generation)
+        )
+        logger.info(f"wrote {path}")
+    except Exception as e:  # the summary is a convenience; the command is what was asked
+        logger.warning(f"could not write the summary of generation {generation}: {e!r}")
 
 
 def _run_hook_process(argv: list[str], run_dir: str, child_stdout: int | None) -> int:

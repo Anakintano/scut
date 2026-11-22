@@ -16,7 +16,7 @@ shows the state:
        halts/<time>.json              earlier halts, archived when the campaign resumed
        MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
        finished/                      on Slurm: tickets that tell which task finished last
-       postprocess/<n>/               only with [postprocess]: each run of the hook (:doc:`postprocess`)
+       postprocess/<n>/               each run of the hook: summary.json, the command's files (:doc:`postprocess`)
        postprocess/latest -> <n>      the newest run that succeeded
        unrecorded/<job>.json          only if tasks.json could not be written after sbatch
        slurmlogs/

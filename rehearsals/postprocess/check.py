@@ -13,7 +13,13 @@ passes when:
   points at it, and its ``seen.txt`` says ``2 2``, i.e. both tasks had an
   ``outcome.json`` when it began;
 - it began after the last task ended (``started_at_us`` against ``finished_at_us``);
+- its ``summary.json`` has both tasks, each with the ``outcome.json`` of its run dir;
 - with a sacct file, its job is ``COMPLETED``.
+
+``python3 check.py --summary-only <campaign dir>`` checks the campaign of
+``summary-only.toml`` instead: one generation, not cancelled, whose ``outcome.json``
+says ``summary_only``, whose ``summary.json`` has both tasks' outcomes, and which
+``postprocess/latest`` points at.
 
 On master there is no hook: ``[postprocess]`` is ignored, and ``tasks.json`` records no
 generation, so the first check fails.
@@ -67,13 +73,54 @@ def second_generation(campaign: Path, data: dict) -> tuple[str, list[str]]:
         for t in data["tasks"]
         if (Path(t["run_dir"]) / "outcome.json").is_file()
     ]
+    problems += summary_problems(path, data)
     started = outcome.get("started_at_us")
     if started is None or not ended or started < max(ended):
         problems.append("the hook did not begin after the last task ended")
     return f"generation 2 saw {seen} tasks with an outcome", problems
 
 
+def summary_problems(path: Path, data: dict) -> list[str]:
+    """The generation's ``summary.json`` holds every task's ``outcome.json``, verbatim."""
+    if not (path / "summary.json").is_file():
+        return [f"{path.name}: no summary.json"]
+    entries = json.loads((path / "summary.json").read_text())["tasks"]
+    problems = []
+    for t in data["tasks"]:
+        own = Path(t["run_dir"]) / "outcome.json"
+        want = json.loads(own.read_text()) if own.is_file() else None
+        got = entries.get(t["id"], {}).get("outcome")
+        if want is None or got != want:
+            problems.append(f"{path.name}: summary.json has not {t['id']}'s outcome")
+    return problems
+
+
+def summary_only(campaign: Path) -> int:
+    """The campaign of summary-only.toml: one generation, the summary and no command."""
+    data = json.loads((campaign / "tasks.json").read_text())
+    runs = data.get("postprocess_runs", [])
+    path = campaign / "postprocess" / "1"
+    problems = [] if len(runs) == 1 else [f"found {len(runs)} generation(s), wanted 1"]
+    outcome = (
+        json.loads((path / "outcome.json").read_text()) if (path / "outcome.json").is_file() else {}
+    )
+    if not outcome.get("summary_only") or outcome.get("exit_code") != 0:
+        problems.append(
+            f"generation 1 did not end as a summary alone (outcome: {outcome or 'none'})"
+        )
+    problems += summary_problems(path, data)
+    latest = campaign / "postprocess" / "latest"
+    if not latest.is_symlink() or latest.readlink().name != "1":
+        problems.append("postprocess/latest does not point at generation 1")
+    print(f"summary only: {len(runs)} generation(s)")
+    for problem in problems:
+        print(f"PROBLEM: {problem}")
+    return 1 if problems else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[1] == "--summary-only":
+        return summary_only(Path(argv[2]))
     campaign = Path(argv[1])
     data = json.loads((campaign / "tasks.json").read_text())
     runs = data.get("postprocess_runs", [])
