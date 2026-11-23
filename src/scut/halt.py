@@ -51,7 +51,7 @@ from loguru import logger
 from . import clock, dependencies
 from .config import SCUT_ITSELF, SCUT_WRAPPER, Refusal, ScutError
 from .model import ExpectedFile, HaltChange, HaltPoint, HaltRecord, NodeChecks, Task, TasksFile
-from .wrap import HALT_FILE, create_halt, write_halted_outcome
+from .wrap import HALT_FILE, READ_ATTEMPTS, READ_PAUSE_S, create_halt, write_halted_outcome
 
 #: The modules ``run_one`` executes on a node, relative to the scut package.
 #: The wrapper is checked as a file of its own (`SCUT_WRAPPER`).
@@ -87,13 +87,6 @@ def _sha256(p: Path) -> str | None:
         return _digest(p)
     except OSError:
         return None
-
-
-#: Reads of one scut module before giving up, and the seconds between them.
-#: A read of ``/home`` from a node can fail once (a stale NFS handle, an I/O
-#: error) and work a moment later; the campaign this was found in halted on one.
-READ_ATTEMPTS = 4
-READ_PAUSE_S = 2.0
 
 
 class ScutUnreadableError(ScutError):

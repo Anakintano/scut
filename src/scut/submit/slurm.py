@@ -87,7 +87,7 @@ from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT, write_outcome
+from scut.wrap import HALT_EXIT, UNREADABLE_EXIT, write_outcome
 
 from .common import (
     LOCKED,
@@ -393,12 +393,6 @@ class RunFailedError(Exception):
 
     def __str__(self) -> str:
         return f"the run's wrapper exited {self.exit_code}; see its run dir's stderr"
-
-
-#: The exit code recorded for a task that did not start because scut's own files
-#: could not be read on the node (`halt.ScutUnreadableError`).  EX_IOERR of
-#: sysexits.h: it is not a program's code, and not `HALT_EXIT`.
-UNREADABLE_EXIT = 74
 
 
 class CampaignHaltedError(Exception):
