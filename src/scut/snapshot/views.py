@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
+from scut.halt import halted_outcome
 from scut.model import Task
 
 from .model import AcctRow, Arm, QueueRow, TaskView
@@ -70,8 +71,10 @@ def _settled(task: Task, out: Mapping[str, Any] | None) -> TaskView | None:
     """A finished task's view, from its record or its outcome; None if it isn't."""
     if task["status"] in ("done", "failed"):
         code, signal = task.get("exit_code"), task.get("killed_by")
-    elif task["status"] == "submitted" and out is not None:
-        # As `products.reconcile` decides it.
+    elif task["status"] == "submitted" and out is not None and not halted_outcome(out):
+        # As `products.reconcile` decides it.  A halted run's outcome is not an
+        # end: it is what the *previous* submission left (it stays until the
+        # new wrapper starts and clears it), see `task_view`.
         code, signal = out.get("exit_code"), out.get("signal")
     else:
         return None
@@ -143,13 +146,20 @@ def task_view(  # noqa: PLR0911 -- one return per row of the docstring's table
         if task.get("interrupted"):
             return replace(base, state="interrupted", detail=f"exit {task.get('last_exit_code')}")
         return base
-    # submitted, no outcome yet
+    # submitted, no outcome yet (or only a halted run's, which is stale if the
+    # task has been submitted again)
     if not read:
         return replace(base, state="reading")
     jid = str(task.get("slurm_job_id") or "")
+    halted = halted_outcome(outcome)
     if queue is None:  # Slurm not asked: say what is known, no more
+        if halted:  # the halt put it back; whether it was resubmitted, nothing says
+            return replace(base, state="pending", detail="halted")
         return replace(base, state="submitted" if jid else "pending")
     row = queue.get(jid)
+    if row is None and halted:
+        # Not in the queue and its last word was a halt: `submit` will put it back.
+        return replace(base, state="pending", detail="halted")
     if row is not None:
         # squeue states (``%T``) that mean "has a node"; any other is waiting
         # (``PENDING``, ``REQUEUED``, ...), and its reason says why.

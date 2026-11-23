@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -53,13 +54,18 @@ def produced_from(code: int | None, outcome: dict[str, Any] | None) -> bool:
     return bool(code == 0 and outcome and outcome.get("produced") and outcome.get("exit_code") == 0)
 
 
-def reconcile(data: TasksFile) -> bool:
+def reconcile(data: TasksFile, in_flight: Set[str] = frozenset()) -> bool:
     """Settle ``submitted`` tasks whose wrapper has written its outcome.
 
     Slurm runs never report back into ``tasks.json``; their ``outcome.json``
     does.  A halted run goes back to ``pending`` (`scut.halt`).  Changes `data`
     in place; the caller decides whether to persist (only ``submit``, which
     holds the lock, does).  -> whether anything changed.
+
+    `in_flight` are ids of tasks Slurm is running or has queued (read-only
+    callers know them from the snapshot): a halted outcome on one of them is
+    the previous submission's, left until the new wrapper starts, so it must
+    not put the task back.
     """
     changed = False
     for t in data["tasks"]:
@@ -69,6 +75,8 @@ def reconcile(data: TasksFile) -> bool:
         if out is None:
             continue
         if halted_outcome(out):
+            if t["id"] in in_flight:
+                continue
             put_back(t, out)
             changed = True
             continue
