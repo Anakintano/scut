@@ -484,7 +484,9 @@ def test_run_one_fails_the_task_when_scut_cannot_be_read(tmp_path, fake_slurm, m
     assert not (tasks.parent / HALT_FILE).exists()
     assert not (run_dir(tasks) / "argv.json").exists(), "the wrapper was started"
     assert outcome_of(tasks)["exit_code"] == UNREADABLE_EXIT
-    assert kinds() == []
+    assert "campaign.halted" not in kinds(), (
+        "other alerts (a campaign starting) are not this test's"
+    )
 
     monkeypatch.undo()  # the node reads its files again
     fake_slurm[:] = rest
