@@ -52,6 +52,16 @@ Each case exits `HALT_EXIT` and says so in ``outcome.json`` (``halted``, or
 ``dependency_changed``), and the runner puts the task back to ``pending``.
 The halt file is published by hard link, which is atomic on NFS and fails if
 the name is taken, so the first run to notice wins and its record stays.
+A read that *fails* (an ``OSError`` other than "no such file") is not a
+mismatch: a node's view of ``/home`` or ``/scratch`` can fail once and work a
+moment later, and a halt on it stopped a campaign whose files had not changed.
+Such a read is tried again (`READ_ATTEMPTS`), and if it keeps failing the run
+gives no verdict: it exits `UNREADABLE_EXIT` with ``unreadable`` in its
+``outcome.json`` saying what could not be read, which makes its task
+``failed``, and nothing is halted.  The same goes for the other reads the
+wrapper depends on (the halt file, the products it hashes).  A file that is
+gone, or whose content differs, is still a change.
+
 Each file is opened afresh for every check: on DelftBlue a fresh open saw a
 file replaced on another host within about five seconds, so one mismatch is
 taken at its word rather than confirmed by a second.  ``git`` and ``command``
@@ -81,7 +91,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import FrameType, ModuleType
-from typing import IO, Any, Protocol
+from typing import IO, Any, Callable, Protocol, TypeVar
 
 OUTCOME_FILE = "outcome.json"
 #: The campaign file whose presence stops every later run; see the module docstring.
@@ -91,6 +101,16 @@ HALT_FILE = "HALTED.json"
 #: an outcome that says ``halted`` or ``dependency_changed``, since a program
 #: may exit 75 by itself.
 HALT_EXIT = 75
+#: The exit code of a run that could not tell whether it may run, or whether it
+#: ran against what it should, because a read kept failing: ``EX_IOERR``.  Not a
+#: halt: nothing is known to have changed.  The task is ``failed``.
+UNREADABLE_EXIT = 74
+#: Tries at a read that fails, and the seconds between them.  A read from a node
+#: can fail with a stale NFS handle or an I/O error and work a moment later.
+READ_ATTEMPTS = 4
+READ_PAUSE_S = 2.0
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -429,21 +449,74 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def changed_files(expected: Iterable[Expected]) -> list[dict[str, Any]]:
-    """The expected files whose content differs now; a missing or unreadable
-    one counts, with ``found`` None.  One entry per file, as ``HALTED.json``
-    lists them."""
-    changed = []
-    for e in expected:
+@dataclass(frozen=True)
+class Unreadable:
+    """Something the wrapper needed to read and could not, after `READ_ATTEMPTS`."""
+
+    #: The dependency, product or file: ``halt-file`` for the campaign's halt file.
+    name: str
+    path: str
+    #: ``repr`` of the last error.
+    error: str
+
+    def to_json(self) -> dict[str, str]:
+        return {"name": self.name, "path": self.path, "error": self.error}
+
+
+def read_with_retries(path: Path, read: Callable[[Path], T]) -> T:
+    """``read(path)``, tried again after an ``OSError``; the last one is raised.
+
+    A missing file (``FileNotFoundError``) is raised at once: that is an answer,
+    not a failure to get one.
+    """
+    for attempt in range(1, READ_ATTEMPTS + 1):
         try:
-            found: str | None = _sha256(Path(e.path))
-        except OSError:
-            found = None
-        if found != e.sha256:
-            changed.append(
-                {"dependency": e.name, "path": e.path, "expected": e.sha256, "found": found}
+            return read(path)
+        except FileNotFoundError:  # noqa: PERF203 -- a retry loop is a try in a loop
+            raise
+        except OSError as e:
+            if attempt == READ_ATTEMPTS:
+                raise
+            print(
+                f"scut-wrap: cannot read {path} (try {attempt} of {READ_ATTEMPTS}): {e!r}",
+                file=sys.stderr,
             )
-    return changed
+            time.sleep(READ_PAUSE_S)
+    raise AssertionError("unreachable")
+
+
+@dataclass(frozen=True)
+class FileChecks:
+    """What `changed_files` found out about the expected files."""
+
+    #: Files whose content differs or that are gone, as ``HALTED.json`` lists them.
+    changed: list[dict[str, Any]]
+    #: Files that could not be read: no verdict either way, so not a change.
+    unreadable: list[Unreadable]
+
+
+def _check_one(e: Expected) -> dict[str, Any] | Unreadable | None:
+    """One expected file: its change record, `Unreadable`, or None if unchanged."""
+    found: str | None
+    try:
+        found = read_with_retries(Path(e.path), _sha256)
+    except FileNotFoundError:
+        found = None
+    except OSError as err:
+        return Unreadable(e.name, e.path, repr(err))
+    if found == e.sha256:
+        return None
+    return {"dependency": e.name, "path": e.path, "expected": e.sha256, "found": found}
+
+
+def changed_files(expected: Iterable[Expected]) -> FileChecks:
+    """Hash the expected files again.  A missing file is changed (``found`` None);
+    one that cannot be read, after retries, is neither changed nor unchanged."""
+    results = [_check_one(e) for e in expected]
+    return FileChecks(
+        changed=[r for r in results if isinstance(r, dict)],
+        unreadable=[r for r in results if isinstance(r, Unreadable)],
+    )
 
 
 def create_halt(
@@ -498,6 +571,11 @@ def _publish_outcome(run_dir: Path, outcome: dict[str, Any]) -> None:
     tmp.replace(run_dir / OUTCOME_FILE)
 
 
+def _product(p: Path) -> dict[str, Any] | None:
+    """A product's size and sha256, or None if it is not there."""
+    return {"size": p.stat().st_size, "sha256": _sha256(p)} if p.is_file() else None
+
+
 def write_outcome(
     run_dir: Path,
     code: int,
@@ -508,8 +586,14 @@ def write_outcome(
     changed: list[dict[str, Any]] | None = None,
     started_at_us: int | None = None,
     program: Context | None = None,
+    unreadable: Iterable[Unreadable] = (),
 ) -> dict[str, Any]:
     """Check the products and write ``outcome.json``, last and atomically.
+
+    `unreadable` are what could not be read, with any product that cannot be:
+    the run then exits `UNREADABLE_EXIT` (``exit_code``, the program's own
+    being kept as ``program_exit_code``) and is not ``produced``, unless it is
+    a halt, whose ``exit_code`` stays the program's.
 
     `checked` are the files found unchanged at the start, recorded as the
     fingerprints the run ran with; `changed`, those that differed at the end,
@@ -523,11 +607,17 @@ def write_outcome(
     """
     finished_us = now_us()
     found: dict[str, dict[str, Any] | None] = {}
+    cannot_read = list(unreadable)
     for name in products:
         p = run_dir / name
-        found[name] = {"size": p.stat().st_size, "sha256": _sha256(p)} if p.is_file() else None
+        try:
+            found[name] = read_with_retries(p, _product)
+        except OSError as e:
+            found[name] = None
+            cannot_read.append(Unreadable(name, str(p), repr(e)))
+    gave_up = bool(cannot_read) and not changed
     outcome: dict[str, Any] = {
-        "exit_code": code,
+        "exit_code": UNREADABLE_EXIT if gave_up else code,
         "signal": killed_by,
         "finished_at_us": finished_us,
         "products": found,
@@ -535,9 +625,14 @@ def write_outcome(
             code == 0
             and killed_by is None
             and not changed
+            and not cannot_read
             and all(v is not None and v["size"] > 0 for v in found.values())
         ),
     }
+    if cannot_read:
+        outcome["unreadable"] = [u.to_json() for u in cannot_read]
+    if gave_up:
+        outcome["program_exit_code"] = code
     if started_at_us is not None:
         outcome["started_at_us"] = started_at_us
     if program is not None:
@@ -569,6 +664,20 @@ def write_halted_outcome(run_dir: Path, started_at_us: int | None = None) -> dic
     run_dir.mkdir(parents=True, exist_ok=True)
     _publish_outcome(run_dir, outcome)
     return outcome
+
+
+def _give_up(run_dir: Path, unreadable: list[Unreadable], started_at_us: int) -> int:
+    """Before the program: something needed could not be read, so the run does not
+    start.  Not a halt (see the module docstring): the task fails."""
+    for u in unreadable:
+        print(
+            f"scut-wrap: cannot read {u.path} ({u.name}), so not starting: {u.error}",
+            file=sys.stderr,
+        )
+    write_outcome(
+        run_dir, UNREADABLE_EXIT, None, [], started_at_us=started_at_us, unreadable=unreadable
+    )
+    return UNREADABLE_EXIT
 
 
 def build_argparser() -> argparse.ArgumentParser:
@@ -607,62 +716,98 @@ def build_argparser() -> argparse.ArgumentParser:
     return parser
 
 
+def _refuse_to_start(
+    args: argparse.Namespace,
+    expected: list[Expected],
+    halt_file: Path | None,
+    run_dir: Path,
+    started_at_us: int,
+) -> int | None:
+    """Before the program: the exit code of a run that must not start, or None.
+
+    See "Halting" above: a halted campaign, a change, or something that cannot
+    be read (which is not a halt).
+    """
+    if halt_file is not None:
+        try:
+            halted = read_with_retries(halt_file, Path.exists)
+        except OSError as e:
+            unreadable = [Unreadable("halt-file", str(halt_file), repr(e))]
+            return _give_up(run_dir, unreadable, started_at_us)
+        if halted:
+            print(f"scut-wrap: the campaign is halted ({halt_file}); not starting", file=sys.stderr)
+            write_halted_outcome(run_dir, started_at_us)
+            return HALT_EXIT
+    checks = changed_files(expected)
+    if checks.changed:  # a certain change outweighs a file that cannot be read
+        _report_changed(checks.changed, halt_file)
+        if halt_file is not None:
+            create_halt(
+                halt_file, checks.changed, when="start", task_id=args.task_id, run_dir=run_dir
+            )
+        write_halted_outcome(run_dir, started_at_us)
+        return HALT_EXIT
+    if checks.unreadable:
+        return _give_up(run_dir, checks.unreadable, started_at_us)
+    return None
+
+
+def _run(args: argparse.Namespace) -> int:
+    cmd = args.cmd
+    if cmd and cmd[0] == "--":  # `-- cmd ...` is how scut submit passes it
+        cmd = cmd[1:]
+    if not cmd:
+        print("scut-wrap: no command given", file=sys.stderr)
+        return 2
+    started_at_us = now_us()
+    run_dir = Path(args.run_dir or os.environ.get("EXPERIMENT_RUN_DIR", Path.cwd()))
+    run_dir.mkdir(parents=True, exist_ok=True)
+    clear_outcome(run_dir, args.products)
+    expected = [Expected(*e) for e in args.expect_files]
+    halt_file = Path(args.halt_file) if args.halt_file else None
+
+    # Before anything else, and before the program: see "Halting" above.
+    refused = _refuse_to_start(args, expected, halt_file, run_dir, started_at_us)
+    if refused is not None:
+        return refused
+
+    ctx = Context(run_dir, cmd)
+    dump_metadata(ctx, output_envs=args.output_envs)
+    parser_mod = load_parser(args.parser) if args.parser else None
+    ctx.program_started_at_us = now_us()
+    try:
+        code = run_live(ctx, parser_mod, cmd, redir=args.redir)
+    finally:
+        ctx.program_exited_at_us = now_us()
+        ctx.close()
+    checks = changed_files(expected)
+    changed = checks.changed
+    if changed:
+        _report_changed(changed, halt_file)
+        if halt_file is not None:
+            create_halt(halt_file, changed, when="end", task_id=args.task_id, run_dir=run_dir)
+    # After everything else is closed: the sentinel is the last write.
+    outcome = write_outcome(
+        run_dir,
+        code,
+        ctx.killed_by,
+        args.products,
+        checked=expected,
+        changed=changed,
+        started_at_us=started_at_us,
+        program=ctx,
+        unreadable=checks.unreadable,
+    )
+    if changed:
+        return HALT_EXIT
+    return UNREADABLE_EXIT if outcome.get("unreadable") else code
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_argparser().parse_args(argv)
 
     if args.mode == "run":
-        cmd = args.cmd
-        if cmd and cmd[0] == "--":  # `-- cmd ...` is how scut submit passes it
-            cmd = cmd[1:]
-        if not cmd:
-            print("scut-wrap: no command given", file=sys.stderr)
-            return 2
-        started_at_us = now_us()
-        run_dir = Path(args.run_dir or os.environ.get("EXPERIMENT_RUN_DIR", Path.cwd()))
-        run_dir.mkdir(parents=True, exist_ok=True)
-        clear_outcome(run_dir, args.products)
-        expected = [Expected(*e) for e in args.expect_files]
-        halt_file = Path(args.halt_file) if args.halt_file else None
-
-        # Before anything else, and before the program: see "Halting" above.
-        if halt_file is not None and halt_file.exists():
-            print(f"scut-wrap: the campaign is halted ({halt_file}); not starting", file=sys.stderr)
-            write_halted_outcome(run_dir, started_at_us)
-            return HALT_EXIT
-        changed = changed_files(expected)
-        if changed:
-            _report_changed(changed, halt_file)
-            if halt_file is not None:
-                create_halt(halt_file, changed, when="start", task_id=args.task_id, run_dir=run_dir)
-            write_halted_outcome(run_dir, started_at_us)
-            return HALT_EXIT
-
-        ctx = Context(run_dir, cmd)
-        dump_metadata(ctx, output_envs=args.output_envs)
-        parser_mod = load_parser(args.parser) if args.parser else None
-        ctx.program_started_at_us = now_us()
-        try:
-            code = run_live(ctx, parser_mod, cmd, redir=args.redir)
-        finally:
-            ctx.program_exited_at_us = now_us()
-            ctx.close()
-        changed = changed_files(expected)
-        if changed:
-            _report_changed(changed, halt_file)
-            if halt_file is not None:
-                create_halt(halt_file, changed, when="end", task_id=args.task_id, run_dir=run_dir)
-        # After everything else is closed: the sentinel is the last write.
-        write_outcome(
-            run_dir,
-            code,
-            ctx.killed_by,
-            args.products,
-            checked=expected,
-            changed=changed,
-            started_at_us=started_at_us,
-            program=ctx,
-        )
-        return HALT_EXIT if changed else code
+        return _run(args)
 
     parser_mod = load_parser(args.parser)
     if args.root:
