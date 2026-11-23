@@ -34,7 +34,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -352,6 +352,7 @@ def status(
     *,
     live: dict[str, Any] | None = None,
     live_lines: list[str] | None = None,
+    in_flight: Set[str] = frozenset(),
 ) -> int:
     """`live`/`live_lines`: what `scut.snapshot` adds, to the JSON and to the text.
     The JSON keys this has always printed come first and keep their meaning."""
@@ -362,7 +363,7 @@ def status(
     muted = alerts.is_muted(tasks_path)
     # Read-only: a finished Slurm task shows as finished here, but only
     # `submit` (under the lock) writes that back.
-    products.reconcile(data)
+    products.reconcile(data, in_flight)
     counts = status_counts(data)
     total = len(data["tasks"])
     declares = any(t.get("products") for t in data["tasks"])
