@@ -87,7 +87,7 @@ from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT
+from scut.wrap import HALT_EXIT, write_outcome
 
 from .common import (
     LOCKED,
@@ -395,6 +395,12 @@ class RunFailedError(Exception):
         return f"the run's wrapper exited {self.exit_code}; see its run dir's stderr"
 
 
+#: The exit code recorded for a task that did not start because scut's own files
+#: could not be read on the node (`halt.ScutUnreadableError`).  EX_IOERR of
+#: sysexits.h: it is not a program's code, and not `HALT_EXIT`.
+UNREADABLE_EXIT = 74
+
+
 class CampaignHaltedError(Exception):
     """Raised by `run_one` for a halted run, so that Slurm records the task
     ``FAILED`` rather than ``COMPLETED``; the next ``scut submit`` puts it back
@@ -414,6 +420,8 @@ def run_one(
     because jobs queued by an older scut are unpickled and called by this one;
     those are not checked, and do not report their end.
 
+    If a module of scut cannot be read on the node, the task fails
+    (`UNREADABLE_EXIT`) and the campaign is not halted: that is not a change.
     A halted run raises `CampaignHaltedError` and takes no tally tickets: its
     task goes back to ``pending`` and runs again.  Any other run reports its
     end (`report_end`), so the last task of an array, or of the campaign, can
@@ -434,7 +442,19 @@ def run_one(
     tasks = Path(ref["tasks_path"]) if ref is not None else None
     task_id = ref["task_id"] if ref is not None else None
     if tasks is not None and scut_sha256 is not None:
-        found = halt.scut_fingerprint()
+        try:
+            found = halt.scut_fingerprint()
+        except halt.ScutUnreadableError as e:
+            # Not a halt: nothing says the scut changed, only that this node
+            # cannot find out now.  The task fails, with an outcome so that the
+            # next `scut submit` settles it as failed (without one it would
+            # stay ``submitted``), and the rest of the campaign goes on.
+            logger.error(str(e))
+            Path(run_dir).mkdir(parents=True, exist_ok=True)
+            write_outcome(Path(run_dir), UNREADABLE_EXIT, None, [])
+            if ref is not None:
+                report_end(ref, run_dir, UNREADABLE_EXIT)
+            raise RunFailedError(UNREADABLE_EXIT) from e
         if found != scut_sha256:
             halt.halt_for_scut(tasks, scut_sha256, found, task_id=task_id, run_dir=run_dir)
             _alert_halt(tasks, run_dir)

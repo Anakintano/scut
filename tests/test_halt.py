@@ -429,9 +429,9 @@ def test_a_slurm_campaign_halts_drains_is_refused_and_resumes(tmp_path, fake_slu
 def test_run_one_halts_when_the_node_imports_another_scut(tmp_path, fake_slurm, monkeypatch):
     tasks = campaign(tmp_path, n=1)
     assert slurm.submit(tasks) == 0
-    real = halt._sha256
+    real = halt._digest
     # As if submit/slurm.py had been rewritten between submit and the job's start.
-    monkeypatch.setattr(halt, "_sha256", lambda p: "edited" if p.name == "slurm.py" else real(p))
+    monkeypatch.setattr(halt, "_digest", lambda p: "edited" if p.name == "slurm.py" else real(p))
     assert on_nodes(fake_slurm) == ["halted"]
 
     [change] = halt_record(tasks)["changed"]
@@ -439,6 +439,58 @@ def test_run_one_halts_when_the_node_imports_another_scut(tmp_path, fake_slurm, 
     assert not (run_dir(tasks) / "argv.json").exists(), "the wrapper was started"
     assert outcome_of(tasks)["halted"] is True
     assert kinds() == ["campaign.halted"]
+
+
+def flaky_digest(monkeypatch, *, name: str, failures: int | None) -> list[int]:
+    """Make reading `name` fail `failures` times (always if None); -> the read count."""
+    real = halt._digest
+    reads = [0]
+
+    def digest(p):
+        if p.name == name:
+            reads[0] += 1
+            if failures is None or reads[0] <= failures:
+                raise OSError(116, "Stale file handle")
+        return real(p)
+
+    monkeypatch.setattr(halt, "_digest", digest)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)  # the tests do not wait
+    return reads
+
+
+def test_one_failed_read_of_scut_is_not_a_change(monkeypatch):
+    """The campaign that found this halted on a single unreadable halt.py."""
+    expected = halt.scut_fingerprint()
+    reads = flaky_digest(monkeypatch, name="halt.py", failures=1)
+    assert halt.scut_fingerprint() == expected
+    assert reads[0] == 2
+
+
+def test_a_scut_that_stays_unreadable_has_no_fingerprint(monkeypatch):
+    flaky_digest(monkeypatch, name="halt.py", failures=None)
+    with pytest.raises(halt.ScutUnreadableError, match=r"halt\.py.*Stale file handle"):
+        halt.scut_fingerprint()
+
+
+def test_run_one_fails_the_task_when_scut_cannot_be_read(tmp_path, fake_slurm, monkeypatch):
+    """Not a halt: nothing says scut changed, and the rest of the campaign runs."""
+    tasks = campaign(tmp_path, n=2)
+    assert slurm.submit(tasks) == 0
+    flaky_digest(monkeypatch, name="halt.py", failures=None)
+    [(fn, args), *rest] = fake_slurm
+    with pytest.raises(slurm.RunFailedError) as e:
+        fn(*args)
+    assert e.value.args == (slurm.UNREADABLE_EXIT,)
+    assert not (tasks.parent / HALT_FILE).exists()
+    assert not (run_dir(tasks) / "argv.json").exists(), "the wrapper was started"
+    assert outcome_of(tasks)["exit_code"] == slurm.UNREADABLE_EXIT
+    assert kinds() == []
+
+    monkeypatch.undo()  # the node reads its files again
+    fake_slurm[:] = rest
+    assert on_nodes(fake_slurm) == [0]
+    assert slurm.submit(tasks) == 0, "settles the runs; nothing is halted"
+    assert statuses(tasks) == ["failed", "done"]
 
 
 def test_a_job_queued_by_an_older_scut_still_runs(tmp_path):
