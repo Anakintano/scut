@@ -2,10 +2,10 @@
 # attempt's files must be kept, and the task must not count as finished until
 # the attempt that stays has ended (#71).
 #
-# DelftBlue never preempts, so the program requeues itself, which takes the
-# same path in `run_one` as a preemption: the job is signalled (SIGTERM, and
-# SIGKILL after KillWait), goes back to the queue under the same job id, and
-# runs again with SLURM_RESTART_COUNT above 0.
+# So that no real preemption has to be arranged, the program requeues itself,
+# which takes the same path in `run_one` as a preemption: the job is signalled
+# (SIGTERM, and SIGKILL after KillWait), goes back to the queue under the same
+# job id, and runs again with SLURM_RESTART_COUNT above 0.
 #
 #   python3 check.py experiments/latest [sacct.txt]
 experiment_root = "${here}/experiments"

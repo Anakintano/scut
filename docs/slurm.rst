@@ -234,8 +234,9 @@ the running task back to the queue (``PreemptMode=REQUEUE``; ``scut doctor``
 shows the setting). An operator or you can do the same with ``scontrol requeue``.
 Slurm then runs the *same* array task again, with the same job id and the same
 arguments, so the second attempt starts in the run directory of the first.
-DelftBlue does not preempt, so nothing below is needed there; scut handles it
-all the same, so that a campaign moved to a cluster that does keeps its data.
+Monash M3 does this (:doc:`clusters/m3`); DelftBlue does not, but scut handles
+a requeue there all the same, so that a campaign moved between the two keeps
+its data.
 
 What scut does, so that a rerun still never overwrites and a killed run still
 keeps its data:
