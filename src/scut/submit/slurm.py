@@ -57,6 +57,15 @@ quietly corrupting a comparison:
   so `run_one` passes it on to the wrapper's process group, and the wrapper
   has ``KillWait`` to write ``outcome.json``.  Before, submitit only logged
   it, and ``SIGKILL`` ended the run unrecorded.
+* **A requeued task keeps each attempt** (#71).  Slurm may send a running task
+  back to the queue (preemption, ``scontrol requeue``) and then runs it again
+  with the same arguments, in the same run dir.  `run_one` first moves what
+  the earlier attempt left (``stdout``, ``stderr``, ``events/``,
+  ``outcome.json``, the products) into ``attempts/<n>/``, so the run dir
+  holds the attempt that is running and a rerun still never overwrites; the
+  new ``outcome.json`` says ``restarts``.  An attempt that Slurm is sending
+  back to the queue takes no tally tickets, or the array could be reported
+  finished while one of its tasks is still to run.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.  It is the limit of
@@ -73,6 +82,7 @@ import contextlib
 import getpass
 import json
 import os
+import re
 import signal
 import subprocess
 from collections.abc import Callable, Iterator
@@ -89,7 +99,7 @@ from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT, UNREADABLE_EXIT, write_outcome
+from scut.wrap import HALT_EXIT, OUTCOME_FILE, UNREADABLE_EXIT, restart_count, write_outcome
 
 from .common import (
     LOCKED,
@@ -457,15 +467,93 @@ def run_one(
             halt.halt_for_scut(tasks, scut_sha256, found, task_id=task_id, run_dir=run_dir)
             _alert_halt(tasks, run_dir)
             raise CampaignHaltedError(f"scut changed since this task was submitted: {tasks}")
+    keep_previous_attempt(argv, Path(run_dir))
     code = _run_wrapper(argv, run_dir)
     if tasks is not None and code == HALT_EXIT and halt.halted_outcome(read_outcome(run_dir)):
         _alert_halt(tasks, run_dir)
         raise CampaignHaltedError(f"the campaign is halted: {halt.path(tasks)}")
     if ref is not None:
-        report_end(ref, run_dir, code)
+        if (read_outcome(run_dir) or {}).get("signal") == signal.SIGTERM and being_requeued():
+            logger.info(f"{run_dir}: Slurm is requeuing this task; it reports when it ends")
+        else:
+            report_end(ref, run_dir, code)
     if code != 0:
         raise RunFailedError(code)
     return code
+
+
+#: Where a requeued task's earlier attempts go, under its run dir: ``attempts/0``, ...
+ATTEMPTS = "attempts"
+
+
+def keep_previous_attempt(argv: list[str], run_dir: Path) -> Path | None:
+    """On a restart, move the previous attempt's files to ``attempts/<n>/``.  -> that dir.
+
+    A requeued array task is the same job run again, so the wrapper would
+    remove the first attempt's ``outcome.json`` and products and truncate its
+    ``stdout`` and ``stderr``, and the record of what stopped it (a signal 15,
+    if it had time to write one) would be gone.  Nothing is copied: a rename
+    within a directory is atomic on NFS, and the files may be large.
+
+    `n` is the lowest number not taken, so what an earlier restart kept is
+    never overwritten.  Nothing is done when this is the first attempt, or
+    the previous one left nothing; the products are those in `argv`'s
+    ``--product`` options.  Slurm itself does not say whether the first run
+    has ``SLURM_RESTART_COUNT`` 0 or none (`restart_count` takes both as 0).
+    """
+    if restart_count() == 0 or not run_dir.is_dir():
+        return None
+    names = ["stdout", "stderr", "events", OUTCOME_FILE]
+    names += [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--product"]
+    present = [n for n in names if (run_dir / n).exists()]
+    if not present:
+        return None
+    number = 0
+    while True:
+        kept = run_dir / ATTEMPTS / str(number)
+        try:
+            kept.mkdir(parents=True)
+            break
+        except FileExistsError:
+            number += 1
+    for name in present:
+        target = kept / name
+        target.parent.mkdir(parents=True, exist_ok=True)  # a product may sit in a subdir
+        (run_dir / name).rename(target)
+    logger.info(f"{run_dir}: restart {restart_count()}; the previous attempt is in {kept}")
+    return kept
+
+
+def being_requeued() -> bool:
+    """Whether Slurm is sending this job back to the queue, asked once, of ``scontrol``.
+
+    Asked only after a SIGTERM, which is also what a time limit and
+    ``scancel`` send, and Slurm does not say which it is.  ``scontrol show job``
+    does: the job's state is ``REQUEUED`` once a requeue has begun, and a
+    preemption that gives a grace period only sets ``PreemptTime`` (for a job
+    that may be requeued, ``Requeue=1``).  Not being able to ask counts as no:
+    the task then reports its end, as it always has.  ``SLURM_JOB_ID`` is the
+    array task's own id.
+    """
+    job = os.environ.get("SLURM_JOB_ID")
+    if not job:
+        return False
+    try:
+        shown = subprocess.run(
+            ["scontrol", "show", "job", "--oneliner", job],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning(f"could not ask Slurm whether job {job} is requeued: {e!r}")
+        return False
+    fields = dict(re.findall(r"(?:^|\s)(JobState|Requeue|PreemptTime)=(\S*)", shown))
+    preempted = fields.get("PreemptTime", "Unknown") not in ("Unknown", "N/A", "")
+    return fields.get("JobState", "").startswith("REQUEUE") or (
+        preempted and fields.get("Requeue") == "1"
+    )
 
 
 def _ignore_signal(_signum: int, _frame: object) -> None:

@@ -226,6 +226,51 @@ To vary it between builds without editing the config, write
 ``array_size = ${slurm_array_size}`` (no quotes: it is a number) and pass
 ``-Dslurm_array_size=...``.
 
+A requeued task
+===============
+
+Some clusters preempt: a job of higher priority takes the node, and Slurm sends
+the running task back to the queue (``PreemptMode=REQUEUE``; ``scut doctor``
+shows the setting). An operator or you can do the same with ``scontrol requeue``.
+Slurm then runs the *same* array task again, with the same job id and the same
+arguments, so the second attempt starts in the run directory of the first.
+DelftBlue does not preempt, so nothing below is needed there; scut handles it
+all the same, so that a campaign moved to a cluster that does keeps its data.
+
+What scut does, so that a rerun still never overwrites and a killed run still
+keeps its data:
+
+- **The first attempt's files are kept.** When ``SLURM_RESTART_COUNT``, which
+  Slurm sets in a restarted job, is above 0, ``run_one`` moves what the earlier
+  attempt left in the run directory (``stdout``, ``stderr``, ``events/``,
+  ``outcome.json`` and the declared products) into ``attempts/<n>/`` before
+  the wrapper starts: ``attempts/0`` for the first attempt, ``attempts/1`` for
+  the second, and so on. Moving, not copying, so a large product costs
+  nothing. The run directory then holds the attempt that ran last, as before,
+  and ``attempts/0/outcome.json`` says how the first one ended (``signal`` 15,
+  if it had time to write one within ``KillWait``).
+- **The run says it was restarted.** The ``outcome.json`` of a restarted
+  attempt has ``restarts``, the restart count. A runtime taken from such a run
+  is the last attempt's alone; one without ``restarts`` was never interrupted.
+  The field is absent, not 0, from a run that was not restarted.
+- **A task being requeued does not count as finished.** The SIGTERM that
+  preemption sends is the one a time limit sends, so a task that has been
+  signalled asks ``scontrol show job`` once whether Slurm is sending it back
+  to the queue (the job is ``REQUEUED``, or was selected for preemption and may
+  be requeued). If so it takes no tally ticket, and the array is not reported
+  finished while the task is still to run; the attempt that follows reports.
+  If ``scontrol`` cannot be asked, the task reports its end, as every task did
+  before.
+
+A job submitted with ``--no-requeue`` is not requeued: Slurm ends a preempted
+task as ``PREEMPTED`` (or cancels it), its ``outcome.json`` stays as written,
+and the next ``scut submit`` sends it again like any other task without a
+product, into the same run directory as a scut rerun does. Nothing in scut
+passes that option; ``[slurm]`` has no setting for it yet.
+
+``scut nodes`` reports the node of the attempt that ran last. The nodes of
+earlier attempts are in Slurm's accounting (``sacct --duplicates``).
+
 What scut does not hide
 =======================
 
@@ -281,9 +326,9 @@ both runners, is a possible feature (`#66
 
 submitit can also requeue a job on that signal (its ``Checkpointable``). scut
 does not use it: scut's programs restart from scratch, so a requeued timeout
-times out again, and a requeue reruns a task in its old run dir behind scut's
-back. A failed task is rerun by the next ``scut submit`` instead, in a new
-directory.
+times out again. A failed task is rerun by the next ``scut submit`` instead.
+(A requeue that Slurm itself decides on is another matter: "A requeued task",
+below.)
 
 .. rubric:: Sources
 

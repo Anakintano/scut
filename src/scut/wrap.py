@@ -33,7 +33,9 @@ written atomically once it has exited, so its presence means "this run
 finished", and its ``produced`` field means "exited 0, unsignalled, and left
 every declared ``--product`` non-empty in the run dir".  A killed run is never
 ``produced``, whatever it left lying around, which is why programs need no
-write-to-temp-then-rename of their own.
+write-to-temp-then-rename of their own.  A run that Slurm restarted (a requeued
+array task) also says ``restarts``; what the attempt before it left is moved
+to ``attempts/<n>/`` by ``submit.slurm.run_one`` before this starts (#71).
 
 **Halting.**  A campaign can wait in a Slurm queue for days, and a dependency
 rebuilt in that time would make its remaining runs run something else, with
@@ -565,7 +567,27 @@ def _report_changed(changed: list[dict[str, Any]], halt_file: Path | None) -> No
         print(f"scut-wrap: halting the campaign ({halt_file})", file=sys.stderr)
 
 
+def restart_count() -> int:
+    """How many times Slurm has restarted this job: ``SLURM_RESTART_COUNT``.
+
+    0 when it is unset (a first run, or no Slurm) or not a number: the
+    variable is only read to say that a run is not the first, so one that
+    cannot be read must not stop the run.
+    """
+    try:
+        return max(int(os.environ.get("SLURM_RESTART_COUNT", "0")), 0)
+    except ValueError:
+        return 0
+
+
 def _publish_outcome(run_dir: Path, outcome: dict[str, Any]) -> None:
+    # A requeued array task (preemption, ``scontrol requeue``) runs again in the
+    # same run dir; this says so, in the record of the attempt that finished.
+    # Only when above 0, so the outcome of a run that was never restarted is
+    # what it always was.
+    restarts = restart_count()
+    if restarts:
+        outcome["restarts"] = restarts
     tmp = run_dir / (OUTCOME_FILE + ".tmp")
     tmp.write_text(json.dumps(outcome, indent=2))
     tmp.replace(run_dir / OUTCOME_FILE)

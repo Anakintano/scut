@@ -18,7 +18,7 @@ import pytest
 from loguru import logger
 from test_schedule import build_sleeper
 
-from scut import alerts, tally
+from scut import alerts, products, tally
 from scut.alerts import ArrayFinished, Severity, settings
 from scut.config import ScutError
 from scut.model import TaskRef, TasksFile
@@ -331,3 +331,118 @@ def test_a_task_that_halts_has_still_started_the_campaign(campaign, monkeypatch)
     with pytest.raises(slurm.CampaignHaltedError):
         slurm.run_one(task_argv(t, data), t["run_dir"], ref, scut_sha256="not-this-scut")
     assert kinds() == ["campaign.halted", "campaign.started"]
+
+
+# --------------------------------------------------------------------------
+# A requeued task (#71)
+# --------------------------------------------------------------------------
+
+
+def test_a_restarted_task_keeps_the_first_attempt_and_says_it_restarted(campaign, monkeypatch):
+    """Slurm runs a requeued task again in the same run dir: the first attempt's
+    stdout and outcome must survive, and the new outcome says it is a restart."""
+    tasks, data = campaign
+    run_dir = Path(data["tasks"][0]["run_dir"])
+    assert run_task(monkeypatch, tasks, data, 1, "900", 4) == 0
+    first_stdout = (run_dir / "stdout").read_bytes()
+    first_outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert "restarts" not in first_outcome
+
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    assert run_task(monkeypatch, tasks, data, 1, "900", 4) == 0
+
+    kept = run_dir / "attempts" / "0"
+    assert (kept / "stdout").read_bytes() == first_stdout
+    assert json.loads((kept / "outcome.json").read_text()) == first_outcome
+    assert len(list((kept / "events").glob("events-*.jsonl"))) == 1
+    assert len(list((run_dir / "events").glob("events-*.jsonl"))) == 1
+    assert json.loads((run_dir / "outcome.json").read_text())["restarts"] == 1
+
+
+def test_each_restart_gets_its_own_attempt_dir(tmp_path, monkeypatch):
+    """A second restart must not overwrite what the first one kept; the
+    products named in argv go with the attempt, subdirectories included."""
+    argv = ["wrap", "--product", "out/result.csv", "--", "prog"]
+    run = tmp_path / "run"
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    for attempt in ("first", "second"):
+        (run / "out").mkdir(parents=True, exist_ok=True)
+        (run / "stdout").write_text(attempt)
+        (run / "out" / "result.csv").write_text(attempt)
+        slurm.keep_previous_attempt(argv, run)
+    assert (run / "attempts" / "0" / "stdout").read_text() == "first"
+    assert (run / "attempts" / "1" / "stdout").read_text() == "second"
+    assert (run / "attempts" / "1" / "out" / "result.csv").read_text() == "second"
+    assert not (run / "stdout").exists()
+    assert not (run / "out" / "result.csv").exists()
+
+
+@pytest.mark.parametrize("count", [None, "0", "many"])
+def test_a_first_attempt_moves_nothing(tmp_path, monkeypatch, count):
+    """Slurm does not say whether a first run has the variable at 0 or unset."""
+    if count is not None:
+        monkeypatch.setenv("SLURM_RESTART_COUNT", count)
+    (tmp_path / "stdout").write_text("x")
+    assert slurm.keep_previous_attempt(["wrap"], tmp_path) is None
+    assert (tmp_path / "stdout").read_text() == "x"
+
+
+def test_a_restart_after_an_attempt_that_left_nothing_makes_no_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "2")
+    assert slurm.keep_previous_attempt(["wrap"], tmp_path) is None
+    assert not (tmp_path / "attempts").exists()
+
+
+def scontrol_says(monkeypatch, text: str) -> None:
+    def fake(argv, **_kw):
+        assert argv[:3] == ["scontrol", "show", "job"]
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    monkeypatch.setattr("scut.submit.slurm.subprocess.run", fake)
+    monkeypatch.setenv("SLURM_JOB_ID", "901")
+
+
+@pytest.mark.parametrize(
+    ("shown", "requeued"),
+    [
+        ("JobId=901 JobName=x JobState=REQUEUED Reason=None Requeue=1 PreemptTime=Unknown", True),
+        ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=2026-11-25T10:00:00", True),
+        ("JobId=901 JobState=RUNNING Requeue=0 PreemptTime=2026-11-25T10:00:00", False),
+        ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=Unknown", False),
+        ("JobId=901 JobState=TIMEOUT Requeue=1 PreemptTime=Unknown", False),
+        ("", False),
+    ],
+)
+def test_being_requeued_reads_scontrols_job_state(monkeypatch, shown, requeued):
+    scontrol_says(monkeypatch, shown)
+    assert slurm.being_requeued() is requeued
+
+
+def test_being_requeued_is_no_when_scontrol_cannot_be_asked(monkeypatch, warnings):
+    def missing(*_a, **_kw):
+        raise FileNotFoundError("scontrol")
+
+    monkeypatch.setattr("scut.submit.slurm.subprocess.run", missing)
+    monkeypatch.setenv("SLURM_JOB_ID", "901")
+    assert slurm.being_requeued() is False
+    assert any("could not ask Slurm" in w for w in warnings)
+    monkeypatch.delenv("SLURM_JOB_ID")
+    assert slurm.being_requeued() is False  # not under Slurm: nothing to ask
+
+
+@pytest.mark.parametrize(("requeued", "tickets"), [(True, 0), (False, 1)])
+def test_a_requeued_attempt_takes_no_tickets_but_a_signalled_end_does(
+    campaign, monkeypatch, requeued, tickets
+):
+    """SIGTERM is what preemption and the time limit both send.  A task that is
+    going to run again must not count as finished (the array would be reported
+    done while it is still to run); one cut off for good must."""
+    tasks, data = campaign
+    real = products.read_outcome
+    monkeypatch.setattr(
+        "scut.submit.slurm.read_outcome", lambda d: {**(real(d) or {}), "signal": 15}
+    )
+    monkeypatch.setattr(slurm, "being_requeued", lambda: requeued)
+    run_task(monkeypatch, tasks, data, 1, "900", 4)
+    given = list((tasks.parent / "finished" / "arrays" / "900").glob("*"))
+    assert len(given) == tickets
