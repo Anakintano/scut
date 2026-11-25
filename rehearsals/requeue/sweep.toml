@@ -1,0 +1,39 @@
+# A task that Slurm requeues runs again in the same run dir: the first
+# attempt's files must be kept, and the task must not count as finished until
+# the attempt that stays has ended (#71).
+#
+# DelftBlue never preempts, so the program requeues itself, which takes the
+# same path in `run_one` as a preemption: the job is signalled (SIGTERM, and
+# SIGKILL after KillWait), goes back to the queue under the same job id, and
+# runs again with SLURM_RESTART_COUNT above 0.
+#
+#   python3 check.py experiments/latest [sacct.txt]
+experiment_root = "${here}/experiments"
+
+# scut needs an input; this file is it, and the program ignores it ($0 of bash -c).
+[input.self]
+arguments = ["config", "path|${here}/*.toml"]
+
+# One task.  The marker file in the run dir, not SLURM_RESTART_COUNT, tells the
+# attempts apart, so that a Slurm that does not set the variable shows up as
+# a failed check and not as a task that requeues itself for ever.  The marker
+# is none of the files scut moves.  No braces around shell variables: ${...}
+# is scut's.
+[program.requeue-once]
+command = [
+  "bash", "-c",
+  'marker="$EXPERIMENT_RUN_DIR/asked-for-requeue"; if [ -e "$marker" ]; then echo "second attempt, SLURM_RESTART_COUNT=$SLURM_RESTART_COUNT"; exit 0; fi; touch "$marker"; echo "first attempt"; scontrol requeue "$SLURM_JOB_ID" || exit 3; sleep 600',
+  "${input}",
+]
+
+[slurm]
+experiment_name = "rehearsal-requeue"
+partition = "${partition}"
+account = "${account}"
+
+[resource_limits]
+# Both attempts together take about two minutes (the first is ended by the
+# requeue, not by this limit), and a requeued job gets the limit again.
+time_limit_minutes = 5
+cpus = 1
+mem_per_cpu = 100
