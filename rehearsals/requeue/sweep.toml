@@ -14,7 +14,12 @@ experiment_root = "${here}/experiments"
 [input.self]
 arguments = ["config", "path|${here}/*.toml"]
 
-# One task.  The marker file in the run dir, not SLURM_RESTART_COUNT, tells the
+# Two tasks, so that the job is an array: a one-task campaign is submitted as a
+# plain job, which has no SLURM_ARRAY_JOB_ID, and then there is no array to
+# count tickets of.  `requeue-once` is the one that is requeued; `plain` ends
+# at once and only has to take its ticket.
+#
+# The marker file in the run dir, not SLURM_RESTART_COUNT, tells the
 # attempts apart, so that a Slurm that does not set the variable shows up as
 # a failed check and not as a task that requeues itself for ever.  The marker
 # is none of the files scut moves.  No braces around shell variables: ${...}
@@ -25,6 +30,9 @@ command = [
   'marker="$EXPERIMENT_RUN_DIR/asked-for-requeue"; if [ -e "$marker" ]; then echo "second attempt, SLURM_RESTART_COUNT=$SLURM_RESTART_COUNT"; exit 0; fi; touch "$marker"; echo "first attempt"; scontrol requeue "$SLURM_JOB_ID" || exit 3; sleep 600',
   "${input}",
 ]
+
+[program.plain]
+command = ["bash", "-c", 'echo "plain task"', "${input}"]
 
 [slurm]
 experiment_name = "rehearsal-requeue"

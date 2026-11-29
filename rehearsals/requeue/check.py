@@ -9,14 +9,17 @@ so the campaign must show all of:
   truncated or deleted by the second;
 * the run dir's own ``stdout`` says "second attempt" and its ``outcome.json``
   has ``exit_code`` 0 and ``restarts`` 1;
-* the array's ``finished/arrays/<id>/`` holds exactly one ticket, the second
-  attempt's (exit code 0): the attempt that was sent back to the queue took
-  none, so the array was not reported finished while the task was still to run.
+* the array's ``finished/arrays/<id>/`` holds exactly two tickets, both exit
+  code 0: the plain task's and the requeued task's second attempt.  The attempt
+  that was sent back to the queue took none, so the array was not reported
+  finished while the task was still to run (a third ticket is that attempt's).
+  The sweep has two tasks so that it is an array: a single task is submitted as
+  a plain job, with no array id and so no array tickets.
 
 On master the second attempt truncates ``stdout`` and removes the first
 ``outcome.json``, so ``attempts/`` does not exist and ``stdout`` has only the
 second attempt's line; and the first attempt takes a ticket too, so there are
-two.  Whatever fails here says which of the three is missing.
+three.  Whatever fails here says which of the three is missing.
 
 When a sacct file is given, its rows are printed, not judged: the first
 attempt's row (``REQUEUED``, if Slurm keeps one) is Slurm's to show.
@@ -41,7 +44,11 @@ def read_json(path: Path) -> dict:
 
 def main(argv: list[str]) -> int:
     campaign = Path(argv[1]).resolve()
-    [task] = json.loads((campaign / "tasks.json").read_text())["tasks"]
+    [task] = [
+        t
+        for t in json.loads((campaign / "tasks.json").read_text())["tasks"]
+        if t["program"] == "requeue-once"
+    ]
     run = Path(task["run_dir"])
     kept = run / "attempts" / "0"
     found = []
@@ -70,7 +77,7 @@ def main(argv: list[str]) -> int:
     tickets = sorted(p for p in (campaign / "finished" / "arrays").glob("*/*") if p.is_file())
     exits = [read_json(t).get("exit_code") for t in tickets]
     found.append(f"{len(tickets)} array ticket(s), exit codes {exits}")
-    ok = ok and exits == [0]
+    ok = ok and exits == [0, 0]
 
     if len(argv) > 2:
         rows = [r.split("|") for r in Path(argv[2]).read_text().splitlines()[1:] if r]
