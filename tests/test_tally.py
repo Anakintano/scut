@@ -393,32 +393,85 @@ def test_a_restart_after_an_attempt_that_left_nothing_makes_no_dir(tmp_path, mon
     assert not (tmp_path / "attempts").exists()
 
 
-def scontrol_says(monkeypatch, text: str) -> None:
-    def fake(argv, **_kw):
+def scontrol_says(monkeypatch, *answers: tuple[int, str, str]) -> list[dict]:
+    """Make `scontrol show job` answer (return code, stdout, stderr), one answer
+    per call, the last one for every call after.  -> the keyword arguments of each call."""
+    calls: list[dict] = []
+
+    def fake(argv, **kw):
         assert argv[:3] == ["scontrol", "show", "job"]
-        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+        calls.append(kw)
+        code, out, err = answers[min(len(calls), len(answers)) - 1]
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr=err)
 
     monkeypatch.setattr("scut.submit.slurm.subprocess.run", fake)
+    monkeypatch.setattr("scut.submit.slurm.time.sleep", lambda _s: None)
     monkeypatch.setenv("SLURM_JOB_ID", "901")
+    return calls
 
 
 @pytest.mark.parametrize(
     ("shown", "requeued"),
     [
         ("JobId=901 JobName=x JobState=REQUEUED Reason=None Requeue=1 PreemptTime=Unknown", True),
+        ("JobId=901 JobState=REQUEUE_HOLD Requeue=1 PreemptTime=None", True),
         ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=2026-11-25T10:00:00", True),
         ("JobId=901 JobState=RUNNING Requeue=0 PreemptTime=2026-11-25T10:00:00", False),
         ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=Unknown", False),
         ("JobId=901 JobState=TIMEOUT Requeue=1 PreemptTime=Unknown", False),
-        ("", False),
+        # M3, 2026-11-29: a job that nobody preempted.  "None" is not a time.
+        ("JobId=901 JobState=RUNNING Requeue=1 Restarts=0 PreemptTime=None", False),
+        ("JobId=901 JobState=COMPLETING Requeue=1 PreemptTime=None", False),
+        ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=N/A", False),
+        ("JobId=901 JobState=RUNNING Requeue=1 PreemptTime=(null)", False),
+        ("JobId=901 JobState=RUNNING Requeue=1", False),
     ],
 )
 def test_being_requeued_reads_scontrols_job_state(monkeypatch, shown, requeued):
-    scontrol_says(monkeypatch, shown)
+    scontrol_says(monkeypatch, (0, shown, ""))
     assert slurm.being_requeued() is requeued
 
 
-def test_being_requeued_is_no_when_scontrol_cannot_be_asked(monkeypatch, warnings):
+def test_a_failed_ask_is_repeated_until_scontrol_answers(monkeypatch, warnings):
+    """scontrol may fail or time out while the controller tears the job down."""
+    answer = "JobId=901 JobState=REQUEUED Requeue=1"
+    calls = scontrol_says(
+        monkeypatch,
+        (1, "", "slurm_load_jobs error: Socket timed out"),
+        (0, "", ""),
+        (0, answer, ""),
+    )
+    assert slurm.being_requeued() is True
+    assert len(calls) == slurm.ASK_TRIES
+    assert all(c["env"]["SLURM_TIME_FORMAT"] == "standard" for c in calls)
+    assert any("Socket timed out" in w and "exit 1" in w for w in warnings)
+
+
+def test_a_timed_out_ask_is_repeated(monkeypatch, warnings):
+    tries = []
+
+    def fake(argv, **_kw):
+        tries.append(argv)
+        if len(tries) == 1:
+            raise subprocess.TimeoutExpired(argv, 4)
+        return subprocess.CompletedProcess(argv, 0, stdout="JobState=REQUEUED", stderr="")
+
+    monkeypatch.setattr("scut.submit.slurm.subprocess.run", fake)
+    monkeypatch.setattr("scut.submit.slurm.time.sleep", lambda _s: None)
+    monkeypatch.setenv("SLURM_JOB_ID", "901")
+    assert slurm.being_requeued() is True
+    assert len(tries) == 2
+    assert any("timed out" in w for w in warnings)
+
+
+def test_an_ask_that_is_never_answered_says_no_after_the_tries(monkeypatch, warnings):
+    calls = scontrol_says(monkeypatch, (1, "", "Invalid job id specified"))
+    assert slurm.being_requeued() is False
+    assert len(calls) == slurm.ASK_TRIES
+    assert any("did not say" in w for w in warnings)
+
+
+def test_being_requeued_is_no_when_scontrol_cannot_be_run(monkeypatch, warnings):
     def missing(*_a, **_kw):
         raise FileNotFoundError("scontrol")
 
@@ -428,6 +481,12 @@ def test_being_requeued_is_no_when_scontrol_cannot_be_asked(monkeypatch, warning
     assert any("could not ask Slurm" in w for w in warnings)
     monkeypatch.delenv("SLURM_JOB_ID")
     assert slurm.being_requeued() is False  # not under Slurm: nothing to ask
+
+
+def test_the_asking_fits_inside_killwait():
+    """The step is killed KillWait (20 s on DelftBlue and M3) after the SIGTERM."""
+    worst = slurm.ASK_TRIES * slurm.ASK_TIMEOUT_S + (slurm.ASK_TRIES - 1) * slurm.ASK_PAUSE_S
+    assert worst <= 20 * 0.75
 
 
 @pytest.mark.parametrize(("requeued", "tickets"), [(True, 0), (False, 1)])

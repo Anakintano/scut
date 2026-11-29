@@ -256,12 +256,19 @@ keeps its data:
   The field is absent, not 0, from a run that was not restarted.
 - **A task being requeued does not count as finished.** The SIGTERM that
   preemption sends is the one a time limit sends, so a task that has been
-  signalled asks ``scontrol show job`` once whether Slurm is sending it back
-  to the queue (the job is ``REQUEUED``, or was selected for preemption and may
-  be requeued). If so it takes no tally ticket, and the array is not reported
-  finished while the task is still to run; the attempt that follows reports.
-  If ``scontrol`` cannot be asked, the task reports its end, as every task did
-  before.
+  signalled asks ``scontrol show job`` whether Slurm is sending it back to the
+  queue: the job's state is ``REQUEUED`` ("Completing job is being requeued")
+  or ``REQUEUE_HOLD`` :footcite:p:`slurm-squeue`, or ``PreemptTime`` (the
+  job's preempt time) is set and the job may be requeued (``Requeue=1``).
+  Slurm does not document what ``PreemptTime`` shows when it is not set (M3
+  prints ``None``), so only a time counts; ``SLURM_TIME_FORMAT=standard``, the
+  default, makes it one :footcite:p:`slurm-scontrol`. A task that is being
+  requeued takes no tally ticket, and the array is not reported finished while
+  the task is still to run; the attempt that follows reports.
+  When ``scontrol`` gives no answer (it fails or times out) the question is
+  asked up to three times within a few seconds, which fits in ``KillWait``. If
+  it is still unanswered the task reports its end, as every task did before,
+  and the task's Slurm log says what ``scontrol`` replied.
 
 A job submitted with ``--no-requeue`` is not requeued: Slurm ends a preempted
 task as ``PREEMPTED`` (or cancels it), its ``outcome.json`` stays as written,

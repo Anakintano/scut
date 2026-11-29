@@ -85,6 +85,7 @@ import os
 import re
 import signal
 import subprocess
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, fields
@@ -524,36 +525,92 @@ def keep_previous_attempt(argv: list[str], run_dir: Path) -> Path | None:
     return kept
 
 
+#: Tries at asking ``scontrol`` after a SIGTERM, the seconds between them, and the
+#: seconds one try may take.  Not the wrapper's `READ_ATTEMPTS` and `READ_PAUSE_S`:
+#: the job step is killed ``KillWait`` after the SIGTERM (20 s on DelftBlue and
+#: on M3), and a run_one killed while it still asks takes no ticket at all, so
+#: the worst case here, 3 * 4 + 2 * 1 = 14 s, has to fit inside that.
+ASK_TRIES = 3
+ASK_PAUSE_S = 1.0
+ASK_TIMEOUT_S = 4
+
+#: What ``scontrol`` prints a time as under ``SLURM_TIME_FORMAT=standard``, the
+#: default: year-month-dateThour:minute:second (scontrol's man page).
+_SCONTROL_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+
+
 def being_requeued() -> bool:
-    """Whether Slurm is sending this job back to the queue, asked once, of ``scontrol``.
+    """Whether Slurm is sending this job back to the queue, asked of ``scontrol``.
 
     Asked only after a SIGTERM, which is also what a time limit and
     ``scancel`` send, and Slurm does not say which it is.  ``scontrol show job``
-    does: the job's state is ``REQUEUED`` once a requeue has begun, and a
-    preemption that gives a grace period only sets ``PreemptTime`` (for a job
-    that may be requeued, ``Requeue=1``).  Not being able to ask counts as no:
-    the task then reports its end, as it always has.  ``SLURM_JOB_ID`` is the
-    array task's own id.
+    does.  The job's state is ``REQUEUED`` ("Completing job is being
+    requeued", Slurm's squeue page, so it can hold while our step is still
+    ending); ``REQUEUE_HOLD`` ("Held job is being requeued") and
+    ``REQUEUE_FED`` start the same way.  And a preemption that gives a grace
+    period sets ``PreemptTime``, which for a job that may be requeued
+    (``Requeue=1``) means it will be.  Slurm does not document what
+    ``PreemptTime`` shows when unset: M3 prints ``None``, and its other fields
+    show ``Unknown``, ``N/A`` and ``(null)``.  A list of those words missed
+    ``None`` once, which would have made every time limit and ``scancel`` look
+    like a requeue, so it is the other way round: set only if it is a time.
+
+    An answer that is not one (``scontrol`` failing or timing out, as it may
+    while the controller tears the job down, or output without a ``JobState``)
+    is asked again, like a file that cannot be read (`halt`).  If it stays
+    unanswered the answer is "not requeued": the task reports its end, as it
+    always has, and the log says what ``scontrol`` said.  ``SLURM_JOB_ID`` is
+    the array task's own id.
     """
     job = os.environ.get("SLURM_JOB_ID")
     if not job:
         return False
+    shown = None
+    for attempt in range(1, ASK_TRIES + 1):
+        try:
+            shown = _ask_scontrol(job, attempt)
+        except OSError as e:  # no scontrol to run: asking again cannot help
+            logger.warning(f"could not ask Slurm whether job {job} is requeued: {e!r}")
+            return False
+        if shown is not None:
+            break
+        if attempt < ASK_TRIES:
+            time.sleep(ASK_PAUSE_S)
+    if shown is None:
+        logger.warning(
+            f"Slurm did not say whether job {job} is requeued, after {ASK_TRIES} tries; "
+            f"the task reports its end"
+        )
+        return False
+    fields = dict(re.findall(r"(?:^|\s)(JobState|Requeue|PreemptTime)=(\S*)", shown))
+    preempted = _SCONTROL_TIME.fullmatch(fields.get("PreemptTime", "")) is not None
+    logger.debug(f"job {job}: scontrol says {fields}")
+    return fields["JobState"].startswith("REQUEUE") or (preempted and fields.get("Requeue") == "1")
+
+
+def _ask_scontrol(job: str, attempt: int) -> str | None:
+    """``scontrol show job`` of `job`, or None (and a warning) if it gave no answer."""
     try:
-        shown = subprocess.run(
+        done = subprocess.run(
             ["scontrol", "show", "job", "--oneliner", job],
             capture_output=True,
             text=True,
             check=False,
-            timeout=30,
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired) as e:
-        logger.warning(f"could not ask Slurm whether job {job} is requeued: {e!r}")
-        return False
-    fields = dict(re.findall(r"(?:^|\s)(JobState|Requeue|PreemptTime)=(\S*)", shown))
-    preempted = fields.get("PreemptTime", "Unknown") not in ("Unknown", "N/A", "")
-    return fields.get("JobState", "").startswith("REQUEUE") or (
-        preempted and fields.get("Requeue") == "1"
-    )
+            timeout=ASK_TIMEOUT_S,
+            # So that PreemptTime is a time, whatever the user's login set.
+            env={**os.environ, "SLURM_TIME_FORMAT": "standard"},
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(f"scontrol show job {job} timed out (try {attempt} of {ASK_TRIES})")
+        return None
+    if done.returncode != 0 or "JobState=" not in done.stdout:
+        logger.warning(
+            f"scontrol show job {job} gave no job state (try {attempt} of {ASK_TRIES}): "
+            f"exit {done.returncode}, stderr {done.stderr.strip()!r}, "
+            f"stdout {done.stdout.strip()[:200]!r}"
+        )
+        return None
+    return done.stdout
 
 
 def _ignore_signal(_signum: int, _frame: object) -> None:
