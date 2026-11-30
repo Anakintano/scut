@@ -63,9 +63,15 @@ quietly corrupting a comparison:
   the earlier attempt left (``stdout``, ``stderr``, ``events/``,
   ``outcome.json``, the products) into ``attempts/<n>/``, so the run dir
   holds the attempt that is running and a rerun still never overwrites; the
-  new ``outcome.json`` says ``restarts``.  An attempt that Slurm is sending
-  back to the queue takes no tally tickets, or the array could be reported
-  finished while one of its tasks is still to run.
+  new ``outcome.json`` says ``restarts``.  That is all scut does for a
+  requeue: it is not full support.  The attempt that was sent back reported
+  its end like any signalled one, so the array may be announced finished
+  while the task is still to run, and the restart is logged as a warning that
+  says so.  An attempt cannot tell a requeue from a time limit or ``scancel``
+  (all three are a SIGTERM, and on M3 ``JobState`` is ``COMPLETING`` in each);
+  a check on ``scontrol`` was tried and dropped (see #71).  Untested under a
+  real preemption: no cluster scut is used on is known to
+  preempt its users' jobs.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.  It is the limit of
@@ -82,10 +88,8 @@ import contextlib
 import getpass
 import json
 import os
-import re
 import signal
 import subprocess
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import MISSING, dataclass, fields
@@ -474,10 +478,7 @@ def run_one(
         _alert_halt(tasks, run_dir)
         raise CampaignHaltedError(f"the campaign is halted: {halt.path(tasks)}")
     if ref is not None:
-        if (read_outcome(run_dir) or {}).get("signal") == signal.SIGTERM and being_requeued():
-            logger.info(f"{run_dir}: Slurm is requeuing this task; it reports when it ends")
-        else:
-            report_end(ref, run_dir, code)
+        report_end(ref, run_dir, code)
     if code != 0:
         raise RunFailedError(code)
     return code
@@ -521,96 +522,18 @@ def keep_previous_attempt(argv: list[str], run_dir: Path) -> Path | None:
         target = kept / name
         target.parent.mkdir(parents=True, exist_ok=True)  # a product may sit in a subdir
         (run_dir / name).rename(target)
-    logger.info(f"{run_dir}: restart {restart_count()}; the previous attempt is in {kept}")
+    # A warning, not info: scut only keeps the data of a requeued task.  The
+    # attempt before this one has already taken its tally tickets (scut cannot
+    # tell a requeue from a time limit or `scancel` when the SIGTERM comes, #71),
+    # so the array or the campaign may have been announced finished while this
+    # task was still to run.  Untested under a real preemption.
+    logger.warning(
+        f"{run_dir}: restart {restart_count()}; the previous attempt is in {kept}. "
+        f"scut keeps the earlier attempt's files but does not support requeued tasks "
+        f"otherwise: that attempt has already reported its end, so an array or "
+        f"campaign finished alert may have come too early"
+    )
     return kept
-
-
-#: Tries at asking ``scontrol`` after a SIGTERM, the seconds between them, and the
-#: seconds one try may take.  Not the wrapper's `READ_ATTEMPTS` and `READ_PAUSE_S`:
-#: the job step is killed ``KillWait`` after the SIGTERM (20 s on DelftBlue and
-#: on M3), and a run_one killed while it still asks takes no ticket at all, so
-#: the worst case here, 3 * 4 + 2 * 1 = 14 s, has to fit inside that.
-ASK_TRIES = 3
-ASK_PAUSE_S = 1.0
-ASK_TIMEOUT_S = 4
-
-#: What ``scontrol`` prints a time as under ``SLURM_TIME_FORMAT=standard``, the
-#: default: year-month-dateThour:minute:second (scontrol's man page).
-_SCONTROL_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
-
-
-def being_requeued() -> bool:
-    """Whether Slurm is sending this job back to the queue, asked of ``scontrol``.
-
-    Asked only after a SIGTERM, which is also what a time limit and
-    ``scancel`` send, and Slurm does not say which it is.  ``scontrol show job``
-    does.  The job's state is ``REQUEUED`` ("Completing job is being
-    requeued", Slurm's squeue page, so it can hold while our step is still
-    ending); ``REQUEUE_HOLD`` ("Held job is being requeued") and
-    ``REQUEUE_FED`` start the same way.  And a preemption that gives a grace
-    period sets ``PreemptTime``, which for a job that may be requeued
-    (``Requeue=1``) means it will be.  Slurm does not document what
-    ``PreemptTime`` shows when unset: M3 prints ``None``, and its other fields
-    show ``Unknown``, ``N/A`` and ``(null)``.  A list of those words missed
-    ``None`` once, which would have made every time limit and ``scancel`` look
-    like a requeue, so it is the other way round: set only if it is a time.
-
-    An answer that is not one (``scontrol`` failing or timing out, as it may
-    while the controller tears the job down, or output without a ``JobState``)
-    is asked again, like a file that cannot be read (`halt`).  If it stays
-    unanswered the answer is "not requeued": the task reports its end, as it
-    always has, and the log says what ``scontrol`` said.  ``SLURM_JOB_ID`` is
-    the array task's own id.
-    """
-    job = os.environ.get("SLURM_JOB_ID")
-    if not job:
-        return False
-    shown = None
-    for attempt in range(1, ASK_TRIES + 1):
-        try:
-            shown = _ask_scontrol(job, attempt)
-        except OSError as e:  # no scontrol to run: asking again cannot help
-            logger.warning(f"could not ask Slurm whether job {job} is requeued: {e!r}")
-            return False
-        if shown is not None:
-            break
-        if attempt < ASK_TRIES:
-            time.sleep(ASK_PAUSE_S)
-    if shown is None:
-        logger.warning(
-            f"Slurm did not say whether job {job} is requeued, after {ASK_TRIES} tries; "
-            f"the task reports its end"
-        )
-        return False
-    fields = dict(re.findall(r"(?:^|\s)(JobState|Requeue|PreemptTime)=(\S*)", shown))
-    preempted = _SCONTROL_TIME.fullmatch(fields.get("PreemptTime", "")) is not None
-    logger.debug(f"job {job}: scontrol says {fields}")
-    return fields["JobState"].startswith("REQUEUE") or (preempted and fields.get("Requeue") == "1")
-
-
-def _ask_scontrol(job: str, attempt: int) -> str | None:
-    """``scontrol show job`` of `job`, or None (and a warning) if it gave no answer."""
-    try:
-        done = subprocess.run(
-            ["scontrol", "show", "job", "--oneliner", job],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=ASK_TIMEOUT_S,
-            # So that PreemptTime is a time, whatever the user's login set.
-            env={**os.environ, "SLURM_TIME_FORMAT": "standard"},
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning(f"scontrol show job {job} timed out (try {attempt} of {ASK_TRIES})")
-        return None
-    if done.returncode != 0 or "JobState=" not in done.stdout:
-        logger.warning(
-            f"scontrol show job {job} gave no job state (try {attempt} of {ASK_TRIES}): "
-            f"exit {done.returncode}, stderr {done.stderr.strip()!r}, "
-            f"stdout {done.stdout.strip()[:200]!r}"
-        )
-        return None
-    return done.stdout
 
 
 def _ignore_signal(_signum: int, _frame: object) -> None:

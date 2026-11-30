@@ -234,9 +234,9 @@ the running task back to the queue (``PreemptMode=REQUEUE``; ``scut doctor``
 shows the setting). An operator or you can do the same with ``scontrol requeue``.
 Slurm then runs the *same* array task again, with the same job id and the same
 arguments, so the second attempt starts in the run directory of the first.
-Monash M3 does this (:doc:`clusters/m3`); DelftBlue does not, but scut handles
-a requeue there all the same, so that a campaign moved between the two keeps
-its data.
+Monash M3 is configured for it (:doc:`clusters/m3`), though a QOS that can
+preempt a user's jobs has not been seen there; DelftBlue does not preempt. scut
+keeps the data of a requeued task wherever it happens, but nothing more (below).
 
 What scut does, so that a rerun still never overwrites and a killed run still
 keeps its data:
@@ -254,21 +254,16 @@ keeps its data:
   attempt has ``restarts``, the restart count. A runtime taken from such a run
   is the last attempt's alone; one without ``restarts`` was never interrupted.
   The field is absent, not 0, from a run that was not restarted.
-- **A task being requeued does not count as finished.** The SIGTERM that
-  preemption sends is the one a time limit sends, so a task that has been
-  signalled asks ``scontrol show job`` whether Slurm is sending it back to the
-  queue: the job's state is ``REQUEUED`` ("Completing job is being requeued")
-  or ``REQUEUE_HOLD`` :footcite:p:`slurm-squeue`, or ``PreemptTime`` (the
-  job's preempt time) is set and the job may be requeued (``Requeue=1``).
-  Slurm does not document what ``PreemptTime`` shows when it is not set (M3
-  prints ``None``), so only a time counts; ``SLURM_TIME_FORMAT=standard``, the
-  default, makes it one :footcite:p:`slurm-scontrol`. A task that is being
-  requeued takes no tally ticket, and the array is not reported finished while
-  the task is still to run; the attempt that follows reports.
-  When ``scontrol`` gives no answer (it fails or times out) the question is
-  asked up to three times within a few seconds, which fits in ``KillWait``. If
-  it is still unanswered the task reports its end, as every task did before,
-  and the task's Slurm log says what ``scontrol`` replied.
+- **That is all scut does for a requeue; it is not full support.** The SIGTERM
+  that preemption sends is the one a time limit and ``scancel`` send, and a
+  task cannot tell them apart: on M3, ``scontrol show job`` says
+  ``COMPLETING`` in all three cases, and never ``REQUEUED``. So the attempt
+  that was sent back reports its end like any signalled one, and an array or a
+  campaign may be announced finished while that task is still to run; the log
+  of the next attempt says so, as a warning. This has not been tested under a real preemption: no cluster scut is used on is
+  known to preempt its users' jobs (on M3, no QOS can preempt ``normal`` or
+  ``fitcq``), so the only requeue measured is one asked for with
+  ``scontrol requeue``.
 
 A job submitted with ``--no-requeue`` is not requeued: Slurm ends a preempted
 task as ``PREEMPTED`` (or cancels it), its ``outcome.json`` stays as written,
