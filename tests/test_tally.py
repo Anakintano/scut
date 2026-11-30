@@ -18,7 +18,7 @@ import pytest
 from loguru import logger
 from test_schedule import build_sleeper
 
-from scut import alerts, tally
+from scut import alerts, products, tally
 from scut.alerts import ArrayFinished, Severity, settings
 from scut.config import ScutError
 from scut.model import TaskRef, TasksFile
@@ -331,3 +331,90 @@ def test_a_task_that_halts_has_still_started_the_campaign(campaign, monkeypatch)
     with pytest.raises(slurm.CampaignHaltedError):
         slurm.run_one(task_argv(t, data), t["run_dir"], ref, scut_sha256="not-this-scut")
     assert kinds() == ["campaign.halted", "campaign.started"]
+
+
+# --------------------------------------------------------------------------
+# A requeued task (#71)
+# --------------------------------------------------------------------------
+
+
+def test_a_restarted_task_keeps_the_first_attempt_and_says_it_restarted(campaign, monkeypatch):
+    """Slurm runs a requeued task again in the same run dir: the first attempt's
+    stdout and outcome must survive, and the new outcome says it is a restart."""
+    tasks, data = campaign
+    run_dir = Path(data["tasks"][0]["run_dir"])
+    assert run_task(monkeypatch, tasks, data, 1, "900", 4) == 0
+    first_stdout = (run_dir / "stdout").read_bytes()
+    first_outcome = json.loads((run_dir / "outcome.json").read_text())
+    assert "restarts" not in first_outcome
+
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    assert run_task(monkeypatch, tasks, data, 1, "900", 4) == 0
+
+    kept = run_dir / "attempts" / "0"
+    assert (kept / "stdout").read_bytes() == first_stdout
+    assert json.loads((kept / "outcome.json").read_text()) == first_outcome
+    assert len(list((kept / "events").glob("events-*.jsonl"))) == 1
+    assert len(list((run_dir / "events").glob("events-*.jsonl"))) == 1
+    assert json.loads((run_dir / "outcome.json").read_text())["restarts"] == 1
+
+
+def test_each_restart_gets_its_own_attempt_dir(tmp_path, monkeypatch):
+    """A second restart must not overwrite what the first one kept; the
+    products named in argv go with the attempt, subdirectories included."""
+    argv = ["wrap", "--product", "out/result.csv", "--", "prog"]
+    run = tmp_path / "run"
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    for attempt in ("first", "second"):
+        (run / "out").mkdir(parents=True, exist_ok=True)
+        (run / "stdout").write_text(attempt)
+        (run / "out" / "result.csv").write_text(attempt)
+        slurm.keep_previous_attempt(argv, run)
+    assert (run / "attempts" / "0" / "stdout").read_text() == "first"
+    assert (run / "attempts" / "1" / "stdout").read_text() == "second"
+    assert (run / "attempts" / "1" / "out" / "result.csv").read_text() == "second"
+    assert not (run / "stdout").exists()
+    assert not (run / "out" / "result.csv").exists()
+
+
+@pytest.mark.parametrize("count", [None, "0", "many"])
+def test_a_first_attempt_moves_nothing(tmp_path, monkeypatch, count):
+    """Slurm does not say whether a first run has the variable at 0 or unset."""
+    if count is not None:
+        monkeypatch.setenv("SLURM_RESTART_COUNT", count)
+    (tmp_path / "stdout").write_text("x")
+    assert slurm.keep_previous_attempt(["wrap"], tmp_path) is None
+    assert (tmp_path / "stdout").read_text() == "x"
+
+
+def test_a_restart_after_an_attempt_that_left_nothing_makes_no_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "2")
+    assert slurm.keep_previous_attempt(["wrap"], tmp_path) is None
+    assert not (tmp_path / "attempts").exists()
+
+
+def test_a_restart_is_logged_as_a_warning_that_says_what_is_not_supported(
+    tmp_path, monkeypatch, warnings
+):
+    """The first attempt has already taken its tickets (scut cannot tell a
+    requeue from a time limit), so what is kept is all that scut promises, and
+    the log must not suggest more."""
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    (tmp_path / "stdout").write_text("first")
+    slurm.keep_previous_attempt(["wrap"], tmp_path)
+    [warning] = warnings
+    assert "attempts/0" in warning.replace("\\", "/")
+    assert "too early" in warning
+
+
+def test_a_signalled_attempt_reports_its_end_requeued_or_not(campaign, monkeypatch):
+    """What an attempt that gets SIGTERM does is the same whatever follows
+    (a time limit, `scancel` or a requeue): it takes its ticket.  Detecting a
+    requeue was tried and dropped, so this must stay true (#71)."""
+    tasks, data = campaign
+    real = products.read_outcome
+    monkeypatch.setattr(
+        "scut.submit.slurm.read_outcome", lambda d: {**(real(d) or {}), "signal": 15}
+    )
+    run_task(monkeypatch, tasks, data, 1, "900", 4)
+    assert len(list((tasks.parent / "finished" / "arrays" / "900").glob("*"))) == 1
