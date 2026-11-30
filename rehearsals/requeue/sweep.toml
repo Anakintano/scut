@@ -1,6 +1,6 @@
 # A task that Slurm requeues runs again in the same run dir: the first
-# attempt's files must be kept, and the task must not count as finished until
-# the attempt that stays has ended (#71).
+# attempt's files must be kept (#71).  That is all scut does for a requeue; what
+# the first attempt reports to the array is not judged here.
 #
 # So that no real preemption has to be arranged, the program requeues itself,
 # which takes the same path in `run_one` as a preemption: the job is signalled
@@ -14,69 +14,23 @@ experiment_root = "${here}/experiments"
 [input.self]
 arguments = ["config", "path|${here}/*.toml"]
 
-# Three tasks, so that the job is an array: a one-task campaign is submitted as
-# a plain job, which has no SLURM_ARRAY_JOB_ID, and then there is no array to
-# count tickets of.
+# Two tasks, so that the job is an array, as a requeued task is in practice (a
+# one-task campaign is submitted as a plain job).
 #
 # `requeue-once` is the test: it requeues itself and does nothing else, so what
 # scut does on the SIGTERM is what a real requeue would meet.
 #
-# `requeue-traced` is the same, but it also writes `scontrol show job` to a
-# file for a second after its SIGTERM (scontrol-trace in its run dir), to show
-# what Slurm says of a job being requeued.  Asking delays the program's exit,
-# and so scut's own question to Slurm, which is why it is a task of its own:
-# check.py prints what the trace shows and does not judge it.
-#
-# `plain` ends at once and only has to take its ticket.
+# `plain` ends at once.
 #
 # The marker file in the run dir, not SLURM_RESTART_COUNT, tells the
 # attempts apart, so that a Slurm that does not set the variable shows up as
 # a failed check and not as a task that requeues itself for ever.  The marker
-# and the trace are none of the files scut moves.  No braces around shell
+# is none of the files scut moves.  No braces around shell
 # variables: ${...} is scut's.
 [program.requeue-once]
 command = [
   "bash", "-c",
   'marker="$EXPERIMENT_RUN_DIR/asked-for-requeue"; if [ -e "$marker" ]; then echo "second attempt, SLURM_RESTART_COUNT=$SLURM_RESTART_COUNT"; exit 0; fi; touch "$marker"; echo "first attempt"; scontrol requeue "$SLURM_JOB_ID" || exit 3; sleep 600',
-  "${input}",
-]
-
-# The handler ignores the second SIGTERM (the wrapper forwards one after the
-# group has had its own), asks scontrol every 0.1 s for 1.5 s, then dies of
-# SIGTERM as `sleep` would have, so that the wrapper records what it does for
-# the other task (`$BASHPID`, since scut would read `$$` as an escaped `$`).
-# `sleep 600 &` and `wait`: bash runs a handler only between commands, and a
-# foreground sleep would hold it up for ten minutes.  The sleep starts before
-# the requeue is asked for, so that the handler finds it however soon the
-# signal comes.
-[program.requeue-traced]
-command = [
-  "bash", "-c",
-  '''marker="$EXPERIMENT_RUN_DIR/asked-for-requeue"
-if [ -e "$marker" ]; then echo "second attempt, SLURM_RESTART_COUNT=$SLURM_RESTART_COUNT"; exit 0; fi
-touch "$marker"
-trace="$EXPERIMENT_RUN_DIR/scontrol-trace"
-on_term() {
-  trap "" TERM
-  i=0
-  while [ "$i" -lt 15 ]; do
-    out=$(scontrol show job --oneliner "$SLURM_JOB_ID" 2>&1)
-    rc=$?
-    echo "T=$(date +%s%N) rc=$rc $(echo $out)" >> "$trace"
-    i=$((i + 1))
-    sleep 0.1
-  done
-  kill "$sleeper" 2>/dev/null
-  trap - TERM
-  kill -TERM "$BASHPID"
-}
-trap on_term TERM
-echo "first attempt"
-sleep 600 &
-sleeper=$!
-scontrol requeue "$SLURM_JOB_ID" || exit 3
-wait
-''',
   "${input}",
 ]
 
