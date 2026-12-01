@@ -151,6 +151,20 @@ def _build(
     if args.allow_new_arms:
         raise Refusal("--allow-new-arms only applies with --extend")
 
+    # On a Slurm host the campaign can only ever be submitted, so a missing
+    # table is refused now rather than at `submit`, where the fix is a rebuild.
+    # Elsewhere (a laptop, local runs) the tables are optional; `submit` on a
+    # cluster still checks them, for a campaign built elsewhere.
+    if host.has_slurm():
+        missing = slurm.missing_keys(cfg.slurm, cfg.resource_limits)
+        if missing:
+            raise Refusal(
+                f"{args.config} has no {', '.join(missing)}, which a campaign "
+                f"built on a Slurm machine needs",
+                f"add {'them' if len(missing) > 1 else 'it'} to {args.config} "
+                f"and run `scut build` again",
+            )
+
     # Before the numbered dir exists: a refused pin leaves nothing behind.
     deps = dependencies.record(cfg.dependencies, allow_dirty=args.allow_dirty)
     experiment_root = Path(cfg.experiment_root)

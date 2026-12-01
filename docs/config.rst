@@ -25,7 +25,7 @@ the wrapper, job arrays, or ``sbatch``:
 
    [slurm]
    experiment_name = "demo"
-   partition = "compute"
+   partition = "compute-p2"
    account = "my-account"    # optional: without it, Slurm charges your default account
    constraint = "amd"        # optional: sbatch --constraint, e.g. one CPU type on a mixed partition
    qos = "normal"            # optional: sbatch --qos, where the default QOS is not the one to use
@@ -35,6 +35,12 @@ the wrapper, job arrays, or ``sbatch``:
    time_limit_minutes = 40
    cpus = 1
    mem_per_cpu = 8000
+
+- ``[slurm]`` and ``[resource_limits]`` are optional for a campaign that only runs locally
+  (:doc:`local`). Anything submitted to Slurm needs ``experiment_name`` and ``partition`` in
+  the first and all three keys of the second. On a machine with Slurm, ``scut build`` refuses
+  a config that lacks them; a campaign built elsewhere is refused at ``scut submit`` instead,
+  and the fix is to add them and build again.
 
 - ``${name}`` is filled from ``-Dname=value`` at build time. Anything left unfilled is
   **asked for** when ``build`` runs in a terminal, one variable at a time, with tab-completion

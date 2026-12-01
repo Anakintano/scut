@@ -33,15 +33,15 @@ products = ["result.json"]                   # optional
 [dependency.main]                            # optional: agent-help dependencies
 git = "${here}"
 
-[slurm]                                      # required even for local runs
+[slurm]                                      # optional for local runs; Slurm needs it, and build refuses without it there
 experiment_name = "solver-cmp"
-partition = "compute"
+partition = "compute-p2"
 account = "my-account"                       # optional; omitted, Slurm charges the default
 constraint = "amd"                           # optional: sbatch --constraint (node features)
 qos = "normal"                               # optional: sbatch --qos
 array_size = 1000                            # optional: tasks per array; leave it unset
 
-[resource_limits]                            # per task
+[resource_limits]                            # per task; same: optional locally, required for Slurm
 time_limit_minutes = 40
 cpus = 1
 mem_per_cpu = 4000

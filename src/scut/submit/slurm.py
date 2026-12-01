@@ -101,7 +101,16 @@ from loguru import logger
 from scut import alerts, clock, halt
 from scut import limits as limits_mod
 from scut.config import Refusal, ScutError
-from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
+from scut.model import (
+    ResourceLimits,
+    ResourceLimitsTable,
+    SlurmSpec,
+    SlurmTable,
+    Task,
+    TaskRef,
+    TasksFile,
+    WrapperInvocation,
+)
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
 from scut.wrap import HALT_EXIT, OUTCOME_FILE, UNREADABLE_EXIT, restart_count, write_outcome
@@ -338,6 +347,16 @@ def current_submitted_count() -> int:
     return sum(_array_task_count(j) for j in out.split())
 
 
+def missing_keys(slurm: SlurmTable, limits: ResourceLimitsTable) -> list[str]:
+    """The keys a Slurm submission needs that these two tables lack, as
+    ``[table].key``.  Shared by `slurm_spec` and ``scut build`` on a Slurm host,
+    so that both say the same thing."""
+    required = [f for f in fields(SlurmSpec) if f.default is MISSING]
+    return [f"[slurm].{f.name}" for f in required if f.name not in slurm] + [
+        f"[resource_limits].{f.name}" for f in fields(ResourceLimits) if f.name not in limits
+    ]
+
+
 def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLimits]:
     """``[slurm]`` and ``[resource_limits]`` as recorded in `data`, checked.
 
@@ -347,10 +366,7 @@ def slurm_spec(data: TasksFile, tasks_path: Path) -> tuple[SlurmSpec, ResourceLi
     """
     where = data.get("source_config", str(tasks_path))
     slurm, limits = data["slurm"], data["resource_limits"]
-    required = [f for f in fields(SlurmSpec) if f.default is MISSING]
-    missing = [f"[slurm].{f.name}" for f in required if f.name not in slurm] + [
-        f"[resource_limits].{f.name}" for f in fields(ResourceLimits) if f.name not in limits
-    ]
+    missing = missing_keys(slurm, limits)
     if missing:
         raise Refusal(
             f"{tasks_path} cannot be submitted to Slurm: {where} has no {', '.join(missing)}",

@@ -60,5 +60,32 @@ program writes them, so a run killed with no chance to clean up (out of memory, 
 ``SIGKILL`` at the end of Slurm's grace period) still has every line it printed. Its
 ``outcome.json`` is missing, which is how you tell such a run apart.
 
-Run directories are named by their factors and their input path, so you can find a cell by
-``ls`` and a ``grep``, without decoding a positional index.
+Finding one run
+===============
+
+A run's directory is below ``experiments/<n>/experiments/``, and its path is
+the run's name read left to right, one level for each choice that made the
+run different:
+
+.. code-block:: text
+
+   <program> / <factor>=<level>+<factor>=<level>... / <input> / <path within the input>
+
+#. the ``[program.*]`` name;
+#. **all the factors at once**, as one directory, in the order the config lists
+   them: ``seed=1+solver=cbc``. With no factors this level is absent;
+#. the ``[input.*]`` name;
+#. **the input's own directory structure**: where the input file sits below the
+   fixed part of its glob, without the extension. With the glob
+   ``${data}/**/*.json``, the file ``setA/p1.json`` gives ``setA/p1``.
+
+Only then come the files (``stdout``, ``stderr``, ``outcome.json``,
+``events/``). So the run of the example above is
+``run/seed=1+solver=cbc/instances/setA/p1/``, and the example on :doc:`local`
+has ``example/seed=1/example/sweep/``, since its one input is ``sweep.toml``.
+
+To go from a task to its directory, ``scut plan --index N`` prints the
+``run_dir`` of the N-th task (from 0). To go the other way, ``ls`` and ``grep``
+work: the names say what the cell *is*, with no positional index to decode.
+``find experiments/latest/experiments -name outcome.json`` lists the runs that
+ended, and a run directory without one is a run that did not.

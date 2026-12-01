@@ -372,7 +372,10 @@ def load(
     return Loaded(config=cfg, variables=variables, sources=sources, prompted=prompted)
 
 
-REQUIRED_SECTIONS = ("experiment_root", "input", "program", "slurm", "resource_limits")
+# `[slurm]` and `[resource_limits]` are not here: a campaign that only runs
+# locally needs neither.  `scut build` asks for them on a machine with Slurm,
+# and `scut submit` always does (`submit.slurm.missing_keys`).
+REQUIRED_SECTIONS = ("experiment_root", "input", "program")
 
 
 def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
@@ -406,8 +409,8 @@ def validate(cfg: dict[str, Any], config_path: Path | str) -> Config:
         experiment_root=cfg["experiment_root"],
         inputs={name: list(icfg["arguments"]) for name, icfg in cfg["input"].items()},
         programs={name: program_spec(pcfg) for name, pcfg in cfg["program"].items()},
-        slurm=cfg["slurm"],
-        resource_limits=cfg["resource_limits"],
+        slurm=cfg.get("slurm", {}),
+        resource_limits=cfg.get("resource_limits", {}),
         factors=factors,
         dependencies={
             name: dependency_spec(name, dcfg) for name, dcfg in cfg.get("dependency", {}).items()
