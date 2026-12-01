@@ -1,12 +1,15 @@
 """Did `scut abort` end the campaign's jobs, tell its tasks, and record it?
 
-Run as ``python3 check.py <campaign dir> [<sacct file>]`` after ``scut abort``
-and once the jobs have left the queue.  It passes when:
+Run as ``python3 check.py <campaign dir> [<sacct file>]`` once the jobs have
+left the queue.  The campaign aborts itself (see sweep.toml): its second task
+runs ``scut abort`` from inside its Slurm job once the first has started.  It
+passes when:
 
 - ``ABORTED.json`` exists and names the array of the tasks;
 - no task is ``submitted`` or ``pending``: they are all ``aborted``;
 - every task that started (its run dir has ``started``) was sent SIGTERM, not
   SIGKILL: its run dir has ``got-sigterm`` and its ``outcome.json`` exists;
+- the aborting task's ``abort.log`` ends in ``scut abort exited 0``;
 - with a sacct file, every job is ``CANCELLED`` (and none ``TIMEOUT``, which
   would mean the abort came too late to show anything).
 
@@ -56,6 +59,17 @@ def run_dir_problems(tasks: list) -> tuple:
     return problems, started
 
 
+def abort_log_problems(tasks: list) -> list:
+    """The task that ran ``scut abort`` says how it went; without it, nothing was tried."""
+    logs = [Path(t["run_dir"]) / "abort.log" for t in tasks if t["factors"]["n"] == 2]
+    if not logs or not logs[0].exists():
+        return ["the aborting task (n=2) never ran scut abort: no abort.log"]
+    lines = logs[0].read_text().splitlines()
+    if not lines or lines[-1] != "scut abort exited 0":
+        return [f"abort.log: {' | '.join(lines)[-300:] or 'empty'}"]
+    return []
+
+
 def sacct_problems(sacct_file: Path) -> list:
     problems = []
     for line in sacct_file.read_text().splitlines()[1:]:
@@ -73,7 +87,7 @@ def main(argv: list[str]) -> int:
     if statuses != ["aborted"]:
         problems.append(f"task statuses are {statuses}, not all aborted")
     more, started = run_dir_problems(tasks)
-    problems += more
+    problems += more + abort_log_problems(tasks)
     if len(argv) > 2:
         problems += sacct_problems(Path(argv[2]))
 
