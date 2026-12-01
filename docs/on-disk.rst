@@ -14,6 +14,7 @@ shows the state:
        tasks.json                     the whole campaign: every command, factor, status, job id
        HALTED.json                    only while halted: which dependency changed, where, when
        halts/<time>.json              earlier halts, archived when the campaign resumed
+       ABORTED.json                   only after `scut abort`: when, why, which Slurm arrays were cancelled
        MUTED.json                     only while muted: push no alerts about it (`scut alerts mute`)
        finished/                      on Slurm: tickets that tell which task finished last
        unrecorded/<job>.json          only if tasks.json could not be written after sbatch

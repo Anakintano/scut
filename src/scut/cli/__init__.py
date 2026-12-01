@@ -420,6 +420,38 @@ def _print_schedule(info: dict[str, Any]) -> None:
     print(f"  cancel      scut schedule cancel {info['id']}")
 
 
+def cmd_abort(args: argparse.Namespace) -> int:
+    from scut import abort
+
+    if not host.has_slurm():
+        raise Refusal(
+            "scut abort cancels Slurm jobs, and this machine has no Slurm (no `sbatch` on PATH)",
+            f"{host.ON_LOGIN_NODE}; a local run is stopped with Ctrl-C, "
+            "a scheduled one with `scut schedule cancel ID --stop`",
+        )
+    result, code = abort.abort(
+        _default_tasks_path(args.tasks_path), reason=args.reason or "", dry_run=args.dry_run
+    )
+    if code:
+        return code
+    if args.json:
+        print(json.dumps(result.to_json(), indent=2))
+        return 0
+    if result.already_aborted and not result.arrays:
+        print(f"already {result.already_aborted.describe()}; nothing to do")
+        return 0
+    verb = "would cancel" if result.dry_run else "cancelled"
+    print(
+        f"{verb} {len(result.arrays)} Slurm arrays: {result.cancelled} tasks queued or "
+        f"running, {result.never_submitted} not yet submitted; "
+        f"{result.finished} finished tasks keep their results"
+    )
+    if not result.dry_run:
+        print("  running tasks get SIGTERM and write their outcome.json; `scut status` shows it")
+        print(f"  {abort.REMEDY}")
+    return 0
+
+
 def cmd_schedule_list(args: argparse.Namespace) -> int:
     from scut import systemd
 
@@ -795,6 +827,24 @@ def _add_submit_parser(sub: Subcommands) -> None:
     s.set_defaults(func=cmd_submit)
 
 
+def _add_abort_parser(sub: Subcommands) -> None:
+    a = sub.add_parser(
+        "abort",
+        help=_marked(
+            "give up on a campaign: cancel its Slurm jobs, and refuse to submit it again",
+            needs_slurm=True,
+        ),
+        description=_here(),
+    )
+    a.add_argument("tasks_path", nargs="?")
+    a.add_argument("--reason", help="why, recorded in ABORTED.json and shown by `scut status`")
+    a.add_argument(
+        "--dry-run", action="store_true", help="say what would be cancelled; change nothing"
+    )
+    a.add_argument("--json", action="store_true", help="print one JSON object on stdout")
+    a.set_defaults(func=cmd_abort)
+
+
 def _add_schedule_parser(sub: Subcommands) -> None:
     sc = sub.add_parser("schedule", help="list or cancel scheduled local runs")
     scs = sc.add_subparsers(dest="schedule_cmd", required=True)
@@ -975,6 +1025,7 @@ _SUBCOMMANDS = (
     _add_build_parser,
     _add_plan_parser,
     _add_submit_parser,
+    _add_abort_parser,
     _add_schedule_parser,
     _add_agent_help_parser,
     _add_alerts_parser,

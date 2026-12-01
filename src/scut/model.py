@@ -31,7 +31,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
-TaskStatus = Literal["pending", "submitted", "done", "failed"]
+#: ``aborted``: given up on by ``scut abort`` (`scut.abort`) before it finished; it never
+#: goes back to ``pending``.  An older scut finds nothing pending in such a campaign.
+TaskStatus = Literal["pending", "submitted", "done", "failed", "aborted"]
 
 #: One level of a list factor (``seed = [1, 2]``), as TOML typed it.  It is
 #: substituted inside a token as ``str(level)`` and recorded as is.

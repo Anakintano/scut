@@ -3,7 +3,7 @@ id: run
 order: 1
 group: about
 situation: run, schedule, follow or cancel a campaign
-summary: where tasks run, local and scheduled runs, schedule states, Slurm arrays, cancelling
+summary: where tasks run, local and scheduled runs, schedule states, Slurm arrays, cancelling, aborting
 ---
 # Running a campaign
 
@@ -105,6 +105,15 @@ re-runs a `done` one.
   before you say a campaign is done. Not seen in practice, and untested under a real preemption.
 
 ## Cancelling
+
+- To give up on a Slurm campaign (it fails more than it should, and the fix means
+  `scut build` a new one), `scut abort --reason "..." --json`. **It kills running tasks and
+  cannot be undone**: run `scut abort --dry-run --json` first, and only abort when the user
+  asks. Never `scancel` a campaign by hand instead. It cancels that campaign's arrays only;
+  `done`/`failed` tasks keep their results, everything else becomes `aborted`, `ABORTED.json`
+  is written, and `scut submit` and `build --extend` refuse the campaign from then on.
+  Tell the user a new campaign is the way on; do not edit `tasks.json` or delete
+  `ABORTED.json`.
 
 - `scut schedule cancel ID --json` removes a schedule that has not started.
 - It **refuses a running one**. Never add `--stop` to a run you did not start in this

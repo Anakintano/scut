@@ -64,6 +64,11 @@ The mapping
      - checked on the node: ``run_one`` compares the scut it imported with
        the one that submitted, and the wrapper checks declared files before
        the program starts and after it exits.
+   * - ``scut abort``
+     - ``scontrol update JobId=<array> MailType=NONE``, then ``scancel`` of the
+       arrays that still have a ``submitted`` task: one id per array, not per
+       task. Tasks still queued or running become ``aborted``, and the campaign
+       gets an ``ABORTED.json`` (see "Giving up on a campaign" below).
    * - ``scut nodes``
      - ``sacct``'s ``JobID``, ``NodeList``, ``State`` and ``Elapsed``, and
        each node's features from one ``sinfo -N`` call.
@@ -77,6 +82,40 @@ The mapping
        ``alerts.toml`` asks for it: ``--mail-type=FAIL`` for ``"failures"``,
        ``END,FAIL`` for ``"all"``, never for a muted campaign. scut never
        passes ``--mail-user`` (:doc:`user/alerts`).
+
+Giving up on a campaign
+=======================
+
+A campaign whose failures say something is wrong, and whose fix means starting
+over, is ended with ``scut abort`` instead of ``scancel``::
+
+   scut abort --reason "solver segfaults on every setB instance"
+
+It cancels the campaign's arrays and nothing else on your account, and
+records what happened:
+
+- What had finished before keeps its result: ``done`` and ``failed`` tasks
+  are untouched, and a task whose ``outcome.json`` was already written is
+  settled from it first. The failures that made you abort are still there to
+  investigate.
+- Every task that was queued, running or not yet submitted becomes
+  ``aborted``. A running task gets ``SIGTERM``, which reaches its program as at
+  the time limit (see below), so it keeps its ``outcome.json`` (``signal``
+  15) and whatever it had written; the abort does not wait for that, and
+  ``scut nodes`` shows how it ended.
+- ``ABORTED.json`` in the campaign's directory says when, where, which arrays
+  and why (``--reason``). ``scut submit``, a scheduled local run and
+  ``scut build --extend`` refuse the campaign from then on, and ``scut status``
+  says so. An aborted campaign is not resumed: ``scut build`` a new one (the
+  old directory stays, as every campaign does).
+- Slurm is asked first to send no mail about these arrays, so that one abort is
+  not a mail per array. A cluster that does not allow changing a job's mail type
+  gets a warning, and the arrays are cancelled all the same.
+
+``scut abort --dry-run`` lists what it would cancel and changes nothing. If
+``scancel`` fails and the arrays are still in the queue, nothing is recorded
+and ``scut abort`` again is the retry. It refuses on a machine without Slurm: a
+local run stops with Ctrl-C, a scheduled one with ``scut schedule cancel ID --stop``.
 
 At the time limit
 =================
