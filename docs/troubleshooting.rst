@@ -119,7 +119,8 @@ I pressed Ctrl-C during ``scut submit``, or the ssh session dropped
 
       sbatch rejects the job for its account or QOS
          Check ``scut doctor``'s associations table and set ``[slurm]
-         account`` (your project, e.g. ``nq46``) and, if needed, ``qos``.
+         account`` (your project, e.g. ``nq46``) and, if needed, ``qos``:
+         FIT's ``fitc`` partition needs ``qos = "fitcq"`` (:doc:`clusters/m3`).
 
       Results differ between inputs more than expected
          Check the ``features`` column of ``nodes.tsv``: the inputs may have

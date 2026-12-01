@@ -50,8 +50,8 @@ the directory holding its files (``--index`` counts from 0, in the order
 
 .. code-block:: bash
 
-   cd experiments/latest/experiments/pi/seed=1/self/sweep
-   cat stderr outcome.json      # outcome.json: exit code, and whether the products exist
+   cat experiments/latest/experiments/pi/seed=1/self/sweep/stderr
+   cat experiments/latest/experiments/pi/seed=1/self/sweep/outcome.json # exit code, and whether the products exist
 
 If ``outcome.json`` is missing, the run did not end normally (killed, or
 still running); ``stderr`` says what it printed up to then. How a run
