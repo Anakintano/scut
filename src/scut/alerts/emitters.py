@@ -18,6 +18,7 @@ from .details import (
     CampaignFinished,
     CampaignHalted,
     CampaignRef,
+    CampaignStarted,
     Detail,
     FailedRun,
     ScheduleEnded,
@@ -87,6 +88,26 @@ def emit(
         return None
     logger.debug(f"alert {alert.id[:12]} {kind}: {alert.subject}")
     return delivery.push(alert)
+
+
+def campaign_started(tasks_path: Path, detail: CampaignStarted) -> Alert | None:
+    """``campaign.started``, from the node of the campaign's first task.
+
+    Emitted on the node, so it can be mailed at once.  The key is the
+    tasks.json alone: a campaign starts once, and the claim that picks the
+    first task (`submit.slurm.report_start`) is what keeps the others from
+    trying; a campaign extended later does not start again.
+    """
+    try:
+        campaign: CampaignRef | None = campaign_ref(tasks_path)
+    except (OSError, json.JSONDecodeError, KeyError):
+        campaign = None  # the alert matters more than its subject line
+    return emit(
+        "campaign.started",
+        key=f"campaign.started:{tasks_path.resolve()}",
+        detail=detail,
+        campaign=campaign,
+    )
 
 
 def campaign_finished(data: TasksFile, tasks_path: Path) -> Alert | None:

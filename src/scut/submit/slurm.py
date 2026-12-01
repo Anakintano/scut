@@ -41,7 +41,9 @@ quietly corrupting a comparison:
   mail is the push that needs no network on the nodes.
 * **The last task of an array, and of the campaign, says so from the node**
   (`run_one`, `scut.tally`): ``array.finished`` and ``campaign.finished``
-  alerts, which the user's ``[mail]`` channel sends at once.
+  alerts, which the user's ``[mail]`` channel sends at once.  So does the
+  first task to start: ``campaign.started`` (`report_start`), since arrays can
+  wait in the queue for hours and the user wants to know when they stop.
 * **A failed run fails in Slurm too**: `run_one` raises when the wrapper exits
   nonzero, so ``sacct`` says ``FAILED`` and Slurm's FAIL mail fires.
 * **A run goes on to its time limit.**  submitit asks Slurm for ``SIGUSR2``
@@ -55,6 +57,21 @@ quietly corrupting a comparison:
   so `run_one` passes it on to the wrapper's process group, and the wrapper
   has ``KillWait`` to write ``outcome.json``.  Before, submitit only logged
   it, and ``SIGKILL`` ended the run unrecorded.
+* **A requeued task keeps each attempt** (#71).  Slurm may send a running task
+  back to the queue (preemption, ``scontrol requeue``) and then runs it again
+  with the same arguments, in the same run dir.  `run_one` first moves what
+  the earlier attempt left (``stdout``, ``stderr``, ``events/``,
+  ``outcome.json``, the products) into ``attempts/<n>/``, so the run dir
+  holds the attempt that is running and a rerun still never overwrites; the
+  new ``outcome.json`` says ``restarts``.  That is all scut does for a
+  requeue: it is not full support.  The attempt that was sent back reported
+  its end like any signalled one, so the array may be announced finished
+  while the task is still to run, and the restart is logged as a warning that
+  says so.  An attempt cannot tell a requeue from a time limit or ``scancel``
+  (all three are a SIGTERM, and on M3 ``JobState`` is ``COMPLETING`` in each);
+  a check on ``scontrol`` was tried and dropped (see #71).  Untested under a
+  real preemption: no cluster scut is used on is known to
+  preempt its users' jobs.
 * **The quota is read, not assumed.**  Submitting past ``MaxSubmitPU`` fails the
   whole ``sbatch``, so ``scut submit`` is designed to be run repeatedly: each
   run drains as much of the backlog as the quota allows.  It is the limit of
@@ -87,7 +104,7 @@ from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, SlurmSpec, Task, TaskRef, TasksFile, WrapperInvocation
 from scut.products import read_outcome, reconcile
 from scut.tasks import task_argv
-from scut.wrap import HALT_EXIT
+from scut.wrap import HALT_EXIT, OUTCOME_FILE, UNREADABLE_EXIT, restart_count, write_outcome
 
 from .common import (
     LOCKED,
@@ -414,6 +431,8 @@ def run_one(
     because jobs queued by an older scut are unpickled and called by this one;
     those are not checked, and do not report their end.
 
+    If a module of scut cannot be read on the node, the task fails
+    (`UNREADABLE_EXIT`) and the campaign is not halted: that is not a change.
     A halted run raises `CampaignHaltedError` and takes no tally tickets: its
     task goes back to ``pending`` and runs again.  Any other run reports its
     end (`report_end`), so the last task of an array, or of the campaign, can
@@ -433,12 +452,27 @@ def run_one(
     signal.signal(signal.SIGUSR2, _ignore_signal)
     tasks = Path(ref["tasks_path"]) if ref is not None else None
     task_id = ref["task_id"] if ref is not None else None
+    if ref is not None:
+        report_start(ref)
     if tasks is not None and scut_sha256 is not None:
-        found = halt.scut_fingerprint()
+        try:
+            found = halt.scut_fingerprint()
+        except halt.ScutUnreadableError as e:
+            # Not a halt: nothing says the scut changed, only that this node
+            # cannot find out now.  The task fails, with an outcome so that the
+            # next `scut submit` settles it as failed (without one it would
+            # stay ``submitted``), and the rest of the campaign goes on.
+            logger.error(str(e))
+            Path(run_dir).mkdir(parents=True, exist_ok=True)
+            write_outcome(Path(run_dir), UNREADABLE_EXIT, None, [])
+            if ref is not None:
+                report_end(ref, run_dir, UNREADABLE_EXIT)
+            raise RunFailedError(UNREADABLE_EXIT) from e
         if found != scut_sha256:
             halt.halt_for_scut(tasks, scut_sha256, found, task_id=task_id, run_dir=run_dir)
             _alert_halt(tasks, run_dir)
             raise CampaignHaltedError(f"scut changed since this task was submitted: {tasks}")
+    keep_previous_attempt(argv, Path(run_dir))
     code = _run_wrapper(argv, run_dir)
     if tasks is not None and code == HALT_EXIT and halt.halted_outcome(read_outcome(run_dir)):
         _alert_halt(tasks, run_dir)
@@ -448,6 +482,58 @@ def run_one(
     if code != 0:
         raise RunFailedError(code)
     return code
+
+
+#: Where a requeued task's earlier attempts go, under its run dir: ``attempts/0``, ...
+ATTEMPTS = "attempts"
+
+
+def keep_previous_attempt(argv: list[str], run_dir: Path) -> Path | None:
+    """On a restart, move the previous attempt's files to ``attempts/<n>/``.  -> that dir.
+
+    A requeued array task is the same job run again, so the wrapper would
+    remove the first attempt's ``outcome.json`` and products and truncate its
+    ``stdout`` and ``stderr``, and the record of what stopped it (a signal 15,
+    if it had time to write one) would be gone.  Nothing is copied: a rename
+    within a directory is atomic on NFS, and the files may be large.
+
+    `n` is the lowest number not taken, so what an earlier restart kept is
+    never overwritten.  Nothing is done when this is the first attempt, or
+    the previous one left nothing; the products are those in `argv`'s
+    ``--product`` options.  Slurm itself does not say whether the first run
+    has ``SLURM_RESTART_COUNT`` 0 or none (`restart_count` takes both as 0).
+    """
+    if restart_count() == 0 or not run_dir.is_dir():
+        return None
+    names = ["stdout", "stderr", "events", OUTCOME_FILE]
+    names += [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--product"]
+    present = [n for n in names if (run_dir / n).exists()]
+    if not present:
+        return None
+    number = 0
+    while True:
+        kept = run_dir / ATTEMPTS / str(number)
+        try:
+            kept.mkdir(parents=True)
+            break
+        except FileExistsError:
+            number += 1
+    for name in present:
+        target = kept / name
+        target.parent.mkdir(parents=True, exist_ok=True)  # a product may sit in a subdir
+        (run_dir / name).rename(target)
+    # A warning, not info: scut only keeps the data of a requeued task.  The
+    # attempt before this one has already taken its tally tickets (scut cannot
+    # tell a requeue from a time limit or `scancel` when the SIGTERM comes, #71),
+    # so the array or the campaign may have been announced finished while this
+    # task was still to run.  Untested under a real preemption.
+    logger.warning(
+        f"{run_dir}: restart {restart_count()}; the previous attempt is in {kept}. "
+        f"scut keeps the earlier attempt's files but does not support requeued tasks "
+        f"otherwise: that attempt has already reported its end, so an array or "
+        f"campaign finished alert may have come too early"
+    )
+    return kept
 
 
 def _ignore_signal(_signum: int, _frame: object) -> None:
@@ -501,6 +587,39 @@ def _alert_halt(tasks_path: Path, run_dir: str) -> None:
     record = halt.read(tasks_path)
     if record is not None and record.run_dir == Path(run_dir):
         alerts.campaign_halted(tasks_path, record)
+
+
+def report_start(ref: TaskRef) -> None:
+    """The first task of the campaign to get here says that it has started.
+
+    The tasks race for ``<version_dir>/started``, an exclusive create (`scut.tally.claim`),
+    which the file server decides for the whole cluster; the one that creates it
+    emits ``campaign.started``.  It is the first thing `run_one` does, so the
+    alert comes when Slurm gives the campaign a node, not when a task ends,
+    and a task that then halts on a changed dependency has still started the
+    campaign: ``campaign.halted`` follows, which is what happened.  A task put
+    back to ``pending`` and run again finds the file, and so does a campaign
+    extended later: it started once.  Never raises: alerting must not fail a
+    run that is about to happen.
+    """
+    import socket
+
+    from scut import tally
+
+    tasks_path = Path(ref["tasks_path"])
+    try:
+        if tally.claim(tasks_path.parent / "started"):
+            alerts.campaign_started(
+                tasks_path,
+                alerts.CampaignStarted(
+                    array_job_id=os.environ.get("SLURM_ARRAY_JOB_ID") or None,
+                    position=ref["position"],
+                    total=ref["total"],
+                    host=socket.gethostname(),
+                ),
+            )
+    except Exception as e:  # the run goes on; only the report of its start is lost
+        logger.warning(f"could not report the start of {tasks_path}: {e!r}")
 
 
 def report_end(ref: TaskRef, run_dir: str, code: int) -> None:

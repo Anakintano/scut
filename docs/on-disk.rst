@@ -23,6 +23,7 @@ shows the state:
        experiments/run/seed=1+solver=cbc/instances/setA/p1/
            stdout  stderr  argv.json  events/events-<ts>.jsonl  outcome.json
            env.txt                    only with output_envs = true
+           attempts/0/                only for a requeued task: what its first attempt left
 
 Beside the config, ``.scut/variables.toml`` holds the values typed at a prompt
 (:doc:`config`). What scut keeps in your home directory (alert settings, the
@@ -31,12 +32,16 @@ alert store, the campaign registry) is on :doc:`user/index`.
 ``outcome.json`` is each run's sentinel. The wrapper deletes it (and the declared products)
 when the run starts, and writes it last and atomically once the run has exited: exit code,
 forwarded signal, each product's size and sha256, ``produced``, and the dependency hashes the
-run was checked against (or ``halted``, or ``dependency_changed``). A file left behind by a
+run was checked against (or ``halted``, or ``dependency_changed``, or ``unreadable``: what a read kept failing on,
+with exit code 74). A file left behind by a
 killed run therefore never counts, so a program needs no write-to-temp-then-rename of its
 own. On Slurm, ``scut submit`` reads these back and moves finished tasks out of ``submitted``.
 It also has four times, as integer microseconds since the Unix epoch: ``started_at_us`` (the
 wrapper started), ``program_started_at_us``, ``program_exited_at_us`` and ``finished_at_us`` (the
 outcome was written).
+A task that Slurm requeued (preemption, ``scontrol requeue``) runs again in the same directory:
+the attempt before keeps its ``stdout``, ``stderr``, ``events/``, ``outcome.json`` and products in
+``attempts/<n>/``, and the new ``outcome.json`` has ``restarts`` (:doc:`slurm`, "A requeued task").
 The program's own time is the middle span; the outer two are the wrapper's, mostly hashing
 the dependencies before and after the run, and Slurm's elapsed time counts them too.
 

@@ -96,6 +96,13 @@ re-runs a `done` one.
   the run. At the limit it gets SIGTERM, then `KillWait` (120 s on DelftBlue) before
   SIGKILL; its `outcome.json` then says `signal` 15, and `sacct` says `TIMEOUT`. For
   measured work, suggest a time budget in the program itself, a few minutes below the limit (five is a safe margin).
+- If Slurm requeues a task (preemption, `scontrol requeue`), the earlier attempt's `stdout`,
+  `stderr`, `events/`, `outcome.json` and products are in `run_dir/attempts/<n>/`, and the
+  `outcome.json` of the run itself has `restarts` (absent if never restarted). A time from a
+  run with `restarts` is the last attempt's alone; say so when you report it. That is all scut
+  does for a requeue: the earlier attempt already reported its end, so an "array finished" or
+  "campaign finished" alert may have come while that task was still to run. Check `scut status`
+  before you say a campaign is done. Not seen in practice, and untested under a real preemption.
 
 ## Cancelling
 
