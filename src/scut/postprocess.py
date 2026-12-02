@@ -398,31 +398,6 @@ def write_summary(tasks_path: Path, summary: Summary) -> Path:
     return path
 
 
-def newest_summary(tasks_path: Path) -> Summary | None:
-    """The summary of the newest generation that has one, whatever became of
-    its command (``latest`` only follows commands that succeeded).  None if
-    there is none, or it cannot be read: a reader then reads the run dirs."""
-    root = hook_dir(tasks_path)
-    try:
-        generations = sorted(
-            (int(p.name) for p in root.iterdir() if p.name.isdigit()), reverse=True
-        )
-    except OSError:
-        return None
-    for generation in generations:
-        try:
-            record = json.loads(summary_path(tasks_path, generation).read_text())
-        except FileNotFoundError:
-            continue
-        except (OSError, json.JSONDecodeError):
-            return None
-        try:
-            return Summary.from_json(record)
-        except (KeyError, TypeError, ValueError):
-            return None
-    return None
-
-
 class Phase(StrEnum):
     """Where the hook stands, in the words of ``scut status``."""
 

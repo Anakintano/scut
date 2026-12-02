@@ -19,9 +19,9 @@ Every run's ``outcome.json`` is read several at a time (`read_outcomes`).
 On a cluster filesystem each read is a round trip to the metadata server,
 spent waiting rather than working: on DelftBlue's ``/scratch`` one at a time
 read 6 files a second, and 8 at a time read 46.  The server gets the same
-requests, sooner.  How many at once is `default_readers`: `READERS` on a
-login node or a machine of one's own, and inside a Slurm job one per CPU the
-job was given, so a job never runs more threads than it asked for.
+requests, sooner.  How many at once is `default_readers`: one per CPU the
+process was given (a Slurm job's, else the machine's physical cores), at most
+`READERS`, so a job never runs more threads than it asked for.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
+from . import host
 from .config import Refusal
 from .halt import halted_outcome, put_back
 from .model import Task, TasksFile
@@ -50,21 +51,22 @@ LINK_MODES = ("hard", "sym", "copy")
 #: What reading one run's ``outcome.json`` finds: its contents, or None if there is none.
 Found: TypeAlias = dict[str, Any] | None
 
-#: How many ``outcome.json`` files are read at once outside a Slurm job, and
-#: at most inside one (see the module docstring): many more in flight from one
-#: node is the kind of I/O pattern HPC staff ask about.
+#: The most ``outcome.json`` files read at once (see the module docstring):
+#: many more in flight from one node is the kind of I/O pattern HPC staff ask
+#: about.
 READERS = 8
 
 
 def default_readers() -> int:
-    """`READERS`, or inside a Slurm job its CPUs (``SLURM_CPUS_PER_TASK``, which
-    scut's jobs always set), capped at `READERS`."""
-    if "SLURM_JOB_ID" not in os.environ:
-        return READERS
+    """The CPUs this process was given, capped at `READERS`.
+
+    Inside a Slurm job that is ``SLURM_CPUS_PER_TASK`` (which scut's jobs
+    always set); anywhere else, the physical cores it may run on
+    (`host.physical_cores`), or `READERS` if that is unknown."""
     try:
-        cpus = int(os.environ.get("SLURM_CPUS_PER_TASK", "1"))
-    except ValueError:
-        cpus = 1
+        cpus = int(os.environ["SLURM_CPUS_PER_TASK"])
+    except (KeyError, ValueError):
+        cpus = host.physical_cores() or READERS
     return max(1, min(cpus, READERS))
 
 

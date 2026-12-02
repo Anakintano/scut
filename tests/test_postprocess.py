@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 from test_toolchain import MINIMAL_CONFIG, NO_SUMMARY
 
-from scut import alerts, cli, config, halt, postprocess, products
+from scut import alerts, cli, config, halt, host, postprocess, products
 from scut.config import Refusal, ScutError
 from scut.model import ResourceLimits, TasksFile
 from scut.submit import slurm
@@ -753,7 +753,6 @@ def test_a_job_with_one_cpu_reads_one_outcome_at_a_time(finished, monkeypatch):
     """Parallel only when asked: the job's threads follow the CPUs it was given."""
     import threading
 
-    monkeypatch.setenv("SLURM_JOB_ID", "5")
     monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
     threads: set[str] = set()
     real = products.read_outcome
@@ -769,19 +768,21 @@ def test_a_job_with_one_cpu_reads_one_outcome_at_a_time(finished, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("env", "readers"),
+    ("cpus", "cores", "readers"),
     [
-        ({}, products.READERS),  # a login node, or one's own machine
-        ({"SLURM_JOB_ID": "5"}, 1),  # a job that asked for no CPUs has one
-        ({"SLURM_JOB_ID": "5", "SLURM_CPUS_PER_TASK": "4"}, 4),
-        ({"SLURM_JOB_ID": "5", "SLURM_CPUS_PER_TASK": "64"}, products.READERS),
+        ("4", 16, 4),  # a job: what it was given, not what the node has
+        ("64", 16, products.READERS),
+        ("junk", 3, 3),  # unreadable: as if unset
+        (None, 3, 3),  # a login node, or one's own machine: its physical cores
+        (None, 64, products.READERS),
+        (None, None, products.READERS),  # cores unknown
     ],
 )
-def test_readers_follow_the_jobs_cpus(monkeypatch, env, readers):
-    for key in ("SLURM_JOB_ID", "SLURM_CPUS_PER_TASK"):
-        monkeypatch.delenv(key, raising=False)
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
+def test_readers_follow_the_cpus_given(monkeypatch, cpus, cores, readers):
+    monkeypatch.delenv("SLURM_CPUS_PER_TASK", raising=False)
+    if cpus is not None:
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", cpus)
+    monkeypatch.setattr(host, "physical_cores", lambda: cores)
     assert products.default_readers() == readers
 
 
@@ -806,23 +807,6 @@ def test_a_local_summary_reads_as_many_at_once_as_the_hook_has_cpus():
 # --------------------------------------------------------------------------
 
 
-def test_the_newest_summary_is_found_whatever_became_of_its_command(tmp_path):
-    tasks = tmp_path / "tasks.json"
-    for generation in (1, 2):
-        postprocess.generation_dir(tasks, generation).mkdir(parents=True)
-        postprocess.write_summary(
-            tasks,
-            postprocess.Summary(
-                generation, "t", {"a": postprocess.SummaryEntry("9_0", {"x": generation})}
-            ),
-        )
-    postprocess.generation_dir(tasks, 3).mkdir()  # in flight: no summary yet
-    postprocess.repoint_latest(tasks, 1)  # generation 2's command failed
-    found = postprocess.newest_summary(tasks)
-    assert found is not None
-    assert found.generation == 2
-
-
 def test_a_summary_stands_only_for_the_job_it_was_written_for():
     summary = postprocess.Summary(1, "t", {"a": postprocess.SummaryEntry("9_0", {"exit_code": 0})})
     same: Any = {"id": "a", "slurm_job_id": "9_0"}
@@ -842,10 +826,6 @@ def test_a_summary_keeps_what_a_later_scut_wrote():
     summary = postprocess.Summary.from_json(record)
     assert list(summary.tasks) == ["a"]
     assert summary.to_json()["hosts"] == ["n1"]
-
-
-def test_no_summary_is_none(tmp_path):
-    assert postprocess.newest_summary(tmp_path / "tasks.json") is None
 
 
 # --------------------------------------------------------------------------
