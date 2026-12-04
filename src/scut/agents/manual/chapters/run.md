@@ -3,7 +3,7 @@ id: run
 order: 1
 group: about
 situation: run, schedule, follow or cancel a campaign
-summary: where tasks run, local and scheduled runs, schedule states, Slurm arrays, cancelling
+summary: where tasks run, local and scheduled runs, schedule states, Slurm arrays, cancelling, aborting
 ---
 # Running a campaign
 
@@ -96,28 +96,24 @@ re-runs a `done` one.
   the run. At the limit it gets SIGTERM, then `KillWait` (120 s on DelftBlue) before
   SIGKILL; its `outcome.json` then says `signal` 15, and `sacct` says `TIMEOUT`. For
   measured work, suggest a time budget in the program itself, a few minutes below the limit (five is a safe margin).
-
-## The postprocess hook
-
-Every campaign ends with this job (`summary.json`, then the command if any); `scut status`'s
-header says where it is: `none`, `waiting for the campaign to finish`, `generation N in
-flight`, `landed`, `failed` or `skipped`. Nothing needs starting by hand.
-
-- On Slurm it is one more job, queued by the `scut submit` that leaves nothing pending,
-  after the arrays still live (`--dependency=afterany`); it keeps one slot of the quota.
-  If the quota was full, the log says so: run `scut submit` again later.
-- New work (a rerun, `build --extend`) makes `scut submit` cancel a hook that has not
-  finished and queue a new one after that work. Never cancel it by hand for that.
-- Each run is a generation in `postprocess/<N>/` (`summary.json`, `stdout`, `stderr`,
-  `outcome.json`, the command's files); `postprocess/latest`: the newest that succeeded.
-  Results are read from there, and no generation is overwritten.
-- Its command does not run for a halted campaign, nor one with tasks lacking an outcome
-  (what `scancel` leaves): it is `skipped`, and `outcome.json` says why. Report that; do not
-  work around it.
-- If it failed, read the generation's `stderr`; once the script is fixed,
-  `scut submit [--local] --postprocess` runs it again. It runs only when nothing is pending.
+- If Slurm requeues a task (preemption, `scontrol requeue`), the earlier attempt's `stdout`,
+  `stderr`, `events/`, `outcome.json` and products are in `run_dir/attempts/<n>/`, and the
+  `outcome.json` of the run itself has `restarts` (absent if never restarted). A time from a
+  run with `restarts` is the last attempt's alone; say so when you report it. That is all scut
+  does for a requeue: the earlier attempt already reported its end, so an "array finished" or
+  "campaign finished" alert may have come while that task was still to run. Check `scut status`
+  before you say a campaign is done. Not seen in practice, and untested under a real preemption.
 
 ## Cancelling
+
+- To give up on a Slurm campaign (it fails more than it should, and the fix means
+  `scut build` a new one), `scut abort --reason "..." --json`. **It kills running tasks and
+  cannot be undone**: run `scut abort --dry-run --json` first, and only abort when the user
+  asks. Never `scancel` a campaign by hand instead. It cancels that campaign's arrays only;
+  `done`/`failed` tasks keep their results, everything else becomes `aborted`, `ABORTED.json`
+  is written, and `scut submit` and `build --extend` refuse the campaign from then on.
+  Tell the user a new campaign is the way on; do not edit `tasks.json` or delete
+  `ABORTED.json`.
 
 - `scut schedule cancel ID --json` removes a schedule that has not started.
 - It **refuses a running one**. Never add `--stop` to a run you did not start in this

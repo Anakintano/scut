@@ -163,6 +163,10 @@ def test_a_halt_mail_says_where_it_was_found_and_tabulates_what_changed():
 @pytest.mark.parametrize(
     ("kind", "detail"),
     [
+        (
+            "campaign.started",
+            {"array_job_id": "900", "position": 3, "total": 4, "host": "cmp1"},
+        ),
         ("campaign.finished", {"counts": {"done": 3}, "tasks": 3, "not_produced": 0}),
         (
             "array.finished",
@@ -268,9 +272,9 @@ def test_scut_alerts_kinds_prints_the_catalogue(capsys):
     kinds = json.loads(capsys.readouterr().out)["kinds"]
     assert [k["kind"] for k in kinds] == list(alerts.CATALOGUE)
     assert kinds[0] == {
-        "kind": "campaign.finished",
+        "kind": "campaign.started",
         "severity": "info",
-        "means": alerts.CATALOGUE["campaign.finished"].means,
+        "means": alerts.CATALOGUE["campaign.started"].means,
     }
     assert cli.main(["alerts", "kinds"]) == 0
     assert "schedule.lost" in capsys.readouterr().out

@@ -62,7 +62,7 @@ from typing import Any
 
 from loguru import logger
 
-from scut import alerts, clock, halt, postprocess
+from scut import abort, alerts, clock, halt, postprocess
 from scut.config import Refusal
 from scut.model import HaltRecord, NodeChecks, Task, TasksFile, WrapperInvocation
 from scut.products import Found, produced_from, read_outcome
@@ -252,6 +252,7 @@ def run_local(
             )
         try:
             check_wrapper_python(data, remaining)
+            abort.check(tasks_path)
             if remaining:
                 halt.check(data, tasks_path)
         except Refusal as r:

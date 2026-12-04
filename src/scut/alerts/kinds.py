@@ -11,6 +11,7 @@ from .details import (
     ArrayFinished,
     CampaignFinished,
     CampaignHalted,
+    CampaignStarted,
     Detail,
     PostprocessEnded,
     ScheduleEnded,
@@ -63,6 +64,11 @@ class Kind:
 #: Every kind of alert: the one place a kind is described.  ``scut alerts kinds``
 #: prints it, and ``scut alerts show`` adds a kind's `Kind.means` to an alert.
 CATALOGUE: dict[str, Kind] = {
+    "campaign.started": Kind(
+        severity=Severity.INFO,
+        parse=CampaignStarted.from_json,
+        means="the first task of a Slurm campaign has started running on a node",
+    ),
     "campaign.finished": Kind(
         severity=Severity.INFO,
         parse=CampaignFinished.from_json,
