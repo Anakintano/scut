@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -127,7 +128,7 @@ def halt_for_scut(
     write_halted_outcome(Path(run_dir))
 
 
-def halted_outcome(outcome: dict[str, Any] | None) -> bool:
+def halted_outcome(outcome: Mapping[str, Any] | None) -> bool:
     """Whether a run's ``outcome.json`` says it halted, before or during its run."""
     return bool(outcome and (outcome.get("halted") or outcome.get("dependency_changed")))
 
