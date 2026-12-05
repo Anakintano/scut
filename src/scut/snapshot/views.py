@@ -134,6 +134,9 @@ def task_view(  # noqa: PLR0911 -- one return per row of the docstring's table
     settled = _settled(task, outcome)
     if settled is not None:
         return replace(settled, index=i)
+    if task["status"] == "aborted":
+        # `scut abort` moved it here; whatever it left in its run dir is partial.
+        return replace(base, state="aborted")
     if task["status"] == "pending":
         if task["id"] in local_running:
             return replace(

@@ -5,7 +5,8 @@ filesystem that took more than 90 seconds for one user.  So the reader is an
 iterator: each step it yields says how far reading has got, and between steps
 the caller may show what has been read so far (`OutcomeReader.outcomes`).
 
-The files are read `READERS` at a time.  Each read is a round trip to the
+The files are read `READERS` at a time (`scut.products.iter_outcomes`, which a
+campaign's summary job reads them with too).  Each read is a round trip to the
 filesystem's metadata server, spent waiting rather than working: on
 DelftBlue's ``/scratch``, one at a time read 6 files a second, and 8 at a
 time read 46.  The load on the server is the same number of requests, sent
@@ -15,25 +16,19 @@ login node is the kind of I/O pattern HPC staff ask about.
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from itertools import islice
-from typing import Any, TypeAlias
+from typing import Any
 
+from scut.halt import halted_outcome
 from scut.model import Task
+from scut.postprocess import Summary
+from scut.products import READERS, Found, iter_outcomes
 
 from .model import Loading
 
 #: Seconds between the steps an `OutcomeReader` yields while it reads.
 PROGRESS_EVERY = 2.0
-
-#: What reading one task's ``outcome.json`` finds: its contents, or None if there is none.
-Found: TypeAlias = dict[str, Any] | None
-
-#: How many ``outcome.json`` files are read at once (see the module docstring).
-READERS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +65,29 @@ class OutcomeCache:
     def remember(self, task: Task, found: dict[str, Any] | None) -> None:
         if found is not None or task["status"] != "submitted":
             self._found[(task["id"], task.get("slurm_job_id"))] = found
+
+    def seed(self, tasks: list[Task], summary: Summary) -> int:
+        """Remember what `summary` (``postprocess/<n>/summary.json``) holds of `tasks`
+        that this cache has not looked at yet; -> how many it supplied.
+
+        This is what lets a finished campaign be shown from one file rather
+        than one per task.  Only what the summary *has* is taken, and only
+        for the Slurm job the task ran as (`Summary.outcome_of`); what it does
+        not have, an outcome may have appeared for since, so it is read from
+        the run dir as before.  A halted outcome is never taken either: it is
+        what the previous submission left, and the task has been put back
+        (and may have run again) since the summary was written.
+        """
+        supplied = 0
+        for t in tasks:
+            if t["status"] in ("pending", "aborted"):
+                continue
+            found = summary.outcome_of(t)
+            if found is None or halted_outcome(found) or isinstance(self.lookup(t), Hit):
+                continue
+            self.remember(t, found)
+            supplied += 1
+        return supplied
 
 
 class OutcomeReader:
@@ -116,8 +134,8 @@ class OutcomeReader:
         self._readers = readers
         self._todo: list[Task] = []
         for t in tasks:
-            if t["status"] == "pending":
-                continue
+            if t["status"] in ("pending", "aborted"):
+                continue  # nothing to read: it did not run, or was given up on
             match cache.lookup(t):
                 case Miss():
                     self._todo.append(t)
@@ -129,32 +147,8 @@ class OutcomeReader:
         self.unread = {t["id"] for t in self._todo}
 
     def __iter__(self) -> Generator[Loading]:
-        total = len(self._todo)
-        yield Loading(0, total)
-        if self._readers == 1:
-            yield from self._take(map(_read, self._todo))
-            return
-        with ThreadPoolExecutor(self._readers, thread_name_prefix="scut-outcome") as pool:
-            yield from self._take(self._read_ahead(pool))
-
-    def _read_ahead(self, pool: ThreadPoolExecutor) -> Iterator[Found]:
-        """Each task's ``outcome.json`` in task order, read on `pool` a few ahead.
-
-        Never more than two reads per thread are handed to the pool, rather
-        than all of them at once (``pool.map``): at exit, Python lets a pool's
-        threads finish everything queued, so quitting the viewer half way
-        through 6000 reads would wait for the rest, minutes on ``/scratch``.
-        """
-        window: deque[Future[Found]] = deque()
-        todo = iter(self._todo)
-        for t in islice(todo, 2 * self._readers):
-            window.append(pool.submit(_read, t))
-        while window:
-            found = window.popleft().result()
-            following = next(todo, None)
-            if following is not None:
-                window.append(pool.submit(_read, following))
-            yield found
+        yield Loading(0, len(self._todo))
+        yield from self._take(iter_outcomes([t["run_dir"] for t in self._todo], self._readers))
 
     def _take(self, found_in_order: Iterable[Found]) -> Iterator[Loading]:
         """Keep each result, in task order; yield a `Loading` when one is due."""
@@ -170,10 +164,3 @@ class OutcomeReader:
                 yield Loading(n, total)
                 due = self._monotonic()
                 every = max(PROGRESS_EVERY, 9 * (due - yielded))
-
-
-def _read(task: Task) -> Found:
-    """One task's ``outcome.json``; run on a reader thread, so it only reads."""
-    from scut.products import read_outcome  # lazily: `scut --help` need not import it
-
-    return read_outcome(task["run_dir"])

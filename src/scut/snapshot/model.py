@@ -23,6 +23,7 @@ STATES = (
     "failed",
     "killed",
     "missing",
+    "aborted",
     "reading",
 )
 #: Settled for good, as far as this campaign is concerned.

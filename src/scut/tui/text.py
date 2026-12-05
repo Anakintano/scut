@@ -47,9 +47,9 @@ def bar(fraction: float, width: int = 20) -> str:
 
 def arm_line(a: ArmProgress, width: int, *, skewed: bool = False) -> str:
     """One arm: how far, how it ended, how much is left (compact: fits 80 columns)."""
-    kinds = ("done", "failed", "killed", "missing")
+    kinds = ("done", "failed", "killed", "missing", "aborted")
     ended = [f"{k} {number(a.counts[k])}" for k in kinds if a.counts.get(k)]
-    left = a.total - a.finished - a.counts.get("missing", 0)
+    left = a.total - a.finished - a.counts.get("missing", 0) - a.counts.get("aborted", 0)
     if left:
         ended.append(f"left {number(left)}")
     flag = "  (!) behind" if skewed else ""

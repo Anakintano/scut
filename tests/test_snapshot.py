@@ -305,6 +305,157 @@ def test_poller_reads_a_settled_outcome_once(tmp_path, monkeypatch):
     assert snaps[-1].tasks[0].node == "n1"
 
 
+def write_summary_for(path: Path, tasks: list[dict], outcomes: dict[str, dict | None]) -> None:
+    """``postprocess/1/summary.json`` as the hook writes it: each task's job and outcome."""
+    from scut import postprocess
+
+    entries = {
+        t["id"]: postprocess.SummaryEntry(t["slurm_job_id"], outcomes.get(t["id"]))
+        for t in tasks
+        if t["id"] in outcomes
+    }
+    summary = postprocess.Summary(1, "2026-12-01T00:00:00+00:00", entries)
+    (path.parent / "postprocess" / "1").mkdir(parents=True)
+    postprocess.write_summary(path, summary)
+
+
+def poll_counting_reads(path: Path, monkeypatch) -> tuple[Snapshot, list[str], Poller]:
+    from scut import products
+
+    reads: list[str] = []
+    real = products.read_outcome
+
+    def counted(run_dir):
+        reads.append(run_dir)
+        return real(run_dir)
+
+    monkeypatch.setattr(products, "read_outcome", counted)
+    poller = Poller(path, slurm=False)
+    return poller.refresh(), reads, poller
+
+
+def test_a_finished_campaign_is_shown_from_its_summary_without_reading_run_dirs(
+    tmp_path, monkeypatch
+):
+    """Two reads (the directory and the file) instead of one per task."""
+    tasks = [
+        task(f"p/arm=x/s/i{i}", status="submitted", job=f"900_{i}", run_dir=str(tmp_path / f"r{i}"))
+        for i in range(30)
+    ]  # the run dirs are not even there
+    path = write_campaign(tmp_path, tasks)
+    ok = {"exit_code": 0, "signal": None, "host": "n1.cluster"}
+    write_summary_for(path, tasks, {t["id"]: ok for t in tasks})
+    snap, reads, poller = poll_counting_reads(path, monkeypatch)
+    assert reads == []
+    assert poller.summarised == 30
+    assert snap.effective == {"done": 30}
+    assert {v.node for v in snap.tasks} == {"n1"}
+
+
+def test_what_the_summary_lacks_is_read_from_the_run_dir(tmp_path, monkeypatch):
+    """A null in the summary says "no file then"; one may have appeared since.  The
+    same goes for a task the summary has no entry for (added by an extension)."""
+    tasks = [
+        task("p/arm=x/s/a", status="submitted", job="900_0", run_dir=str(tmp_path / "a")),
+        task("p/arm=x/s/b", status="submitted", job="900_1", run_dir=str(tmp_path / "b")),
+        task("p/arm=x/s/c", status="submitted", job="900_2", run_dir=str(tmp_path / "c")),
+    ]
+    for name in "abc":
+        (tmp_path / name).mkdir()
+    ok = {"exit_code": 0, "signal": None, "host": "n1"}
+    path = write_campaign(tmp_path, tasks)
+    write_summary_for(path, tasks[:2], {"p/arm=x/s/a": ok, "p/arm=x/s/b": None})
+    (tmp_path / "b" / "outcome.json").write_text(json.dumps({**ok, "exit_code": 3}))
+    (tmp_path / "c" / "outcome.json").write_text(json.dumps(ok))
+    snap, reads, _ = poll_counting_reads(path, monkeypatch)
+    assert sorted(reads) == [str(tmp_path / "b"), str(tmp_path / "c")]
+    assert {v.id: v.state for v in snap.tasks} == {
+        "p/arm=x/s/a": "done",
+        "p/arm=x/s/b": "failed",
+        "p/arm=x/s/c": "done",
+    }
+
+
+def test_a_summary_is_not_taken_for_a_task_that_was_run_again(tmp_path, monkeypatch):
+    """The entry is for the Slurm job it was written for; a resubmitted task has a new one."""
+    run = tmp_path / "run"
+    run.mkdir()
+    old = task("p/arm=x/s/a", status="submitted", job="900_0", run_dir=str(run))
+    path = write_campaign(tmp_path, [{**old, "slurm_job_id": "950_0"}])
+    write_summary_for(path, [old], {old["id"]: {"exit_code": 0, "signal": None}})
+    (run / "outcome.json").write_text(json.dumps({"exit_code": 1, "signal": None}))
+    snap, reads, poller = poll_counting_reads(path, monkeypatch)
+    assert reads == [str(run)]
+    assert poller.summarised == 0
+    assert snap.tasks[0].state == "failed"
+
+
+def test_a_halted_outcome_in_the_summary_is_not_trusted(tmp_path, monkeypatch):
+    """A halted campaign gets its summary too, and its tasks run again once resumed,
+    in a local run with no job id to tell the two runs apart."""
+    run = tmp_path / "run"
+    run.mkdir()
+    t = task("p/arm=x/s/a", status="done", exit_code=0, run_dir=str(run))
+    path = write_campaign(tmp_path, [t])
+    write_summary_for(path, [t], {t["id"]: {"exit_code": None, "halted": True}})
+    (run / "outcome.json").write_text(json.dumps({"exit_code": 0, "signal": None, "host": "n2"}))
+    snap, reads, _ = poll_counting_reads(path, monkeypatch)
+    assert reads == [str(run)]
+    assert snap.tasks[0].node == "n2"
+
+
+def test_a_campaign_without_a_summary_is_read_as_before(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    t = task("p/arm=x/s/a", status="done", exit_code=0, run_dir=str(run))
+    path = write_campaign(tmp_path, [t])
+    (run / "outcome.json").write_text(json.dumps({"exit_code": 0, "signal": None}))
+    _, reads, poller = poll_counting_reads(path, monkeypatch)
+    assert reads == [str(run)]
+    assert poller.summarised == 0
+
+
+def test_the_summary_is_looked_for_once_per_session(tmp_path, monkeypatch):
+    from scut import postprocess
+
+    t = task("p/arm=x/s/a", status="pending")
+    path = write_campaign(tmp_path, [t])
+    looked: list[Path] = []
+    real = postprocess.newest_summary
+
+    def spy(tasks_path: Path):
+        looked.append(tasks_path)
+        return real(tasks_path)
+
+    monkeypatch.setattr(postprocess, "newest_summary", spy)
+    poller = Poller(path, slurm=False)
+    for _ in range(3):
+        poller.refresh()
+    assert len(looked) == 1
+
+
+def test_an_aborted_task_is_aborted_not_missing_and_its_run_dir_is_not_read(tmp_path, monkeypatch):
+    """`scut abort` moves what had not finished to ``aborted``: it must not look like
+    a task Slurm lost (``missing``), nor cost a read of a run dir that holds a killed run."""
+    tasks = [
+        task("p/arm=x/s/a", status="aborted", job="900_0"),
+        task("p/arm=x/s/b", status="aborted"),
+        task("p/arm=x/s/c", status="failed", exit_code=2),
+    ]
+    path = write_campaign(tmp_path, tasks)
+    snap, reads, _ = poll_counting_reads(path, monkeypatch)
+    assert {v.id: v.state for v in snap.tasks} == {
+        "p/arm=x/s/a": "aborted",
+        "p/arm=x/s/b": "aborted",
+        "p/arm=x/s/c": "failed",
+    }
+    assert snap.effective == {"aborted": 2, "failed": 1}
+    assert reads == ["/nonexistent/p/arm=x/s/c"]
+    line = text.arm_line(snap.arms[0], 10)
+    assert "aborted 2" in line
+    assert "left" not in line
+
+
 def test_a_task_ending_during_a_refresh_is_done_not_missing(tmp_path):
     """The task ends between ``squeue`` and the read of its outcome: squeue no
     longer lists it, and its ``outcome.json`` is there.  Read in the other
