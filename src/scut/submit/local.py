@@ -49,6 +49,7 @@ timer that later runs the same command.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import signal
@@ -62,7 +63,7 @@ from typing import Any
 
 from loguru import logger
 
-from scut import abort, alerts, clock, halt, postprocess
+from scut import abort, alerts, clock, halt, postprocess, products
 from scut.config import Refusal
 from scut.model import HaltRecord, NodeChecks, Task, TasksFile, WrapperInvocation
 from scut.products import Found, produced_from, read_outcome
@@ -338,7 +339,9 @@ def _postprocess_locally(
         return 0
     logger.info(f"running the postprocess hook, generation {generation}, in {directory}")
     code = _run_hook_process(
-        postprocess.wrapper_argv(data, tasks_path, generation), str(directory), child_stdout
+        postprocess.wrapper_argv(data, tasks_path, generation, on_this_machine=True),
+        str(directory),
+        child_stdout,
     )
     ended = read_outcome(directory)
     if code == HALT_EXIT and halt.halted_outcome(ended):
@@ -361,10 +364,14 @@ def _summarize_locally(data: TasksFile, tasks_path: Path, generation: int, reade
     """The generation's ``summary.json``.  Never raises: the command runs
     whether or not it could be written."""
     try:
+        # A campaign copied from the cluster has run dirs that exist only there; the
+        # summary reads them where they are now.  A copy, so that `data`, which is
+        # persisted, keeps the paths it was built with.
+        here = products.rebase_run_dirs(copy.deepcopy(data), tasks_path)
         outcomes: dict[str, Found] = {}
-        postprocess.read_missing(data, outcomes, readers)
+        postprocess.read_missing(here, outcomes, readers)
         path = postprocess.write_summary(
-            tasks_path, postprocess.summarize(data, outcomes, generation)
+            tasks_path, postprocess.summarize(here, outcomes, generation)
         )
         logger.info(f"wrote {path}")
     except Exception as e:  # the summary is a convenience; the command is what was asked

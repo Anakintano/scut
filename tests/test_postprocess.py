@@ -796,6 +796,34 @@ def test_a_local_run_ends_with_the_summary(tmp_path):
     assert postprocess.status(read(tasks), tasks).line() == "summary: generation 1 landed"
 
 
+def test_the_hook_runs_locally_on_a_campaign_moved_from_where_it_was_built(tmp_path):
+    """A campaign copied from a cluster lies at another path, and the venv that
+    built it is not there: the summary must still read the outcomes, the hook
+    must still start, and ``tasks.json`` must keep the paths it was built with.
+    Before, the summary came out with no outcomes, and `latest` pointed at it."""
+    tasks = build(tmp_path, hook_config())
+    assert run_local(tasks) == 0
+    moved = tmp_path / "copied-from-the-cluster"
+    shutil.move(tasks.parent, moved)
+    tasks = moved / "tasks.json"
+    data = read(tasks)
+    data["wrapper_python"] = "/gone/venv/bin/python3"  # the cluster's venv
+    data["wrapper_path"] = "/gone/venv/lib/scut/wrap.py"
+    tasks.write_text(json.dumps(data))
+    built_with = [t["run_dir"] for t in data["tasks"]]
+    assert not any(Path(d).exists() for d in built_with)
+
+    assert run_local(tasks, "--postprocess") == 0
+
+    generation = moved / "postprocess" / "2"
+    assert (generation / "out.txt").read_text() == "hi"
+    summary = summary_of(str(generation))
+    assert summary["tasks"]
+    assert all(e["outcome"]["exit_code"] == 0 for e in summary["tasks"].values())
+    assert (moved / "postprocess" / "latest").readlink() == Path("2")
+    assert [t["run_dir"] for t in read(tasks)["tasks"]] == built_with
+
+
 def test_a_local_summary_reads_as_many_at_once_as_the_hook_has_cpus():
     assert postprocess.local_readers({"summary": True}) == 1
     assert postprocess.local_readers({"summary": True, "cpus": 4}) == 4

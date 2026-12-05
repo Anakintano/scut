@@ -123,6 +123,42 @@ when it is queued, like a task's.
 the last task, in the same process. A run that stopped early (``--until``, Ctrl-C, ``--limit``) or halted has not
 finished the campaign, so it does not run the hook; the run that does, does.
 
+.. warning::
+
+   **On a busy queue the hook can start long after the last task ended.** It is an
+   ordinary job, and it is behind your other pending work: its place in the queue counts
+   from the moment its tasks ended, not from when it was submitted, so jobs you queued
+   earlier are older and go first. On DelftBlue (2026-12-05, ``sprio`` and
+   ``scontrol show config``), a hook was still pending many hours after becoming eligible,
+   getting queued behind campaigns of hundreds of tasks each. Its fair-share was the
+   same as theirs; what separated them was age, and the site's backfill considered
+   at most 50 jobs per user (``bf_max_job_user=50``). A small time and memory request does not help.
+
+   So the summary of a finished campaign can lag behind it by as long as the rest of
+   your queue takes. ``scut status`` shows ``generation N in flight`` meanwhile, and
+   ``squeue`` shows ``Reason=Priority``. Nothing is wrong; waiting is enough. If you
+   cannot wait, the tasks' own outcomes are in their run directories, and
+   ``scut submit --postprocess`` queues the hook again, but at the back, with its age
+   reset, so it is not quicker.
+
+   To run the hook outside the queue, copy the campaign directory (the numbered one, with
+   its ``tasks.json``) to a machine without Slurm, at any path, and run
+   ``scut submit --local --postprocess`` there. scut refuses this on a Slurm machine,
+   login nodes included: reading thousands of ``outcome.json`` files is not work for a
+   shared node. The summary finds the runs under the copy, the wrapper recorded at build
+   time (in the cluster's venv) is replaced by this scut's own, and ``tasks.json`` keeps
+   the paths it was built with, so the original can still be used on the cluster. The copy
+   gets its own generation number, which the cluster's ``tasks.json`` does not know. Over a
+   network mount the read is slow, which is what the summary was meant to save you, so
+   this suits a campaign you have copied for analysis anyway.
+
+   **Your command has to find the runs the same way.** ``tasks.json`` records each
+   ``run_dir`` as the cluster saw it. A script that opens those paths finds nothing on a
+   copy (and does not fail: it reads no files). Read ``summary.json`` (``${summary_json}``),
+   which has every outcome, or take each run's path relative to ``campaign_dir`` and put
+   it under ``${campaign_dir}``:
+   ``Path(sys.argv[3]) / Path(t["run_dir"]).relative_to(data["campaign_dir"])``.
+
 Either way the command runs through the wrapper, as a task does: in its own process group, with
 SIGTERM passed on and a grace period, and with ``stdout``, ``stderr`` and ``outcome.json``
 in its directory. It is not a task: it is not in ``tasks.json``'s task list, and no count,

@@ -24,6 +24,9 @@ says ``summary_only``, whose ``summary.json`` has both tasks' outcomes, and whic
 On master there is no hook: ``[postprocess]`` is ignored, and ``tasks.json`` records no
 generation, so the first check fails.
 
+It works on a copy of the campaign at another path (the run dirs are found under the
+campaign directory given), so it can check a hook that was finished locally.
+
 Stdlib-only and Python 3.9, like the wrapper.
 """
 
@@ -32,6 +35,20 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+
+
+def read_tasks(campaign: Path) -> dict:
+    """``tasks.json``, with the run dirs found under ``campaign`` as it lies now.
+
+    The campaign may have been copied from the cluster, where ``run_dir`` was
+    recorded; a check that opened those paths would find no outcome and blame the hook.
+    """
+    data = json.loads((campaign / "tasks.json").read_text())
+    built_in = data.get("campaign_dir")
+    for t in data["tasks"]:
+        if built_in and t["run_dir"].startswith(built_in.rstrip("/") + "/"):
+            t["run_dir"] = str(campaign / t["run_dir"][len(built_in.rstrip("/")) + 1 :])
+    return data
 
 
 def states(sacct: Path) -> dict[str, str]:
@@ -97,7 +114,7 @@ def summary_problems(path: Path, data: dict) -> list[str]:
 
 def summary_only(campaign: Path) -> int:
     """The campaign of summary-only.toml: one generation, the summary and no command."""
-    data = json.loads((campaign / "tasks.json").read_text())
+    data = read_tasks(campaign)
     runs = data.get("postprocess_runs", [])
     path = campaign / "postprocess" / "1"
     problems = [] if len(runs) == 1 else [f"found {len(runs)} generation(s), wanted 1"]
@@ -122,7 +139,7 @@ def main(argv: list[str]) -> int:
     if argv[1] == "--summary-only":
         return summary_only(Path(argv[2]))
     campaign = Path(argv[1])
-    data = json.loads((campaign / "tasks.json").read_text())
+    data = read_tasks(campaign)
     runs = data.get("postprocess_runs", [])
     if len(runs) != 2:
         print(f"found {len(runs)} generation(s) of the hook, wanted 2")
