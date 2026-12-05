@@ -688,6 +688,44 @@ def write_halted_outcome(run_dir: Path, started_at_us: int | None = None) -> dic
     return outcome
 
 
+def write_skipped_outcome(run_dir: Path, reason: str) -> dict[str, Any]:
+    """``outcome.json`` for a run that was decided not to start, and says why.
+
+    For the postprocess hook (`scut.postprocess`), which a campaign that was
+    cancelled has no use for.  Not ``halted``: a halt puts a task back to
+    ``pending``, and the hook is not a task.  The times as in `write_outcome`.
+    """
+    outcome: dict[str, Any] = {
+        "exit_code": None,
+        "signal": None,
+        "finished_at_us": now_us(),
+        "products": {},
+        "produced": False,
+        "skipped": reason,
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _publish_outcome(run_dir, outcome)
+    return outcome
+
+
+def write_summary_only_outcome(run_dir: Path) -> dict[str, Any]:
+    """``outcome.json`` for a postprocess generation with no command to run: the
+    summary was all of it.  Its end, so a runner and ``scut status`` can tell
+    it has ended; exit code 0, as nothing failed.  The times as in `write_outcome`.
+    """
+    outcome: dict[str, Any] = {
+        "exit_code": 0,
+        "signal": None,
+        "finished_at_us": now_us(),
+        "products": {},
+        "produced": False,
+        "summary_only": True,
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _publish_outcome(run_dir, outcome)
+    return outcome
+
+
 def _give_up(run_dir: Path, unreadable: list[Unreadable], started_at_us: int) -> int:
     """Before the program: something needed could not be read, so the run does not
     start.  Not a halt (see the module docstring): the task fails."""

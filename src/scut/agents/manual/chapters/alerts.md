@@ -57,3 +57,5 @@ scut records what happened while nobody was watching as alerts, in a per-user st
 | `schedule.halted`      | `error`   | a timed local run was stopped by a dependency change |
 | `schedule.missed`      | `warning` | a timed local run started too late and was skipped, or its timer never fired |
 | `schedule.lost`        | `error`   | a timed local run started and never recorded an end (reboot, OOM) |
+| `postprocess.finished` | `info`    | the postprocess hook succeeded; its output is in `detail.directory` |
+| `postprocess.failed`   | `error`   | the postprocess hook exited nonzero or was killed (the time limit, `scancel`); see `detail.directory` |

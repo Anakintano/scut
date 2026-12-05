@@ -189,6 +189,8 @@ def _build(
                 **({"dependencies": deps} if deps else {}),
                 "slurm": cfg.slurm,
                 "resource_limits": cfg.resource_limits,
+                # Only when declared, as for dependencies.
+                **({"postprocess": cfg.postprocess} if cfg.postprocess else {}),
                 "factors": cfg.levels(),
                 # What each level name of a table factor meant; only when there is one.
                 **({"level_tokens": cfg.level_tokens()} if cfg.level_tokens() else {}),
@@ -321,6 +323,11 @@ def _check_local_options(args: argparse.Namespace) -> None:
     if (args.jobs or 1) < 1:
         raise Refusal("--jobs must be at least 1")
     _warn_if_jobs_exceed_cores(args.jobs or 1)
+    if args.at and args.postprocess:
+        raise Refusal(
+            "--postprocess is not supported with --at",
+            "a scheduled run takes every pending task, and runs the hook after them when it is due",
+        )
     if args.at and args.limit is not None:
         raise Refusal(
             "--limit is not supported with --at",
@@ -355,7 +362,11 @@ def cmd_submit(args: argparse.Namespace) -> int:
             "no job mail (`scut alerts unmute` to hear about it again)"
         )
     if not args.local:
-        return slurm.submit(_default_tasks_path(args.tasks_path), limit=args.limit)
+        return slurm.submit(
+            _default_tasks_path(args.tasks_path),
+            limit=args.limit,
+            rerun_postprocess=args.postprocess,
+        )
 
     tasks_path = _default_tasks_path(args.tasks_path).resolve()
     if args.at:
@@ -375,6 +386,7 @@ def _run_local_now(args: argparse.Namespace, tasks_path: Path) -> int:
         not_after=not_after,
         schedule_id=args.schedule_id,
         json_out=args.json,
+        rerun_postprocess=args.postprocess,
     )
 
 
@@ -785,6 +797,12 @@ def _add_submit_parser(sub: Subcommands) -> None:
         help=_marked("run here instead of submitting to Slurm", needs_slurm=False),
     )
     s.add_argument("--limit", type=int, help="take at most this many tasks")
+    s.add_argument(
+        "--postprocess",
+        action="store_true",
+        help="run the [postprocess] hook again, once nothing is pending "
+        "(it is run automatically after new work; this is for a hook that failed)",
+    )
     loc = s.add_argument_group("local runs", host.refused_here(needs_slurm=False))
     loc.add_argument("--jobs", type=int, metavar="N", help="tasks at once (default 1)")
     loc.add_argument(

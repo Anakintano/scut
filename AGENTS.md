@@ -144,6 +144,7 @@ src/scut/
   systemd.py         `submit --local --at` and `scut schedule`: user timers
   host.py            Slurm machine or not, and what that allows
   products.py        declared products: `produced`, `scut collect`
+  postprocess.py     what runs at the end: summary.json, the [postprocess] command, generations, `latest` (run by submit/slurm.py and submit/local.py)
   nodes.py           which node ran what, from sacct
   doctor.py          `scut doctor`: what scut infers about this machine, read-only
   limits.py          which Slurm limit applies (QOS, association, partition) and why

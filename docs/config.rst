@@ -88,6 +88,14 @@ the wrapper, job arrays, or ``sbatch``:
   ``produced`` (it exited cleanly without its file, say a timeout reported as data), but never
   the reverse. ``scut status`` counts it.
 
+A script for when it is done
+----------------------------
+
+Every campaign ends with a summary, ``summary.json``: every task's outcome in one file, written
+by one more Slurm job (or after the last task of a local run). ``[postprocess]`` can add a
+command that runs after it, instead of you running it by hand on a login node, give the job
+more CPUs, or turn the summary off (``summary = false``). See :doc:`postprocess`.
+
 Variables you'd rather not retype
 ---------------------------------
 

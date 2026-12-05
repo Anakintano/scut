@@ -57,6 +57,7 @@ from .details import (
     CampaignRef,
     CampaignStarted,
     FailedRun,
+    PostprocessEnded,
     ScheduleEnded,
     UnknownDetail,
 )
@@ -66,6 +67,7 @@ from .emitters import (
     campaign_halted,
     campaign_started,
     emit,
+    postprocess_ended,
     schedule_ended,
 )
 from .kinds import CATALOGUE, Severity
@@ -95,6 +97,7 @@ __all__ = [
     "CampaignRef",
     "CampaignStarted",
     "FailedRun",
+    "PostprocessEnded",
     "ScheduleEnded",
     "Severity",
     "UnknownDetail",
@@ -111,6 +114,7 @@ __all__ = [
     "is_muted",
     "load_all",
     "mute",
+    "postprocess_ended",
     "prune",
     "retry_pushes",
     "rewrite",

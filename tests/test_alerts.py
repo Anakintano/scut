@@ -371,8 +371,9 @@ def test_an_untimed_local_run_emits_no_schedule_alert(tmp_path):
 
 
 def test_slurm_submit_emits_campaign_finished_once_reconcile_settles_the_last_task(tmp_path):
-    """No Slurm is asked anything: with nothing pending, submit stops after reconcile."""
-    tasks = build_sleeper(tmp_path)
+    """No Slurm is asked anything: with nothing pending, submit stops after reconcile
+    (with no summary job to queue)."""
+    tasks = build_sleeper(tmp_path, summary=False)
     data = json.loads(tasks.read_text())
     for i, t in enumerate(data["tasks"]):
         t["status"], t["slurm_job_id"] = "submitted", f"7_{i}"

@@ -17,7 +17,7 @@ from typing import ClassVar
 
 import pytest
 from loguru import logger
-from test_toolchain import MINIMAL_CONFIG
+from test_toolchain import MINIMAL_CONFIG, NO_SUMMARY
 
 from scut import alerts, cli, host, limits
 from scut.config import Refusal, ScutError
@@ -234,7 +234,7 @@ def _built(tmp_path, config: str) -> Path:
     (tmp_path / "inputs").mkdir()
     (tmp_path / "inputs" / "a.dzn").write_text("x")
     cfg = tmp_path / "sweep.toml"
-    cfg.write_text(config)
+    cfg.write_text(config + NO_SUMMARY)  # these tests are about the arrays
     assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
     return (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
 
@@ -421,7 +421,8 @@ def test_submit_stops_at_the_limit(tmp_path, monkeypatch):
     for i in range(15):
         (inputs / f"i{i:02d}.dzn").write_text("x")
     cfg = tmp_path / "sweep.toml"
-    cfg.write_text(MINIMAL_CONFIG.replace('account = "a"', 'account = "nq46"'))
+    # No summary job: its kept slot would make it 9 of 15.
+    cfg.write_text(MINIMAL_CONFIG.replace('account = "a"', 'account = "nq46"') + NO_SUMMARY)
     assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
     tasks = (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
 
@@ -439,7 +440,7 @@ def _campaign_of(tmp_path, n: int, config: str = MINIMAL_CONFIG) -> Path:
     for i in range(n):
         (inputs / f"i{i:02d}.dzn").write_text("x")
     cfg = tmp_path / "sweep.toml"
-    cfg.write_text(config)
+    cfg.write_text(config + NO_SUMMARY)  # these tests are about the arrays
     assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
     return (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
 
@@ -570,7 +571,7 @@ def fake_submitit(monkeypatch):
 def _sleeper(tmp_path) -> Path:
     from test_schedule import build_sleeper
 
-    return build_sleeper(tmp_path, exp="lift")
+    return build_sleeper(tmp_path, exp="lift", summary=False)  # about the arrays
 
 
 def _alerts_toml(text: str) -> None:

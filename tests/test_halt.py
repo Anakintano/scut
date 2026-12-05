@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_toolchain import NO_SUMMARY
 
 from scut import alerts, cli, clock, config, halt, systemd, wrap
 from scut.config import Refusal, ScutError
@@ -68,7 +69,7 @@ def campaign(tmp_path: Path, n: int = 3) -> Path:
     for name in "abcdefg"[:n]:
         (tmp_path / "inputs" / f"{name}.dzn").write_text("x")
     cfg = tmp_path / "sweep.toml"
-    cfg.write_text(CONFIG)
+    cfg.write_text(CONFIG + NO_SUMMARY)  # the summary job's own halt is in test_postprocess
     assert cli.main(["build", str(cfg), f"-Droot={tmp_path}"]) == 0
     return (tmp_path / "experiments" / "latest" / "tasks.json").resolve()
 

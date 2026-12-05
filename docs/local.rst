@@ -78,6 +78,10 @@ Now
 - Ctrl-C stops the run the same way a deadline does (below): nothing is lost, and the
   next ``scut submit --local`` picks up what is left.
 
+With a ``[postprocess]`` hook, the run that leaves nothing pending also runs it, at the end
+and under the same lock (:doc:`postprocess`). A run stopped by ``--until``, Ctrl-C or ``--limit``
+does not: the campaign is not finished yet.
+
 Later
 =====
 
