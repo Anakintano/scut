@@ -16,11 +16,12 @@ asked at most every {floor}s whatever you press).
 
   ↑/↓ PgUp/PgDn   move           Enter   details of the task
   /               filter         Esc     clear the filter / close
-  f / F           next/previous state (all, failed, missing, running, ...)
+  f / F           next/previous state (all, failed, missing, running, ..., aborted)
   t               next tab (Tasks, Nodes, Schedules)
   l               the task's log in $PAGER
   s               submit more (`scut submit`), after a confirmation
   c               collect products (`scut collect`), after a form
+  A               abort the campaign (`scut abort`): cannot be undone, asks you to type "abort"
   q               quit
 
 Filters: words match the task id; key=glob matches a field:

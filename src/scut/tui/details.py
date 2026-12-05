@@ -20,12 +20,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from scut.model import Task, TasksFile
-from scut.snapshot.model import Snapshot, TaskView
+from scut.snapshot.model import FINISHED, Snapshot, TaskView
 from scut.tasks import task_argv
 from scut.wrap import OUTCOME_FILE
 
 #: The state tabs above the task table, in order; ``all`` shows every task.
-STATE_FILTERS = ("all", "failed", "missing", "running", "queued", "pending", "done")
+STATE_FILTERS = ("all", "failed", "missing", "running", "queued", "pending", "done", "aborted")
 
 #: ``key=pattern`` in a filter: which field of a `TaskView` it matches.
 FILTER_KEYS: dict[str, Callable[[TaskView], str]] = {
@@ -105,6 +105,38 @@ def matches(v: TaskView, q: Query, state: str = "all") -> bool:
 def select(s: Snapshot, query: str, state: str = "all") -> list[TaskView]:
     q = parse_query(query)
     return [v for v in s.tasks if matches(v, q, state)]
+
+
+@dataclass(frozen=True, slots=True)
+class AbortEffects:
+    """What `scut abort` would do to the campaign as the snapshot shows it, in tasks.
+
+    `scut.abort` settles what has finished first, so a task whose outcome is
+    there but not yet recorded counts as finished here, as it does there.
+    """
+
+    #: In Slurm's queue or running (or submitted, if Slurm was not asked): cancelled.
+    in_slurm: int
+    #: Pending or interrupted: marked ``aborted`` without ever having been submitted.
+    not_submitted: int
+    #: Submitted, gone from the queue, with no outcome: marked ``aborted``.
+    missing: int
+    #: Done, failed or killed: left as they are, results included.
+    kept: int
+
+    @property
+    def to_abort(self) -> int:
+        return self.in_slurm + self.not_submitted + self.missing
+
+    @classmethod
+    def of(cls, s: Snapshot) -> AbortEffects:
+        n = s.effective
+        return cls(
+            in_slurm=n.get("queued", 0) + n.get("running", 0) + n.get("submitted", 0),
+            not_submitted=n.get("pending", 0) + n.get("interrupted", 0),
+            missing=n.get("missing", 0),
+            kept=sum(n.get(state, 0) for state in FINISHED),
+        )
 
 
 def tail(path: Path, lines: int = 20, *, max_bytes: int = 64 * 1024) -> list[str] | None:

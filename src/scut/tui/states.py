@@ -17,6 +17,7 @@ STATE_STYLES = {
     "failed": "bold red",
     "killed": "magenta",
     "missing": "bold red reverse",
+    "aborted": "red",
     "reading": "dim italic",
 }
 

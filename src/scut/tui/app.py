@@ -19,9 +19,14 @@ the whole table at once, its tasks' states filled in from the top while a
 progress line stands where the counts and arms will be (`Poller.refresh`).
 
 It is read-only: it never writes ``tasks.json`` and never takes its lock.
-Its actions (``s`` submit more, ``c`` collect) run the ordinary ``scut``
-commands as subprocesses, after a confirmation, so every rule about submitting
-and collecting stays in one place: those commands.
+Its actions (``s`` submit more, ``c`` collect, ``A`` abort) run the ordinary
+``scut`` commands as subprocesses, after a confirmation, so every rule about
+submitting, collecting and aborting stays in one place: those commands.  Abort
+cannot be undone, so it asks for more than a yes (`AbortScreen`).
+
+A campaign that has ended has a summary of its outcomes (`scut.postprocess`);
+the first read then takes them from it, two reads instead of one per task, and
+the viewer says so, since the outcomes are then as of the summary.
 """
 
 from __future__ import annotations
@@ -51,12 +56,14 @@ from textual.widgets import (
 )
 
 from scut import __version__, clock, host
+from scut import abort as scut_abort
 from scut.model import Task
 from scut.snapshot.model import Arm, Snapshot, TaskView
 from scut.snapshot.poller import Poller
 from scut.tasks import task_argv
 
 from . import details, text
+from .modals.abort import AbortScreen
 from .modals.collect import CollectForm
 from .modals.command import CommandScreen
 from .modals.confirm import ConfirmScreen
@@ -81,7 +88,11 @@ def table_columns(plan: bool, factors: tuple[str, ...]) -> tuple[str, ...]:
 
 class ViewApp(App[int]):
     TITLE = "scut view"
-    CSS_PATH: ClassVar[list[str | PurePath]] = ["app.tcss", "modals/dialog.tcss"]
+    CSS_PATH: ClassVar[list[str | PurePath]] = [
+        "app.tcss",
+        "modals/dialog.tcss",
+        "modals/abort.tcss",
+    ]
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "quit"),
         Binding("slash", "filter", "filter"),
@@ -92,6 +103,7 @@ class ViewApp(App[int]):
         Binding("l", "page_log", "log"),
         Binding("s", "submit_more", "submit more"),
         Binding("c", "collect", "collect"),
+        Binding("A", "abort", "abort campaign"),
         Binding("question_mark", "help", "help"),
     ]
 
@@ -101,6 +113,8 @@ class ViewApp(App[int]):
         self.interval = interval
         self.poller = Poller(tasks_path, slurm=slurm, schedules=True)
         self.snapshot: Snapshot | None = None
+        #: ``ABORTED.json``, if the campaign was aborted; read with each snapshot.
+        self.aborted: scut_abort.AbortRecord | None = None
         self.state_filter = 0
         self.query_text = ""
         self.plan_mode: bool | None = None
@@ -164,12 +178,20 @@ class ViewApp(App[int]):
         progress = self._got_partial if self.snapshot is None else None
         try:
             snap = self.poller.refresh(progress)
+            self.aborted = self._read_aborted()
         except Exception as e:  # shown, then retried at the next refresh
             self.call_from_thread(self._show_error, e)
             return
         finally:
             self._reading = False
         self.call_from_thread(self.show, snap)
+
+    def _read_aborted(self) -> scut_abort.AbortRecord | None:
+        """The campaign's abort record; a file that cannot be read is no record."""
+        try:
+            return scut_abort.read(self.tasks_path)
+        except (OSError, ValueError):
+            return None
 
     def _got_partial(self, snap: Snapshot) -> None:
         """On the reading thread: keep the newest, for `_draw_partial`.
@@ -214,9 +236,17 @@ class ViewApp(App[int]):
         lines = text.summary(snap)
         if not snap.started:
             lines.insert(1, "plan: nothing has run yet; the table shows what will")
+        if self.aborted is not None:
+            lines = [f"ABORTED: {self.aborted.describe()}", scut_abort.REMEDY, *lines]
+        if self.poller.summarised:
+            lines.append(
+                f"{self.poller.summarised:,} outcomes are from the campaign's summary.json, "
+                "not from the run directories"
+            )
         body = Text()
         for i, line in enumerate(lines):
-            style = "bold red" if "(!)" in line or line.startswith("missing:") else ""
+            red = "(!)" in line or line.startswith(("missing:", "ABORTED"))
+            style = "bold red" if red else "dim" if "summary.json" in line else ""
             body.append(line + ("\n" if i < len(lines) - 1 else ""), style=style)
         self.query_one("#summary", Static).update(body)
 
@@ -445,6 +475,12 @@ class ViewApp(App[int]):
         return [sys.executable, "-m", "scut.cli", *argv]
 
     def action_submit_more(self) -> None:
+        if self.aborted is not None:
+            self.notify(
+                f"this campaign was aborted and is not resumed; {scut_abort.REMEDY}",
+                severity="warning",
+            )
+            return
         log = None
         if host.has_slurm():
             argv = self._scut("submit", str(self.tasks_path))
@@ -468,6 +504,38 @@ class ViewApp(App[int]):
 
     def _after_command(self, _result: None) -> None:
         self.refresh_snapshot()
+
+    def action_abort(self) -> None:
+        snap = self.snapshot
+        if snap is None or snap.loading is not None:
+            self.notify("still reading the campaign: wait for the counts", severity="warning")
+            return
+        if self.aborted is not None:
+            self.notify(f"already {self.aborted.describe()}")
+            return
+        if not host.has_slurm():
+            self.notify(
+                "scut abort cancels Slurm jobs, and this machine has no Slurm. "
+                "A local run is stopped with `kill`, which puts its tasks back to pending.",
+                severity="warning",
+            )
+            return
+        effects = details.AbortEffects.of(snap)
+        if not effects.to_abort:
+            self.notify("nothing to abort: every task has finished")
+            return
+
+        def argv_for(reason: str) -> list[str]:
+            argv = self._scut("abort", str(self.tasks_path))
+            return [*argv, "--reason", reason] if reason else argv
+
+        def confirmed(reason: str | None) -> None:
+            if reason is not None:
+                self.push_screen(CommandScreen(argv_for(reason)), self._after_command)
+
+        self.push_screen(
+            AbortScreen(self.tasks_path.resolve().parent.name, effects, argv_for), confirmed
+        )
 
     def action_collect(self) -> None:
         def filled(values: dict[str, str] | None) -> None:
