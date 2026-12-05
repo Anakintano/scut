@@ -59,12 +59,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from . import clock, halt
+from . import clock, halt, wrap
 from .config import PLACEHOLDER
 from .model import PostprocessRun, PostprocessTable, ResourceLimits, Task, TasksFile
 from .products import READERS, Found, read_outcome, read_outcomes, settle
@@ -181,17 +182,29 @@ def command(table: PostprocessTable, tasks_path: Path, generation: int) -> list[
     return [PLACEHOLDER.sub(one, token) for token in table.get("command", [])]
 
 
-def wrapper_argv(data: TasksFile, tasks_path: Path, generation: int) -> list[str]:
+def wrapper_argv(
+    data: TasksFile, tasks_path: Path, generation: int, *, on_this_machine: bool = False
+) -> list[str]:
     """The exact argv a runner starts for one generation: the wrapper, which
     refuses to start while the campaign is halted, and the hook's command.
-    Empty when there is no command: the summary is all that runs."""
+    Empty when there is no command: the summary is all that runs.
+
+    The wrapper is the one recorded at build time, which lies in the venv of the
+    machine that built the campaign.  A local run of a campaign copied from a
+    cluster is on another machine, where that is gone: with `on_this_machine`
+    it falls back to this scut's own wrapper under this interpreter (the
+    wrapper is the same file, and stdlib-only).  A Slurm job keeps what was recorded.
+    """
     assert is_declared(data)  # noqa: S101 -- narrowing: callers ask `is_due` first
     table = data["postprocess"]
     if not has_command(table):
         return []
+    python, wrapper = data["wrapper_python"], data["wrapper_path"]
+    if on_this_machine and not (os.access(python, os.X_OK) and Path(wrapper).is_file()):
+        python, wrapper = sys.executable, str(Path(wrap.__file__))
     return [
-        data["wrapper_python"],
-        data["wrapper_path"],
+        python,
+        wrapper,
         "run",
         "--redir",
         "--halt-file",

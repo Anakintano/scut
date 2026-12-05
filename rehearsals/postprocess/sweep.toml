@@ -30,8 +30,8 @@ command = ["bash", "-c", "sleep 45", "${input}"]
 [postprocess]
 command = [
   "python3", "-c",
-  "import json, pathlib, sys; tasks = json.load(open(sys.argv[1]))['tasks']; seen = sum((pathlib.Path(t['run_dir']) / 'outcome.json').is_file() for t in tasks); pathlib.Path(sys.argv[2], 'seen.txt').write_text(f'{seen} {len(tasks)}')",
-  "${tasks_json}", "${postprocess_dir}",
+  "import json, pathlib, sys; data = json.load(open(sys.argv[1])); root = pathlib.Path(sys.argv[3]); seen = sum((root / pathlib.Path(t['run_dir']).relative_to(data['campaign_dir']) / 'outcome.json').is_file() for t in data['tasks']); pathlib.Path(sys.argv[2], 'seen.txt').write_text(f\"{seen} {len(data['tasks'])}\")",
+  "${tasks_json}", "${postprocess_dir}", "${campaign_dir}",
 ]
 time_limit_minutes = 3
 

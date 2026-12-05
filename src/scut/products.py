@@ -225,12 +225,23 @@ def read_campaign(tasks_path: Path) -> TasksFile:
 
     A campaign run at one site is often analysed at another: the numbered dir
     is copied over, and the paths it recorded (``run_dir``) point into a
-    machine that is not this one.  Every run dir lies under the numbered dir
-    it was built in (``campaign_dir``), so it is found again relative to
-    `tasks_path`.  In memory only: for readers (``status``, ``collect``),
-    never for a writer, which must keep the paths its runs write to.
+    machine that is not this one.  See `rebase_run_dirs`.  In memory only: for
+    readers (``status``, ``collect``), never for a writer, which must keep the
+    paths its runs write to.
     """
     data: TasksFile = json.loads(tasks_path.read_text())
+    return rebase_run_dirs(data, tasks_path)
+
+
+def rebase_run_dirs(data: TasksFile, tasks_path: Path) -> TasksFile:
+    """`data` with every run dir found again relative to `tasks_path`, changed in place.
+
+    Every run dir lies under the numbered dir it was built in (``campaign_dir``),
+    so it is found again under the one that holds `tasks_path` now.  Nothing
+    changes when the campaign has not moved.  A caller that will write `data`
+    back passes a copy: a persisted rebased path would point a later run on the
+    original machine at the wrong place.
+    """
     built_in = data.get("campaign_dir")
     here = tasks_path.parent
     if built_in is None or (Path(built_in).is_dir() and Path(built_in).samefile(here)):
