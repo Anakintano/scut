@@ -120,8 +120,9 @@ summary = true                               # default; false: no summary.json
   `${postprocess_dir}`, since every run of the hook has a directory of its own.
 - Without `[postprocess]`, every campaign still ends with the job, for its `summary.json`:
   every task's `outcome.json` in one file. A script should read that rather than walk the
-  run dirs (one file per task is slow on a cluster filesystem). The job keeps one quota
-  slot; `summary = false` (and no command) turns it off, if the user's quota is tight.
+  run dirs (one file per task is slow on a cluster filesystem), and must not hardcode the
+  cluster's paths: the campaign may be finished elsewhere (`scut agent-help postprocess`).
+  The job keeps one quota slot; `summary = false` (and no command) turns it off, if the user's quota is tight.
 
 ## Checking it
 
