@@ -16,8 +16,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from scut import clock
+from scut import clock, postprocess
 from scut.model import TasksFile
+from scut.products import READERS
 from scut.tui import MIN_INTERVAL
 
 from . import views
@@ -32,7 +33,7 @@ from .model import (
     QueueRow,
     Snapshot,
 )
-from .outcomes import READERS, OutcomeCache, OutcomeReader
+from .outcomes import OutcomeCache, OutcomeReader
 
 SQUEUE_FORMAT = "%i|%T|%r|%N|%M"
 SACCT_FIELDS = ("JobID", "State", "NodeList", "Elapsed", "ExitCode")
@@ -131,6 +132,9 @@ class Poller:
         self._data: TasksFile | None = None
         self._stamp: tuple[int, int] | None = None
         self._outcomes = OutcomeCache()
+        self._seeded = False
+        #: How many outcomes the campaign's summary supplied (see `_seed_from_summary`).
+        self.summarised = 0
         self._acct: dict[str, AcctRow] = {}
         self._queue: dict[str, QueueRow] | None = None
         self._queue_at: float | None = None
@@ -209,6 +213,23 @@ class Poller:
                     break
         return self._quota
 
+    def _seed_from_summary(self, data: TasksFile) -> None:
+        """Once per session, take what the newest ``postprocess/<n>/summary.json``
+        holds of the tasks' outcomes (`OutcomeCache.seed`).
+
+        A campaign that has finished then costs two reads (the directory and
+        the file) instead of one per task, which on a busy ``/scratch`` was
+        minutes.  Once only: afterwards the cache has what is settled, and a
+        running campaign has no summary yet.  A campaign with no summary (one
+        from before it existed, or ``summary = false``) is read as always.
+        """
+        if self._seeded:
+            return
+        self._seeded = True
+        summary = postprocess.newest_summary(self.tasks_path)
+        if summary is not None:
+            self.summarised = self._outcomes.seed(data["tasks"], summary)
+
     def refresh(self, progress: Callable[[Snapshot], None] | None = None) -> Snapshot:
         """The campaign now.  With `progress`, partial snapshots (`Snapshot.loading`
         set) go to it while the outcomes are read; see `OutcomeReader`.
@@ -224,15 +245,7 @@ class Poller:
         schedules = _schedules(self.tasks_path) if self.schedules else []
         now = clock.now()
 
-        # TODO(#82): once #82 is merged, every finished campaign has
-        # postprocess/<n>/summary.json, every started task's outcome in one file.
-        # Seed `self._outcomes` from `postprocess.newest_summary(self.tasks_path)`
-        # (each entry via `Summary.outcome_of(task)`, so only for the Slurm job
-        # it was written for) before the reader is made: a finished campaign
-        # then costs two reads instead of one per task.  Trust only the outcomes
-        # it has, not its nulls; an outcome may have appeared since.  #82 also
-        # brings `products.iter_outcomes`, the same read-ahead window as
-        # `OutcomeReader._read_ahead`: keep one of the two.
+        self._seed_from_summary(data)
         reader = OutcomeReader(data["tasks"], self._outcomes, self.monotonic, self.readers)
         for loading in reader:
             if progress is not None:

@@ -47,6 +47,7 @@ finishes or fails without checking, set up :doc:`user/alerts`.
    campaign
    local
    user/index
+   postprocess
    chaining
    timing
    handoff
