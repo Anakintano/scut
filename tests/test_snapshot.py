@@ -602,3 +602,46 @@ def test_arm_is_built_from_the_factors_and_described_as_key_values():
     assert arm.describe() == "solve  seed=1 cmd=a=b+c/d"
     bare = Arm.of(cast("Any", {"program": "solve", "factors": {}}))
     assert str(bare) == bare.describe() == "solve"
+
+
+# A halted run leaves an outcome.json (exit_code None) that stays until the next
+# submission's wrapper starts and clears it.  It must not show a resubmitted task
+# as failed, nor, in `status`'s recorded totals, as pending.
+HALTED_OUTCOME = {"exit_code": None, "signal": None, "halted": True, "produced": False}
+
+
+def _resubmitted_view(queue: dict[str, QueueRow] | None) -> TaskView:
+    return views.task_view(
+        0,
+        task("p/a", status="submitted", job="901_0"),
+        outcome=HALTED_OUTCOME,
+        queue=queue,
+        acct={},
+        local_running={},
+        now=NOW,
+    )
+
+
+def test_resubmitted_task_with_a_halted_outcome_is_not_failed():
+    running = _resubmitted_view({"901_0": QueueRow("RUNNING", "", "cpu-01", "0:10")})
+    queued = _resubmitted_view({"901_0": QueueRow("PENDING", "Priority", "", "0:00")})
+    assert (running.state, running.node) == ("running", "cpu-01")
+    assert queued.state == "queued"
+
+
+def test_halted_outcome_of_a_task_not_in_the_queue_is_pending_not_failed():
+    queues: list[dict[str, QueueRow] | None] = [{}, None]
+    for queue in queues:
+        v = _resubmitted_view(queue)
+        assert (v.state, v.detail) == ("pending", "halted")
+
+
+def test_status_does_not_put_back_a_task_slurm_has_again(tmp_path):
+    from scut import products
+
+    (tmp_path / "outcome.json").write_text(json.dumps(HALTED_OUTCOME))
+    data: Any = {"tasks": [task("p/a", status="submitted", job="901_0", run_dir=str(tmp_path))]}
+    products.reconcile(data, in_flight={"p/a"})
+    assert data["tasks"][0]["status"] == "submitted"
+    products.reconcile(data)
+    assert data["tasks"][0]["status"] == "pending"

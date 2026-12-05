@@ -602,7 +602,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         return text.watch(poller, interval, out=sys.stdout, clear=_can_redraw())
     snap = poller.refresh()
     lines = text.summary(snap)[1:] if snap.started else []
-    return tasks_mod.status(path, json_out=args.json, live=snap.to_json(), live_lines=lines)
+    # Tasks Slurm has again, after a halt: their old halted outcome.json must not
+    # count them as pending in the recorded totals either.
+    in_flight = {v.id for v in snap.tasks if v.state in ("running", "queued")}
+    return tasks_mod.status(
+        path, json_out=args.json, live=snap.to_json(), live_lines=lines, in_flight=in_flight
+    )
 
 
 def _interval(args: argparse.Namespace) -> float:
