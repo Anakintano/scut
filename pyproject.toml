@@ -81,6 +81,7 @@ include = [
     "/rehearsals",
     "/scripts",
     "/CHANGELOG.md",
+    "/CITATION.cff",
     "/CONTRIBUTING.md",
     "/LICENSE",
     "/README.md",
