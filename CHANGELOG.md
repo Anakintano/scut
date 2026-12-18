@@ -6,13 +6,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Versions before 0.8.0 were not published: their history is in git.
 
-## [0.8.0] - unreleased
+## [0.8.0] - 2026-12-18
 
-The first public release, on PyPI as `scut-cli` (the command is `scut`).
-`0.8.0rc1` is the release candidate.
+The first public release, on PyPI as `scut-cli` (the command is `scut`). It has the same
+code as the release candidate `0.8.0rc1`; what it adds is public-facing: the PyPI package,
+the documentation on Read the Docs, and the citation metadata.
 
 ### Added
 
+- Publication: the package on PyPI as `scut-cli`, the documentation on Read the Docs, a
+  `CITATION.cff`, and a Citing section in the README and the docs, pointing to the archived
+  software on 4TU.ResearchData.
 - `scut abort` cancels a campaign's Slurm arrays and records that it was aborted.
 - A `[postprocess]` command runs once a campaign has finished. Every campaign now ends with a
   summary job (`summary.json`), which can be turned off with `[postprocess] summary = false`.
@@ -29,7 +33,7 @@ The first public release, on PyPI as `scut-cli` (the command is `scut`).
 - `scut nodes` derives a task's instance from its id minus the program and variant.
 - Output files of a campaign's runs are read several at a time, one reader per CPU of the job.
 - `scut doctor` is quieter on M3, and shows node kinds only where you may run.
-- Installation is from PyPI; the documentation and the README say how to cite the software.
+- The documentation and the README install from PyPI instead of a git URL.
 
 ### Fixed
 
@@ -39,4 +43,4 @@ The first public release, on PyPI as `scut-cli` (the command is `scut`).
   directories where they now are, instead of finishing with an empty summary and repointing
   `latest` at it.
 
-[0.8.0]: https://github.com/k-sidorov/scut/compare/v0.7.1...HEAD
+[0.8.0]: https://github.com/k-sidorov/scut/compare/v0.7.1...v0.8.0
