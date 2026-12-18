@@ -6,6 +6,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Versions before 0.8.0 were not published: their history is in git.
 
+## [Unreleased]
+
+### Added
+
+- `scut status` says what is happening now, and `scut status --watch` keeps saying it,
+  refreshing in place with a bounded load on Slurm and on the filesystem.
+
 ## [0.8.0] - 2026-12-18
 
 The first public release, on PyPI as `scut-cli` (the command is `scut`). It has the same
@@ -43,4 +50,5 @@ the documentation on Read the Docs, and the citation metadata.
   directories where they now are, instead of finishing with an empty summary and repointing
   `latest` at it.
 
+[Unreleased]: https://github.com/k-sidorov/scut/compare/v0.8.0...HEAD
 [0.8.0]: https://github.com/k-sidorov/scut/compare/v0.7.1...v0.8.0
