@@ -10,10 +10,36 @@ it is not written down anywhere in the tree, and a test fails if it is.
 
 - **A release is an annotated tag on `master`**, and nothing else changes:
   `git tag -a v0.3.0 -m "…" && git push origin v0.3.0`.
-- Tags use the `v` prefix and plain `MAJOR.MINOR.PATCH`.
+- Tags use the `v` prefix and plain `MAJOR.MINOR.PATCH`, or `MAJOR.MINOR.PATCHrcN`
+  for a release candidate (`v0.8.0rc1`; no dash, so that the tag is the version).
 - Feature branches never tag and never bump anything. They get a distinct
   version automatically, e.g. `0.2.1.dev4+g788bee4a0` (4 commits past `v0.2.0`),
   with a `.d<YYYYMMDD>` suffix if built from uncommitted changes.
+
+### Publishing
+
+A pushed tag publishes (`.github/workflows/release.yml`); nobody uploads by hand,
+and there is no API token. The package is `scut-cli` on PyPI, and the command it
+installs is `scut`. The docs are built by Read the Docs from `.readthedocs.yaml`.
+
+1. Move the release's entries in `CHANGELOG.md` under its version, and merge that
+   to `master` with `scripts/check` green.
+2. Tag a release candidate, `git tag -a v0.9.0rc1 -m "…" && git push origin v0.9.0rc1`.
+   It goes to TestPyPI only (the release tag goes there too, before PyPI). Install it in a clean environment
+   (`pip install --index-url https://test.pypi.org/simple/ --extra-index-url
+   https://pypi.org/simple/ scut-cli`), run `scut --help`, and look at the project
+   page. A change after that means a new `rc`; a tag is never moved.
+3. Tag the release, `v0.9.0`, on the same commit. It is uploaded to TestPyPI, and
+   then the `pypi` environment waits for a reviewer to approve the upload to PyPI;
+   look at the TestPyPI page before approving.
+4. Check `pip install scut-cli==0.9.0` in a fresh environment, and that the
+   documentation's `stable` version is the new one.
+5. Deposit the release (its snapshot and the tag) on 4TU.ResearchData, so that the
+   DOI in the README and `CITATION.cff` has a version for it.
+
+PyPI never lets a file be replaced, and a version number can be used once. A mistake
+in a published release is fixed by the next patch version, and the broken one is
+*yanked* on PyPI so that installers skip it.
 
 An editable checkout (`uv sync`, then `uv run scut`) fixes `scut.__version__`
 when it was last synced, so it goes stale as you commit. `scut build`
