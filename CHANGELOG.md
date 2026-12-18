@@ -12,6 +12,9 @@ Versions before 0.8.0 were not published: their history is in git.
 
 - `scut status` says what is happening now, and `scut status --watch` keeps saying it,
   refreshing in place with a bounded load on Slurm and on the filesystem.
+- `scut view` shows one campaign full-screen and live, with every task in a table and
+  operations on a task. It needs Textual, which comes with the optional extra:
+  `uv tool install "scut-cli[tui]"` or `pip install "scut-cli[tui]"`.
 
 ## [0.8.0] - 2026-12-18
 
