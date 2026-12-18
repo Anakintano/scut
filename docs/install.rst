@@ -21,6 +21,21 @@ Do not install the PyPI package named ``scut``: it is an unrelated project.
 (``pip install scut-cli`` works too, inside a virtual environment of your own,
 but ``uv tool`` keeps scut out of the way of your experiments' packages.)
 
+**The full-screen viewer.** ``scut view`` (see :doc:`view`) needs `Textual
+<https://textual.textualize.io/>`__, which is an optional extra, so that the plain
+install stays small and every other command starts fast. To have it, install the
+extra instead of the plain package:
+
+.. code-block:: bash
+
+   uv tool install "scut-cli[tui]"          # instead of the plain install
+   pip install "scut-cli[tui]"              # in your own virtual environment
+
+Without it ``scut view`` says so and stops; ``scut status --watch`` shows the same
+campaign as plain text and needs nothing extra. Install the extra where you look at
+campaigns (a login node, or your own machine for local runs): it is not needed on
+the compute nodes.
+
 To try a change that is not released yet, install from the repository: ``uv
 tool install git+https://github.com/k-sidorov/scut``. If you already have a
 full checkout on the Linux machine, run ``uv tool install .`` from its
