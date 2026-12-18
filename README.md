@@ -79,12 +79,12 @@ If you use scut in published work, please cite the software, until a paper about
 published (this section will then point to the paper). The recommended citation is the
 archived record on 4TU.ResearchData:
 
-> Sidorov, K. (2026). *scut*. 4TU.ResearchData. <https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60>
+> Sidorov, K. (2026). *scut – a command-line tool that turns a TOML experiment description into Slurm job arrays, submits them within quota and records per-run results*. 4TU.ResearchData. <https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60>
 
 ```bibtex
 @software{sidorov_scut,
   author    = {Sidorov, Konstantin},
-  title     = {scut},
+  title     = {scut – a command-line tool that turns a TOML experiment description into Slurm job arrays, submits them within quota and records per-run results},
   year      = {2026},
   publisher = {4TU.ResearchData},
   doi       = {10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60},
@@ -93,8 +93,9 @@ archived record on 4TU.ResearchData:
 ```
 
 That DOI always resolves to the latest version. To cite the exact version you used, take the
-version-specific DOI from the record page (`scut --version` shows which release you have);
-reports of results should name the version either way.
+version-specific DOI from the record page (`scut --version` shows which release you have):
+`0.8.0rc1` is [10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60.v1](https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60.v1). Reports of results should name the version
+either way.
 
 ## Development
 

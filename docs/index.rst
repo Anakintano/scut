@@ -72,4 +72,6 @@ about it is published. The recommended citation is its archived record on
 4TU.ResearchData, `doi:10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60
 <https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60>`__, which
 always resolves to the latest version. To cite the exact version you used, take
-its DOI from the record page; ``scut --version`` shows which release you have.
+its DOI from the record page (``scut --version`` shows which release you have):
+``0.8.0rc1`` is `doi:10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60.v1
+<https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60.v1>`__.
