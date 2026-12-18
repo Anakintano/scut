@@ -3,12 +3,35 @@ name = "scut-cli"
 dynamic = ["version"]             # from git tags via hatch-vcs; see CONTRIBUTING.md
 description = "A tool for researchers whose CV shouldn't read 'expert in sbatch flags.'"
 requires-python = ">=3.11"          # tomllib
+readme = "README.md"                # shown on PyPI: its links must be absolute
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Konstantin Sidorov" }]
+keywords = ["slurm", "hpc", "experiments", "job-arrays", "benchmarking", "reproducibility"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Distributed Computing",
+]
 dependencies = [
     "loguru>=0.7",
     "submitit>=1.5",
 ]
+
+[project.urls]
+Documentation = "https://scut-cli.readthedocs.io/"
+Repository = "https://github.com/k-sidorov/scut"
+Issues = "https://github.com/k-sidorov/scut/issues"
+Changelog = "https://github.com/k-sidorov/scut/blob/master/CHANGELOG.md"
+Citation = "https://doi.org/10.4121/0bf0694b-3e80-4718-814b-e2d8606d0d60"
 
 [project.scripts]
 scut = "scut.entry:main"
