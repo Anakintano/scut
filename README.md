@@ -20,36 +20,36 @@ scut doctor                          # what scut makes of this machine; run it f
 
 The package is called `scut-cli` and the command `scut`. Install `scut-cli`, not `scut`: that
 name on PyPI belongs to an unrelated project. scut needs Python 3.11 or newer, and installs
-into your own account, with no root and no system packages; [installing](https://scut-cli.readthedocs.io/en/stable/install.html)
+into your own account, with no root and no system packages; [installing](https://scut.readthedocs.io/en/stable/install.html)
 has the details per cluster (DelftBlue, Monash M3, and what to do if yours is not there).
 
 scut runs on Linux: a cluster's login node, or your own Linux machine for local runs. On
 Windows, use it over ssh on the cluster, and for local runs inside WSL2; why it does not run
-on Windows itself is in [Linux only](https://scut-cli.readthedocs.io/en/stable/linux-only.html).
+on Windows itself is in [Linux only](https://scut.readthedocs.io/en/stable/linux-only.html).
 
 ## Documentation
 
-The documentation is at **<https://scut-cli.readthedocs.io/en/stable/>**; it is built from [`docs/`](https://github.com/k-sidorov/scut/tree/master/docs)
+The documentation is at **<https://scut.readthedocs.io/en/stable/>**; it is built from [`docs/`](https://github.com/k-sidorov/scut/tree/master/docs)
 in this repository. What is where:
 
-- **Getting started**: [installing](https://scut-cli.readthedocs.io/en/stable/install.html) on a cluster or your own machine;
-  [Linux only](https://scut-cli.readthedocs.io/en/stable/linux-only.html), and WSL2 on Windows; [one page per
-  cluster](https://scut-cli.readthedocs.io/en/stable/clusters/index.html) (DelftBlue, Monash M3), and what to do if yours is not
+- **Getting started**: [installing](https://scut.readthedocs.io/en/stable/install.html) on a cluster or your own machine;
+  [Linux only](https://scut.readthedocs.io/en/stable/linux-only.html), and WSL2 on Windows; [one page per
+  cluster](https://scut.readthedocs.io/en/stable/clusters/index.html) (DelftBlue, Monash M3), and what to do if yours is not
   there.
-- **Writing an experiment**: [the config](https://scut-cli.readthedocs.io/en/stable/config.html) (inputs, programs, factors,
-  products); [variables](https://scut-cli.readthedocs.io/en/stable/variables.html) and their values per cluster;
-  [dependencies](https://scut-cli.readthedocs.io/en/stable/dependencies.html), and the halts that keep a campaign on one version;
-  [writing a parser](https://scut-cli.readthedocs.io/en/stable/parsers.html).
-- **Running it**: [a campaign end to end](https://scut-cli.readthedocs.io/en/stable/campaign.html); [running
-  locally](https://scut-cli.readthedocs.io/en/stable/local.html), including a first small campaign, now or at a set time; [your
-  settings and state](https://scut-cli.readthedocs.io/en/stable/user/index.html): alerts (configuring mail, desktop, webhook or
+- **Writing an experiment**: [the config](https://scut.readthedocs.io/en/stable/config.html) (inputs, programs, factors,
+  products); [variables](https://scut.readthedocs.io/en/stable/variables.html) and their values per cluster;
+  [dependencies](https://scut.readthedocs.io/en/stable/dependencies.html), and the halts that keep a campaign on one version;
+  [writing a parser](https://scut.readthedocs.io/en/stable/parsers.html).
+- **Running it**: [a campaign end to end](https://scut.readthedocs.io/en/stable/campaign.html); [running
+  locally](https://scut.readthedocs.io/en/stable/local.html), including a first small campaign, now or at a set time; [your
+  settings and state](https://scut.readthedocs.io/en/stable/user/index.html): alerts (configuring mail, desktop, webhook or
   Slurm notifications in `alerts.toml`) and the registry of campaigns built on a machine;
-  [chaining campaigns](https://scut-cli.readthedocs.io/en/stable/chaining.html) (`collect`, `build --extend`); [timing on mixed
-  CPU types](https://scut-cli.readthedocs.io/en/stable/timing.html); [handing a campaign to someone
-  else](https://scut-cli.readthedocs.io/en/stable/handoff.html); [troubleshooting](https://scut-cli.readthedocs.io/en/stable/troubleshooting.html).
-- **Reference**: [what ends up on disk](https://scut-cli.readthedocs.io/en/stable/on-disk.html); [scut and
-  Slurm](https://scut-cli.readthedocs.io/en/stable/slurm.html); [the CLI](https://scut-cli.readthedocs.io/en/stable/cli.html) (generated from `scut --help`);
-  [the design](https://scut-cli.readthedocs.io/en/stable/design.html); the works the docs cite
+  [chaining campaigns](https://scut.readthedocs.io/en/stable/chaining.html) (`collect`, `build --extend`); [timing on mixed
+  CPU types](https://scut.readthedocs.io/en/stable/timing.html); [handing a campaign to someone
+  else](https://scut.readthedocs.io/en/stable/handoff.html); [troubleshooting](https://scut.readthedocs.io/en/stable/troubleshooting.html).
+- **Reference**: [what ends up on disk](https://scut.readthedocs.io/en/stable/on-disk.html); [scut and
+  Slurm](https://scut.readthedocs.io/en/stable/slurm.html); [the CLI](https://scut.readthedocs.io/en/stable/cli.html) (generated from `scut --help`);
+  [the design](https://scut.readthedocs.io/en/stable/design.html); the works the docs cite
   ([`docs/references.bib`](https://github.com/k-sidorov/scut/blob/master/docs/references.bib)).
 
 AI agents operating scut run `scut agent-help`, the manual versioned with the binary.
@@ -58,7 +58,7 @@ AI agents operating scut run `scut agent-help`, the manual versioned with the bi
 
 The design, and why scut rather than [mzn-bench](https://github.com/MiniZinc/mzn-bench),
 [Row](https://row.readthedocs.io/) or [copperbench](https://github.com/tlyphed/copperbench),
-is in the documentation's [Design](https://scut-cli.readthedocs.io/en/stable/design.html) page. In short, it refuses to get four
+is in the documentation's [Design](https://scut.readthedocs.io/en/stable/design.html) page. In short, it refuses to get four
 things wrong, each of which once cost a real result and each pinned by a test in
 `tests/test_invariants.py`:
 

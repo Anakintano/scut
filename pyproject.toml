@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.urls]
-Documentation = "https://scut-cli.readthedocs.io/"
+Documentation = "https://scut.readthedocs.io/"
 Repository = "https://github.com/k-sidorov/scut"
 Issues = "https://github.com/k-sidorov/scut/issues"
 Changelog = "https://github.com/k-sidorov/scut/blob/master/CHANGELOG.md"

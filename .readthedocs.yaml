@@ -1,4 +1,4 @@
-# Read the Docs builds https://scut-cli.readthedocs.io/ from this file.
+# Read the Docs builds https://scut.readthedocs.io/ from this file.
 # Assembled from Read the Docs' build-customization and config-file pages
 # (read 2026-12-18): `python.install` with `method: uv` runs `uv sync` and
 # respects uv.lock, and `post_checkout` is where their page unshallows a clone.
