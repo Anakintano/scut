@@ -70,6 +70,21 @@ def test_no_static_version_in_src():
     )
 
 
+def test_sdist_lists_what_it_ships():
+    """The sdist is an allowlist: hatch's default would take any untracked file.
+
+    PyPI cannot replace an uploaded file, so a stray tarball or a local note in
+    the working directory must not be able to reach it.
+    """
+    sdist = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["hatch"]["build"][
+        "targets"
+    ]["sdist"]
+    assert "/src" in sdist["include"], "the sdist must ship the package"
+    assert "/LICENSE" in sdist["include"], "the sdist must ship the licence"
+    for local_notes in ("/docs/specs", "/docs/evaluations"):
+        assert local_notes in sdist["exclude"], f"{local_notes} is local, not for PyPI"
+
+
 def test_build_records_source_commit(tmp_path):
     """An editable checkout records the commit that built the campaign."""
     describe = subprocess.run(

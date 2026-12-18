@@ -44,6 +44,27 @@ version-file = "src/scut/_version.py"   # generated at build time; gitignored
 [tool.hatch.build.targets.wheel]
 packages = ["src/scut"]
 
+[tool.hatch.build.targets.sdist]
+# Hatch's default is "everything git does not ignore", which also takes
+# untracked files, so a stray rehearsal tarball or local notes in the working
+# directory would be published (a 0.7.2.dev build once did). PyPI cannot
+# replace a file once uploaded, so list what belongs: pyproject.toml itself is
+# always included.
+include = [
+    "/src",
+    "/tests",
+    "/docs",
+    "/examples",
+    "/rehearsals",
+    "/scripts",
+    "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
+    "/LICENSE",
+    "/README.md",
+]
+# Local working notes under docs/ (see docs/conf.py's exclude_patterns).
+exclude = ["/docs/specs", "/docs/evaluations", "/docs/_build"]
+
 [tool.uv]
 # Rebuild a local (non-editable) install when the commit or tags move, not just
 # when pyproject.toml does -- otherwise the cached wheel keeps the old version.
