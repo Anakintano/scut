@@ -1,6 +1,7 @@
 # Publishing is a pushed tag and nothing else:
 #   v0.8.0rc1  ->  TestPyPI only (a dry run of the real thing)
-#   v0.8.0     ->  PyPI, after a reviewer approves the `pypi` environment
+#   v0.8.0     ->  TestPyPI, then PyPI once a reviewer approves the `pypi`
+#                  environment (so the files can be looked at on TestPyPI first)
 # Both publish through PyPI "trusted publishing" (OpenID Connect): there is no
 # API token anywhere, not in this repository and not in its secrets. The
 # publishers are registered on pypi.org and test.pypi.org with this repository,
@@ -47,7 +48,6 @@ jobs:
 
   testpypi:
     needs: build
-    if: needs.build.outputs.final != 'true'
     runs-on: ubuntu-latest
     environment: testpypi
     permissions:
@@ -62,7 +62,8 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   pypi:
-    needs: build
+    # After TestPyPI, so that a release that TestPyPI refuses never reaches PyPI.
+    needs: [build, testpypi]
     if: needs.build.outputs.final == 'true'
     runs-on: ubuntu-latest
     environment: pypi             # protected: a required reviewer approves the upload
