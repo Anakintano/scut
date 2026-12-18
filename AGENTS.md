@@ -165,7 +165,6 @@ tests/
   conftest.py        pins every test to "no Slurm on this machine"
   fixtures/          sleeper (a test program), products, the golden config, Slurm outputs (qos/)
 docs/                the Sphinx site, reStructuredText only; conf.py pins the host
-docs/specs/          design specs; pedantic-toolchain.md explains the tooling
 ```
 
 ## Constraints
