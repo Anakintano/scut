@@ -25,12 +25,13 @@ installs is `scut`. The docs are built by Read the Docs from `.readthedocs.yaml`
 1. Move the release's entries in `CHANGELOG.md` under its version, and merge that
    to `master` with `scripts/check` green.
 2. Tag a release candidate, `git tag -a v0.9.0rc1 -m "…" && git push origin v0.9.0rc1`.
-   It goes to TestPyPI only. Install it in a clean environment
+   It goes to TestPyPI only (the release tag goes there too, before PyPI). Install it in a clean environment
    (`pip install --index-url https://test.pypi.org/simple/ --extra-index-url
    https://pypi.org/simple/ scut-cli`), run `scut --help`, and look at the project
    page. A change after that means a new `rc`; a tag is never moved.
-3. Tag the release, `v0.9.0`, on the same commit. The `pypi` environment waits for
-   a reviewer to approve it, and then the upload happens.
+3. Tag the release, `v0.9.0`, on the same commit. It is uploaded to TestPyPI, and
+   then the `pypi` environment waits for a reviewer to approve the upload to PyPI;
+   look at the TestPyPI page before approving.
 4. Check `pip install scut-cli==0.9.0` in a fresh environment, and that the
    documentation's `stable` version is the new one.
 5. Deposit the release (its snapshot and the tag) on 4TU.ResearchData, so that the
