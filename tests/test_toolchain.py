@@ -70,6 +70,31 @@ def test_no_static_version_in_src():
     )
 
 
+def test_sdist_lists_what_it_ships():
+    """The sdist is an allowlist: hatch's default would take any untracked file.
+
+    PyPI cannot replace an uploaded file, so a stray tarball or a local note in
+    the working directory must not be able to reach it.
+    """
+    sdist = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["hatch"]["build"][
+        "targets"
+    ]["sdist"]
+    assert "/src" in sdist["include"], "the sdist must ship the package"
+    assert "/LICENSE" in sdist["include"], "the sdist must ship the licence"
+    for local_notes in ("/docs/specs", "/docs/evaluations"):
+        assert local_notes in sdist["exclude"], f"{local_notes} is local, not for PyPI"
+
+
+def test_readme_links_are_absolute():
+    """PyPI shows the README away from the repository, so a relative link is dead there."""
+    readme = (REPO / "README.md").read_text()
+    targets = re.findall(r"\]\(([^)\s]+)", readme) + re.findall(
+        r"^\[[^\]]+\]:\s*(\S+)", readme, re.M
+    )
+    relative = [t for t in targets if not t.startswith(("https://", "http://", "#"))]
+    assert not relative, f"README links that break on PyPI: {relative}"
+
+
 def test_build_records_source_commit(tmp_path):
     """An editable checkout records the commit that built the campaign."""
     describe = subprocess.run(
