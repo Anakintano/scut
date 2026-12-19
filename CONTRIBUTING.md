@@ -154,6 +154,11 @@ cannot disturb other rehearsals or anyone's real campaigns:
   and registry entry there, not into the store your installed scut reads. Your
   alert config stays shared, so the rehearsal's push alerts reach you as any
   campaign's do; `scut alerts mute` silences one.
+- **Quiet when it is many**: one rehearsal's campaigns push alerts (and Slurm
+  mail) as any campaign's do, but with several (`--all`, or a PR that changes
+  a few) each campaign is muted (`scut alerts mute`, between build and submit,
+  so nothing pushes before it holds). The alerts are still recorded. Change
+  it with `--alerts` or `--no-alerts`.
 - **Cancelled only by job id**, by you: the script never cancels anything.
 
 `check` makes one `sacct` call, and exits with status 3 ("check again later") if

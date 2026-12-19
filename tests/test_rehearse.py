@@ -60,6 +60,8 @@ class Cluster:
         self.squeue = ""  # stdout of squeue
         self.squeue_rc = 0
         self.comments: list[str] = []
+        self.mute_rc = 0  # what `scut alerts mute` answers
+        self.muted_at_submit: list[bool] = []  # per `scut submit`: was the campaign muted yet?
         #: a campaign built on the ``against`` side is refused, as on a master without the feature
         self.refuse_against = True
         #: whether the campaign the fake scut builds says "good" (check.py's pass condition)
@@ -92,9 +94,13 @@ class Cluster:
             self.comments.append(input_text or "")
             return done()
         if argv[0].endswith("/bin/scut") or argv[:3] == [sys.executable, "-m", "scut.cli"]:
-            assert cwd is not None
             assert env is not None
             self.envs.append(env)
+            if "mute" in argv:
+                if self.mute_rc == 0:
+                    (Path(argv[-1]).parent / "MUTED.json").write_text("{}")
+                return done("", self.mute_rc, "scut: no such command: mute\n")
+            assert cwd is not None
             return self.scut(argv, cwd)
         return rehearse_run(argv, cwd=cwd, env=env, input_text=input_text, timeout=timeout)
 
@@ -110,6 +116,7 @@ class Cluster:
                 json.dumps({"word": word, "tasks": [{"id": "a", "slurm_job_id": None}]})
             )
             return _done(argv, json.dumps({"tasks_path": str(campaign / "tasks.json")}))
+        self.muted_at_submit.append((campaign / "MUTED.json").exists())
         data = json.loads((campaign / "tasks.json").read_text())
         data["tasks"][0]["slurm_job_id"] = "555_0" if side == "pr" else "777_0"
         (campaign / "tasks.json").write_text(json.dumps(data))
@@ -346,3 +353,51 @@ def test_check_runs_check_py_with_the_sides_state_dir(world: Cluster, tmp_path: 
     )
     world.sacct = "555_0|COMPLETED|0:0|0:0|00:00:10\n"
     assert _main(root, "check", "7") == 0
+
+
+def test_alerts_are_on_for_one_rehearsal_and_off_for_several(
+    world: Cluster, tmp_path: Path
+) -> None:
+    assert _main(tmp_path / "one", "submit", "7", "-Dpartition=p", "-Daccount=a") == 0
+    assert world.muted_at_submit == [False]
+    assert not list((tmp_path / "one").rglob("MUTED.json"))
+
+    world.muted_at_submit.clear()
+    assert _main(tmp_path / "all", "submit", "7", "--all", "-Dpartition=p", "-Daccount=a") == 0
+    # Muted between build and submit, so that no job can push before it holds.
+    assert world.muted_at_submit == [True, True]
+
+
+def test_alerts_flags_override_the_default(world: Cluster, tmp_path: Path) -> None:
+    quiet = ["submit", "7", "--no-alerts", "-Dpartition=p", "-Daccount=a"]
+    assert _main(tmp_path / "quiet", *quiet) == 0
+    assert world.muted_at_submit == [True]
+    world.muted_at_submit.clear()
+    loud = ["submit", "7", "--all", "--alerts", "-Dpartition=p", "-Daccount=a"]
+    assert _main(tmp_path / "loud", *loud) == 0
+    assert world.muted_at_submit == [False, False]
+
+
+def test_a_campaign_that_cannot_be_muted_is_not_submitted(world: Cluster, tmp_path: Path) -> None:
+    world.mute_rc = 2
+    assert _main(tmp_path / "r", "submit", "7", "--no-alerts", "-Dpartition=p", "-Daccount=a") == 1
+    assert world.muted_at_submit == []
+    record = rehearse.Record.from_json(
+        (tmp_path / "r" / "7" / "pr" / "feature" / "rehearsal.json").read_text()
+    )
+    assert (record.state, record.job_ids) == ("failed", [])
+    assert "mute" in record.message
+
+
+def test_alerts_are_reported_in_the_summary(
+    world: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _main(tmp_path / "r", "submit", "7", "--all", "-Dpartition=p", "-Daccount=a")
+    assert "alerts off (muted): 2 rehearsals" in capsys.readouterr().out
+
+
+def test_local_mutes_only_when_asked(world: Cluster, tmp_path: Path) -> None:
+    assert _main(tmp_path / "r", "local", "old") == 0
+    assert world.muted_at_submit == [False]
+    assert _main(tmp_path / "r", "local", "old", "--no-alerts") == 0
+    assert world.muted_at_submit == [False, True]

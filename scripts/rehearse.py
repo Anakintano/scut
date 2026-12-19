@@ -293,7 +293,31 @@ def campaign_job_ids(tasks_json: Path) -> list[str]:
     return sorted({str(t["slurm_job_id"]).split("_")[0] for t in tasks if t.get("slurm_job_id")})
 
 
-def submit_one(side: str, sha: str, slug: str, side_dir: Path, defines: list[str]) -> Record:
+def alerts_wanted(flag: bool | None, rehearsals: int) -> bool:
+    """Whether the rehearsal's campaigns may push alerts: as asked, else only for a single one.
+
+    One rehearsal is worth hearing about (its campaign started, finished, halted); all of them
+    at once is dozens of pushes and Slurm mails for one release check.
+    """
+    return flag if flag is not None else rehearsals == 1
+
+
+def mute_failure(scut: list[str], tasks_json: Path, env: dict[str, str]) -> str | None:
+    """Mute the campaign (`scut alerts mute`) -> why not, or None.
+
+    A muted campaign still records its alerts, which some checks read (campaign-started), but
+    pushes none and asks Slurm for no job mail.  It is done between build and submit, so that
+    no job can alert before it holds.  The maintainer's alert config is never touched.
+    """
+    r = run([*scut, "alerts", "mute", str(tasks_json)], env=env)
+    if r.returncode == 0:
+        return None
+    return (r.stderr.strip().splitlines() or ["no message"])[-1]
+
+
+def submit_one(
+    side: str, sha: str, slug: str, side_dir: Path, defines: list[str], *, alerts: bool
+) -> Record:
     """Build and submit one rehearsal with the side's scut, and write its record."""
     here = side_dir / slug
     scut = str(side_dir / "venv" / "bin" / "scut")
@@ -327,6 +351,9 @@ def submit_one(side: str, sha: str, slug: str, side_dir: Path, defines: list[str
         # On the against side a refusal is a result: the feature is not there yet.
         return record("refused" if side == "against" else "failed", "build: " + why[0])
     tasks_json = Path(json.loads(build.stdout)["tasks_path"])
+    if not alerts and (why := mute_failure([scut], tasks_json, env)):
+        # Not submitted: a noisy campaign is what the maintainer asked not to have.
+        return record("failed", f"mute: {why} (this scut cannot mute; pass --alerts to go on)")
     sub = run([scut, "submit", str(tasks_json)], cwd=here, env=env)
     if sub.returncode != 0:
         why = sub.stderr.strip().splitlines()[-1:] or ["no message"]
@@ -343,6 +370,7 @@ def cmd_submit(args: argparse.Namespace) -> int:
     slugs = choose(sha, against or "origin/master", args.only, args.all)
     root = args.root / ref_dirname(args.ref)
     sides = [("pr", sha)] + ([("against", against)] if against else [])
+    alerts = alerts_wanted(args.alerts, len(slugs))
 
     for side, _ in sides:
         for slug in slugs:
@@ -362,7 +390,12 @@ def cmd_submit(args: argparse.Namespace) -> int:
             copy_rehearsal(sha, slug, root / side / slug)
             records.append(
                 submit_one(
-                    side, sha if side == "pr" else against or sha, slug, root / side, args.define
+                    side,
+                    sha if side == "pr" else against or sha,
+                    slug,
+                    root / side,
+                    args.define,
+                    alerts=alerts,
                 )
             )
 
@@ -373,7 +406,9 @@ def cmd_submit(args: argparse.Namespace) -> int:
             else f"{rec.state}: {rec.message}"
         )
         print(f"{rec.side:8} {rec.slug:24} {detail}")
-    print(f"\nWhen the jobs have left the queue:  uv run scripts/rehearse.py check {args.ref}")
+    why = f"{len(slugs)} rehearsal{'s' * (len(slugs) != 1)}"
+    print(f"\nalerts {'on' if alerts else 'off (muted)'}: {why}; --alerts / --no-alerts to change")
+    print(f"When the jobs have left the queue:  uv run scripts/rehearse.py check {args.ref}")
     return 1 if any(r.state == "failed" for r in records) else 0
 
 
@@ -577,6 +612,8 @@ def cmd_local(args: argparse.Namespace) -> int:
         env=env,
     )
     tasks_json = Path(json.loads(build)["tasks_path"])
+    if not alerts_wanted(args.alerts, 1) and (why := mute_failure(scut, tasks_json, env)):
+        raise RehearseError(f"scut alerts mute failed: {why}")
     sub = run([*scut, "submit", "--local", str(tasks_json)], cwd=here, env=env)
     if sub.returncode != 0:
         print(sub.stderr.strip()[-600:], file=sys.stderr)
@@ -624,6 +661,12 @@ def parser() -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help="passed to `scut build` (partition, account)",
     )
+    s.add_argument(
+        "--alerts",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="let the campaigns push alerts and mail (default: only when one rehearsal is run)",
+    )
     s.set_defaults(func=cmd_submit)
 
     c = sub.add_parser(
@@ -642,6 +685,12 @@ def parser() -> argparse.ArgumentParser:
     )
     lo.add_argument("slug")
     lo.add_argument("-D", dest="define", action="append", default=[], metavar="KEY=VALUE")
+    lo.add_argument(
+        "--alerts",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="let the campaigns push alerts and mail (default: on)",
+    )
     lo.set_defaults(func=cmd_local)
     return p
 
