@@ -42,7 +42,9 @@ def main(argv: list[str]) -> int:
     found = f"stdout {out} lines, stderr {err} lines"
     if len(argv) > 2:
         rows = [r.split("|") for r in Path(argv[2]).read_text().splitlines()[1:] if r]
-        states = [r[1] for r in rows if len(r) > 1]
+        # The task's job only: the file also holds the end-of-campaign hook's.
+        job = str(task["slurm_job_id"]).split("_")[0]
+        states = [r[1] for r in rows if len(r) > 1 and r[0].split("_")[0] == job]
         found += ", sacct " + ", ".join(states)
         if states == ["COMPLETED"]:
             problems.append("sacct says COMPLETED: nothing was killed")

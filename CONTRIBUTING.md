@@ -106,8 +106,12 @@ Two files in the PR, under `rehearsals/<slug>/`:
   as `python3 check.py <campaign dir> [<sacct file>]` once the job has left
   the queue. The campaign dir holds `tasks.json`; the sacct file, when given,
   holds the output of
-  `sacct -X -P -j <job> -o JobID,State,ExitCode,DerivedExitCode,Elapsed`
-  (absent for a local run). It prints one line saying what it found, and
+  `sacct -X -P -j <jobs> -o JobID,State,ExitCode,DerivedExitCode,Elapsed`
+  (absent for a local run), for every job of the campaign: the arrays of its
+  tasks and the jobs of its end-of-campaign hook, which every campaign has. A
+  check that judges the tasks' jobs picks them by the `slurm_job_id` of the
+  tasks in `tasks.json`. It prints a line saying what it found (and, if
+  there are several, one per problem), and
   exits 0 if that is what the change should produce, nonzero otherwise. Its
   docstring says what it shows and what it finds on master instead. Like the
   wrapper, it is stdlib-only and runs on Python 3.9.

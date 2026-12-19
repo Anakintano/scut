@@ -432,3 +432,16 @@ def test_check_asks_after_the_hook_jobs_too_and_shows_the_node(
         "555_0|COMPLETED|0:0|0:0|00:00:10",
         "999|COMPLETED|0:0|0:0|00:00:10",
     ]
+
+
+def test_check_shows_every_line_check_py_printed(
+    world: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "r"
+    _main(root, "submit", "7", "-Dpartition=p", "-Daccount=a")
+    (root / "7" / "pr" / "feature" / "check.py").write_text(
+        "print('found two things')\nprint('PROBLEM: one')\nprint('PROBLEM: two')\n"
+    )
+    world.sacct = "555_0|COMPLETED|0:0|0:0|00:00:10\n"
+    assert _main(root, "check", "7") == 0
+    assert "found two things / PROBLEM: one / PROBLEM: two" in capsys.readouterr().out

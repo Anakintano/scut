@@ -508,7 +508,8 @@ def run_check(rec: Record, lines: list[list[str]], root: Path) -> Result:
     said: list[str] = (
         r.stdout.strip().splitlines() or r.stderr.strip().splitlines() or ["no output"]
     )
-    out = said[-1]
+    # All of it: a check that finds several problems prints a line each, after its summary.
+    out = " / ".join(said)[:600]
     return Result(rec.slug, rec.side, summary, out, ok=(r.returncode == 0) == wants_pass)
 
 
