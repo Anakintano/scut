@@ -120,8 +120,10 @@ A rehearsal must be:
 
 - **Minimal.** scut, `bash` and coreutils; no data, no packages, nothing beyond
   the `python3` the wrapper needs. One task, or as few as show the behaviour;
-  1 CPU, about 100 MB, and the shortest time limit that shows it (short jobs
-  get backfilled sooner). The input can be the config itself.
+  1 CPU, about 200 MB, and the shortest time limit that shows it (short jobs
+  get backfilled sooner), but at least 3 minutes: Slurm signals SIGUSR2 90 s
+  before the limit, and a 2-minute job was failed by it at start-up (see
+  `rehearsals/kill-wrapper/sweep.toml`). The input can be the config itself.
 - **Unattended.** The queue can take hours, so no step waits for the job to
   start or times anything by hand: the job triggers what is tested itself (the
   program kills its own wrapper, or sleeps past its limit), and `check.py` only
