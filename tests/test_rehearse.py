@@ -318,3 +318,19 @@ def test_local_runs_the_checkouts_scut_under_its_own_state(
     assert "no sacct" in capsys.readouterr().out
     assert "XDG_STATE_HOME" in world.envs[0]
     assert _main(tmp_path / "r", "local", "nope") == 2
+
+
+@pytest.mark.parametrize(
+    ("origin", "url"),
+    [
+        ("git@github.com:k-sidorov/scut.git", "git+ssh://git@github.com/k-sidorov/scut.git@abc"),
+        (
+            "ssh://git@github.com/k-sidorov/scut.git",
+            "git+ssh://git@github.com/k-sidorov/scut.git@abc",
+        ),
+        ("https://github.com/k-sidorov/scut.git", "git+https://github.com/k-sidorov/scut.git@abc"),
+        ("/srv/origin.git", "git+/srv/origin.git@abc"),
+    ],
+)
+def test_pip_url_turns_an_scp_style_remote_into_a_url(origin: str, url: str) -> None:
+    assert rehearse.pip_url(origin, "abc") == url

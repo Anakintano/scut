@@ -259,6 +259,15 @@ def check_python() -> None:
         )
 
 
+def pip_url(origin: str, sha: str) -> str:
+    """``git+<url>@<sha>`` for uv.  A remote written the scp way (``git@host:owner/repo.git``)
+    is not a URL, and uv refuses ``git+git@host:...``: it must be ``ssh://git@host/owner/repo.git``."""
+    scp = re.fullmatch(r"(?P<user>[^/@:]+@)?(?P<host>[^/:]+):(?P<path>[^/].*)", origin)
+    if "://" not in origin and scp:
+        origin = f"ssh://{scp['user'] or ''}{scp['host']}/{scp['path']}"
+    return f"git+{origin}@{sha}"
+
+
 def prepare_venv(side_dir: Path, sha: str, origin: str) -> Path:
     """Install scut at ``sha`` once.  A venv at another commit is refused, never reinstalled:
     a queued job checks the scut that submitted it, and reinstalling would halt it."""
@@ -273,7 +282,7 @@ def prepare_venv(side_dir: Path, sha: str, origin: str) -> Path:
         return venv
     side_dir.mkdir(parents=True, exist_ok=True)
     run_ok(["uv", "venv", str(venv)], "uv venv")
-    run_ok(["uv", "pip", "install", "--python", str(venv), f"git+{origin}@{sha}"], "uv pip install")
+    run_ok(["uv", "pip", "install", "--python", str(venv), pip_url(origin, sha)], "uv pip install")
     marker.write_text(sha + "\n")
     return venv
 
