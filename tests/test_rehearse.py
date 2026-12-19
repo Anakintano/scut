@@ -334,3 +334,15 @@ def test_local_runs_the_checkouts_scut_under_its_own_state(
 )
 def test_pip_url_turns_an_scp_style_remote_into_a_url(origin: str, url: str) -> None:
     assert rehearse.pip_url(origin, "abc") == url
+
+
+def test_check_runs_check_py_with_the_sides_state_dir(world: Cluster, tmp_path: Path) -> None:
+    """campaign-started's check.py reads the alert store: the side's, not the maintainer's."""
+    root = tmp_path / "r"
+    _main(root, "submit", "7", "-Dpartition=p", "-Daccount=a")
+    (root / "7" / "pr" / "feature" / "check.py").write_text(
+        "import os, sys\n"
+        "sys.exit(0 if os.environ['XDG_STATE_HOME'].endswith('/7/pr/state') else 1)\n"
+    )
+    world.sacct = "555_0|COMPLETED|0:0|0:0|00:00:10\n"
+    assert _main(root, "check", "7") == 0

@@ -429,10 +429,14 @@ def run_check(rec: Record, lines: list[list[str]], root: Path) -> Result:
     sacct_file.write_text(
         SACCT_FIELDS.replace(",", "|") + "\n" + "\n".join("|".join(r) for r in lines) + "\n"
     )
+    # Some checks read the alert store the job's scut wrote into (campaign-started), so they
+    # need the XDG_STATE_HOME the side was submitted with, not the maintainer's own.
+    env = {**os.environ, "XDG_STATE_HOME": str(root / rec.side / "state")}
     try:
         r = run(
             ["python3", "check.py", rec.campaign_dir, "sacct.txt"],
             cwd=here,
+            env=env,
             timeout=CHECK_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
@@ -576,7 +580,12 @@ def cmd_local(args: argparse.Namespace) -> int:
     sub = run([*scut, "submit", "--local", str(tasks_json)], cwd=here, env=env)
     if sub.returncode != 0:
         print(sub.stderr.strip()[-600:], file=sys.stderr)
-    r = run([sys.executable, "check.py", str(tasks_json.parent)], cwd=here, timeout=CHECK_TIMEOUT_S)
+    r = run(
+        [sys.executable, "check.py", str(tasks_json.parent)],
+        cwd=here,
+        env=env,
+        timeout=CHECK_TIMEOUT_S,
+    )
     print(r.stdout.strip() or r.stderr.strip())
     # A rehearsal's tasks may fail on purpose (a killed wrapper), so only check.py decides.
     if r.returncode == 0:
