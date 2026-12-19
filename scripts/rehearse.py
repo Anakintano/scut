@@ -76,6 +76,9 @@ ENDED_STATES = frozenset(
 SACCT_FIELDS = (
     "JobID,State,ExitCode,DerivedExitCode,Elapsed"  # what CONTRIBUTING.md promises check.py
 )
+#: What is asked of sacct: the five fields above, and where the job ran, which is for the table
+#: (a failure on one node type is worth seeing); check.py's file keeps the five it was promised.
+SACCT_QUERY = SACCT_FIELDS + ",NodeList"
 CHECK_TIMEOUT_S = 120
 SACCT_ATTEMPTS = 3
 
@@ -417,7 +420,7 @@ def cmd_submit(args: argparse.Namespace) -> int:
 
 def sacct_rows(ids: list[str]) -> list[list[str]]:
     """One ``sacct`` call for all jobs, asked again if it fails (a node can miss the controller)."""
-    argv = ["sacct", "-X", "-P", "-j", ",".join(ids), "-o", SACCT_FIELDS]
+    argv = ["sacct", "-X", "-P", "-j", ",".join(ids), "-o", SACCT_QUERY]
     for attempt in range(1, SACCT_ATTEMPTS + 1):
         r = run(argv)
         if r.returncode == 0:
@@ -428,8 +431,29 @@ def sacct_rows(ids: list[str]) -> list[list[str]]:
     raise RehearseError("sacct failed; look at its message above, and ask again later")
 
 
+def all_job_ids(rec: Record) -> list[str]:
+    """The campaign's array ids, and the end-of-campaign hook's job ids, which only
+    tasks.json knows: a hook is queued, and replaced, by the campaign's own commands."""
+    if rec.state != "submitted":
+        return []
+    try:
+        runs = json.loads((Path(rec.campaign_dir) / "tasks.json").read_text())
+    except (OSError, ValueError):
+        return rec.job_ids
+    hooks = [str(r["job_id"]) for r in runs.get("postprocess_runs", []) if r.get("job_id")]
+    return rec.job_ids + [h for h in hooks if h not in rec.job_ids]
+
+
 def rows_of(rec: Record, rows: list[list[str]]) -> list[list[str]]:
-    return [r for r in rows if len(r) >= 5 and r[0].split("_")[0] in rec.job_ids]
+    ids = all_job_ids(rec)
+    return [r for r in rows if len(r) >= 5 and r[0].split("_")[0] in ids]
+
+
+def settled(rec: Record, rows: list[list[str]]) -> bool:
+    """Every job of the rehearsal, a hook included, is in sacct and has ended."""
+    lines = rows_of(rec, rows)
+    known = {r[0].split("_")[0] for r in lines}
+    return ended(lines) and set(all_job_ids(rec)) <= known
 
 
 def ended(lines: list[list[str]]) -> bool:
@@ -449,7 +473,9 @@ class Result:
 
 def run_check(rec: Record, lines: list[list[str]], root: Path) -> Result:
     here = root / rec.side / rec.slug
-    summary = "; ".join(f"{r[1]} {r[4]}" for r in lines)
+    summary = "; ".join(
+        f"{r[1]} {r[4]}" + (f" on {r[5]}" if len(r) > 5 and r[5] else "") for r in lines
+    )
     # The PR's side must pass; the other must not (a rehearsal that passes on master tests nothing).
     wants_pass = rec.side == "pr"
     if rec.state != "submitted":
@@ -462,7 +488,7 @@ def run_check(rec: Record, lines: list[list[str]], root: Path) -> Result:
         )
     sacct_file = here / "sacct.txt"
     sacct_file.write_text(
-        SACCT_FIELDS.replace(",", "|") + "\n" + "\n".join("|".join(r) for r in lines) + "\n"
+        SACCT_FIELDS.replace(",", "|") + "\n" + "\n".join("|".join(r[:5]) for r in lines) + "\n"
     )
     # Some checks read the alert store the job's scut wrote into (campaign-started), so they
     # need the XDG_STATE_HOME the side was submitted with, not the maintainer's own.
@@ -504,13 +530,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     records = load_records(root)
     if not records:
         raise RehearseError(f"nothing submitted under {root}")
-    ids = sorted({i for r in records for i in r.job_ids})
+    ids = sorted({i for r in records for i in all_job_ids(r)})
     rows = sacct_rows(ids) if ids else []
-    waiting = [r for r in records if r.state == "submitted" and not ended(rows_of(r, rows))]
+    waiting = [r for r in records if r.state == "submitted" and not settled(r, rows)]
     if waiting:
         for r in waiting:
             states = ", ".join(x[1] for x in rows_of(r, rows)) or "not in sacct yet"
-            print(f"{r.side:8} {r.slug:24} job {', '.join(r.job_ids)}: {states}")
+            print(f"{r.side:8} {r.slug:24} job {', '.join(all_job_ids(r))}: {states}")
         print("\nNot all ended; check again later.")
         return EXIT_NOT_YET
 
@@ -560,7 +586,7 @@ def cmd_clean(args: argparse.Namespace) -> int:
     root = args.root / ref_dirname(args.ref)
     if not root.exists():
         raise RehearseError(f"{root} does not exist")
-    ids = sorted({i for r in load_records(root) for i in r.job_ids})
+    ids = sorted({i for r in load_records(root) for i in all_job_ids(r)})
     queued = still_queued(ids) if ids else []
     if queued:
         print(

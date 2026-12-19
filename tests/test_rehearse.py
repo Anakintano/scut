@@ -60,6 +60,7 @@ class Cluster:
         self.squeue = ""  # stdout of squeue
         self.squeue_rc = 0
         self.comments: list[str] = []
+        self.hook_job = ""  # a campaign's end-of-campaign hook job id, once it has one
         self.mute_rc = 0  # what `scut alerts mute` answers
         self.muted_at_submit: list[bool] = []  # per `scut submit`: was the campaign muted yet?
         #: a campaign built on the ``against`` side is refused, as on a master without the feature
@@ -401,3 +402,33 @@ def test_local_mutes_only_when_asked(world: Cluster, tmp_path: Path) -> None:
     assert world.muted_at_submit == [False]
     assert _main(tmp_path / "r", "local", "old", "--no-alerts") == 0
     assert world.muted_at_submit == [False, True]
+
+
+def test_check_asks_after_the_hook_jobs_too_and_shows_the_node(
+    world: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """postprocess's check.py wants the hook's states in the sacct file; only tasks.json has ids."""
+    root = tmp_path / "r"
+    _main(root, "submit", "7", "-Dpartition=p", "-Daccount=a")
+    tasks_path = root / "7" / "pr" / "feature" / "experiments" / "1" / "tasks.json"
+    data = json.loads(tasks_path.read_text())
+    data["postprocess_runs"] = [{"job_id": "999"}]  # recorded when the hook is queued
+    tasks_path.write_text(json.dumps(data))
+
+    world.sacct = "555_0|COMPLETED|0:0|0:0|00:00:10|cmp1\n"
+    assert _main(root, "check", "7") == rehearse.EXIT_NOT_YET  # the hook is not in sacct yet
+    assert "999" in capsys.readouterr().out
+    world.sacct += "999|RUNNING|0:0|0:0|00:00:10|cmp2\n"
+    assert _main(root, "check", "7") == rehearse.EXIT_NOT_YET
+
+    world.sacct = world.sacct.replace("RUNNING", "COMPLETED")
+    assert _main(root, "check", "7") == 0
+    assert any(c[:6] == ["sacct", "-X", "-P", "-j", "555,999", "-o"] for c in world.calls)
+    assert "COMPLETED 00:00:10 on cmp1; COMPLETED 00:00:10 on cmp2" in capsys.readouterr().out
+    # check.py's file keeps the five fields it was promised, hook included.
+    sacct_txt = (root / "7" / "pr" / "feature" / "sacct.txt").read_text().splitlines()
+    assert sacct_txt == [
+        "JobID|State|ExitCode|DerivedExitCode|Elapsed",
+        "555_0|COMPLETED|0:0|0:0|00:00:10",
+        "999|COMPLETED|0:0|0:0|00:00:10",
+    ]
