@@ -355,3 +355,12 @@ def test_typed_dicts_are_formats_and_dataclasses_are_frozen():
                     mutable.append(f"{rel}:{node.name}")
     assert not typed_dicts, f"TypedDicts outside model.py: {typed_dicts}"
     assert not mutable, f"dataclasses that are not frozen: {mutable}"
+
+
+def test_dead_code_check_is_wired_in_and_counts_only_src():
+    """#89: vulture runs in CI (scripts/check) and in the hooks, over src/ alone,
+    so a function that only tests call is reported instead of kept alive."""
+    config = tomllib.loads((REPO / "pyproject.toml").read_text())
+    assert config["tool"]["vulture"]["paths"] == ["src"]
+    assert "uv run --locked vulture" in (REPO / "scripts/check").read_text()
+    assert "uv run --locked vulture" in (REPO / ".pre-commit-config.yaml").read_text()

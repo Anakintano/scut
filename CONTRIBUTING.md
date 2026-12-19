@@ -51,7 +51,7 @@ therefore also records `scut_source` (`git describe` of the checkout) in
 One command runs everything CI runs:
 
 ```bash
-scripts/check        # uv lock --check, ruff format/check, mypy, pytest + coverage
+scripts/check        # uv lock --check, ruff format/check, mypy, vulture, pytest + coverage
 prek install         # once per clone: the fast parts on every commit
 ```
 
