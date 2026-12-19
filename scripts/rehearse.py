@@ -471,11 +471,21 @@ class Result:
     ok: bool  #: this side did what it should (see ``run_check``)
 
 
+def job_summary(row: list[str]) -> str:
+    """``STATE ELAPSED [(exit code)] [on NODE]`` for a sacct row.  The exit code (``code:signal``)
+    is shown when it is not ``0:0``: it tells a launch failure (0:53), a signal (0:9) and a
+    program's own failure (1:0) apart, which the state alone does not."""
+    text = f"{row[1]} {row[4]}"
+    if row[2] not in ("", "0:0"):
+        text += f" ({row[2]})"
+    if len(row) > 5 and row[5]:
+        text += f" on {row[5]}"
+    return text
+
+
 def run_check(rec: Record, lines: list[list[str]], root: Path) -> Result:
     here = root / rec.side / rec.slug
-    summary = "; ".join(
-        f"{r[1]} {r[4]}" + (f" on {r[5]}" if len(r) > 5 and r[5] else "") for r in lines
-    )
+    summary = "; ".join(job_summary(r) for r in lines)
     # The PR's side must pass; the other must not (a rehearsal that passes on master tests nothing).
     wants_pass = rec.side == "pr"
     if rec.state != "submitted":

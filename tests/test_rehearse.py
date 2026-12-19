@@ -445,3 +445,13 @@ def test_check_shows_every_line_check_py_printed(
     world.sacct = "555_0|COMPLETED|0:0|0:0|00:00:10\n"
     assert _main(root, "check", "7") == 0
     assert "found two things / PROBLEM: one / PROBLEM: two" in capsys.readouterr().out
+
+
+def test_the_table_shows_a_nonzero_exit_code(
+    world: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "r"
+    _main(root, "submit", "7", "-Dpartition=p", "-Daccount=a")
+    world.sacct = "555_0|FAILED|0:53|0:0|00:00:30|cmp231\n"
+    _main(root, "check", "7")
+    assert "FAILED 00:00:30 (0:53) on cmp231" in capsys.readouterr().out
