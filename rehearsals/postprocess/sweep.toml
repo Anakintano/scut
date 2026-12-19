@@ -30,6 +30,11 @@ until python3 -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).g
   fi
   sleep 2
 done
+# A job submitted from inside a Slurm step inherits the step's SLURM_* variables (sbatch
+# propagates them always), among them its CPU binding, which the new job's own srun then
+# cannot satisfy: "CPU binding outside of job step allocation", FAILED in 3 s without
+# running (DelftBlue, cmp266 and cmp231, 2026-12-19).  So submit from a clean environment.
+for v in $(env | sed -n 's/^\(SLURM_[A-Za-z0-9_]*\|SBATCH_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 ${here}/venv/bin/scut submit --postprocess "$tasks" > poke.log 2>&1
 echo "scut submit exited $?" >> poke.log
 sleep 20
