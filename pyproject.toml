@@ -49,6 +49,7 @@ dev = [
     "ruff>=0.13",
     "prek>=0.4",
     "textual>=8.2",
+    "vulture>=2.16",
 ]
 docs = [
     "furo>=2025.12.19",
@@ -141,6 +142,40 @@ ignore = [
 "src/scut/wrap.py" = "py39"
 "src/scut/parsers/*.py" = "py39"
 "examples/**/*.py" = "py39"
+
+[tool.vulture]
+# Dead-code finder (#89). It scans src/ only, so a function called only from
+# tests/ is reported: tests must not keep code alive. Run by scripts/check.
+paths = ["src"]
+min_confidence = 60
+# Every name here is used by something vulture cannot see, and each group says by
+# what. Do not add a name to silence a real finding: delete the code instead.
+ignore_names = [
+    # Textual calls these by naming convention, and reads these class attributes.
+    "compose", "on_*", "action_*", "key_*", "BINDINGS", "CSS_PATH", "TITLE",
+    # Textual widget properties that scut only assigns to.
+    "display", "disabled", "border_title",
+    # Fields of the tasks.json / manifest TypedDicts in model.py: written for the
+    # wrapper, other scut versions and users' scripts to read (see model.py).
+    "last_exit_code", "dependency_changed", "wrapper_python", "wrapper_path",
+    "wrapper_python_version", "config_sha256", "dirty", "diff_sha256",
+    "source_config", "scut_source", "extensions", "campaign_dir",
+    "postprocess_runs", "postprocess_due",
+    # model.py: a member of the enum written to tasks.json, matched by value.
+    "END",
+    # The parser interface: wrap.py (and parsers/*) call these on a user's parser
+    # by name, so a parser module defines them without anyone importing them.
+    "Parser", "on_start", "on_stdout", "on_stderr", "on_exit",
+    # Public API for experiment programs: imported by them, never by scut.
+    "emit_event",
+    # Machine.replaying re-runs `scut doctor` on a report taken elsewhere (#76):
+    # a maintainer's tool, used from tests and by hand.
+    "replaying",
+    # A type alias that only annotations use.
+    "Writer",
+    # sys.dont_write_bytecode is read by the interpreter.
+    "dont_write_bytecode",
+]
 
 [tool.mypy]
 python_version = "3.11"
