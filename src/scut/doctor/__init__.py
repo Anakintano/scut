@@ -47,6 +47,7 @@ from scut._version import __version__
 from scut.markup import Block, Bullets, Cell, Code, Document, Paragraph, Plain, Strong, Table
 from scut.writers import Terminal
 
+from . import local
 from .machine import Machine
 from .queries import (
     SINFO_QUERY,
@@ -190,6 +191,7 @@ def examine(machine: Machine | None = None) -> Report:
     asked = queries()
     findings = [f for q in asked if slurm or not q.needs_slurm for f in q(machine)]
     if not slurm:
+        findings.extend(local.findings(machine))
         return Report(__version__, findings, raw=machine.transcript())
     # The tables, as Slurm printed them.  The queries have already run these
     # commands, and the machine remembers what they printed, so none runs again.
