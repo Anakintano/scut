@@ -333,6 +333,21 @@ def test_local_doctor_unavailable_sources_are_unknown(monkeypatch, capsys, tmp_p
         assert _finding(report, topic)["note"].startswith(f"`{command}` could not be run")
 
 
+def test_a_unit_without_a_cgroup_is_unknown(monkeypatch):
+    # systemctl answers, with nothing, for a unit that is not running.
+    monkeypatch.setattr(os, "getuid", lambda: 1000)
+    _fake(
+        monkeypatch,
+        {
+            ("systemctl", "show", unit, "--property=ControlGroup", "--value"): ""
+            for unit in ("user-1000.slice", "user@1000.service")
+        },
+    )
+    monkeypatch.setattr(host, "has_slurm", lambda: False)
+    found = local.CgroupQuery()(Machine())
+    assert [f.verdict for f in found] == [Verdict.UNKNOWN] * 3
+
+
 def test_the_local_queries_say_nothing_on_a_slurm_host(monkeypatch):
     calls = _fake(monkeypatch)  # a Slurm host
     local_queries = [q for q in doctor.queries() if isinstance(q, local.LocalQuery)]
