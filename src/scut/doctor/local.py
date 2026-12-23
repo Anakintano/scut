@@ -1,18 +1,20 @@
-"""Read-only observations for planning a local run, not for sizing Slurm jobs.
+"""The doctor's queries for planning a local run, not for sizing Slurm jobs.
 
-The CPU count is for this process; load and memory describe the host, not its
-future state or a guarantee that a particular task can use those resources.
+All are read-only, and each says nothing on a Slurm host, where runs are not
+local.  The CPU count is for this process; load and memory describe the host,
+not its future state or a guarantee that a task can use those resources.
 """
 
 from __future__ import annotations
 
 import os
+from abc import abstractmethod
 from pathlib import Path
 
-from scut import host
+from scut import host, systemd
 
-from .machine import Answer, Machine
-from .queries import Finding, Verdict
+from .machine import Answer, Failure, Machine, Timeout
+from .queries import Finding, Query, Verdict
 
 PROC = Path("/proc")
 SYS = Path("/sys")
@@ -32,6 +34,10 @@ def _fields(text: str) -> dict[str, str]:
         if separator:
             fields[key.strip()] = value.strip()
     return fields
+
+
+def _cores() -> int | None:
+    return host.physical_cores(SYS / "devices/system/cpu")
 
 
 def _fact(topic: str, value: str | None, note: str = "") -> Finding:
@@ -99,77 +105,105 @@ def _load(cores: int | None) -> list[Finding]:
     ]
 
 
-def _scheduled(machine: Machine, uid: int) -> list[Finding]:
-    # Query one harmless property; show-environment would include the user's
-    # environment, and the doctor's JSON records the raw output of each command.
-    manager = machine.run(["systemctl", "--user", "show", "--property=Version", "--value"])
-    if isinstance(manager, Answer):
-        reachable = _fact("systemd user manager", "reachable")
-    else:
-        reachable = Finding(
-            "systemd user manager",
-            "unknown",
-            Verdict.UNKNOWN,
-            manager.why(),
-            "check that this shell can reach the user manager before using --at",
-        )
-    linger = (
-        machine.run(["loginctl", "show-user", str(uid), "--property=Linger", "--value"])
-        .text()
-        .strip()
-    )
-    if linger == "no":
-        lingering = Finding(
-            "user lingering",
-            "disabled",
-            Verdict.WARN,
-            "User timers stop at logout.",
-            "run loginctl enable-linger if scheduled runs must survive logout",
-        )
-    else:
-        lingering = _fact("user lingering", "enabled" if linger == "yes" else None)
-    return [reachable, lingering]
+def _lingering(machine: Machine) -> Finding:
+    argv = ["loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"]
+    match machine.run(argv):
+        case Failure() | Timeout() as failed:
+            return Finding("user lingering", "unknown", Verdict.UNKNOWN, failed.why())
+        case Answer(stdout) if stdout.strip() == "no":
+            return Finding(
+                "user lingering",
+                "disabled",
+                Verdict.WARN,
+                "User timers stop at logout.",
+                f"if scheduled runs must survive logout, a human should run "
+                f"`{systemd.enable_linger(machine.user)}` once",
+            )
+        case Answer(stdout):
+            return _fact("user lingering", "enabled" if stdout.strip() == "yes" else None)
 
 
-def _group(machine: Machine, unit: str) -> Path | None:
-    name = (
-        machine.run(["systemctl", "show", unit, "--property=ControlGroup", "--value"])
-        .text()
-        .strip()
-    )
-    path = Path(name)
+def _cgroup_fact(machine: Machine, topic: str, unit: str, file: str, note: str = "") -> Finding:
+    """What `file` says in the cgroup of the systemd unit `unit`."""
+    argv = ["systemctl", "show", unit, "--property=ControlGroup", "--value"]
+    out = machine.run(argv)
+    if not isinstance(out, Answer):
+        return Finding(topic, "unknown", Verdict.UNKNOWN, out.why())
+    path = Path(out.stdout.strip())
     if path.anchor != "/" or path == Path("/") or ".." in path.parts:
-        return None
-    return SYS / "fs/cgroup" / path.relative_to("/")
+        return _fact(topic, None, note)
+    value = _contents(SYS / "fs/cgroup" / path.relative_to("/") / file)
+    return _fact(topic, "none" if value == "" else value, note)
 
 
-def _cgroups(machine: Machine, uid: int) -> list[Finding]:
-    manager = _group(machine, f"user@{uid}.service")
-    user_slice = _group(machine, f"user-{uid}.slice")
-    controllers = _contents(manager / "cgroup.controllers") if manager else None
-    return [
-        _fact("user manager controllers", "none" if controllers == "" else controllers),
-        _fact(
-            "user slice memory.max",
-            _contents(user_slice / "memory.max") if user_slice else None,
-            "Memory ceiling in bytes, or max for no ceiling at this slice.",
-        ),
-        _fact(
-            "user slice cpu.max",
-            _contents(user_slice / "cpu.max") if user_slice else None,
-            "CPU quota and period in microseconds; max means no quota at this slice.",
-        ),
-    ]
+class LocalQuery(Query):
+    """A question about running here, so there is none to ask on a Slurm host."""
+
+    needs_slurm = False
+
+    def __call__(self, machine: Machine) -> list[Finding]:
+        return [] if host.has_slurm() else self.local(machine)
+
+    @abstractmethod
+    def local(self, machine: Machine) -> list[Finding]:
+        """The findings on a host without Slurm."""
 
 
-def findings(machine: Machine) -> list[Finding]:
-    """Read what this machine exposes; missing optional facilities remain unknown."""
-    cores = host.physical_cores(SYS / "devices/system/cpu")
-    uid = os.getuid()
-    return [
-        _processors(cores),
-        _memory(),
-        *_load(cores),
-        *_scheduled(machine, uid),
-        *_cgroups(machine, uid),
-    ]
+class ProcessorQuery(LocalQuery):
+    def local(self, machine: Machine) -> list[Finding]:
+        return [_processors(_cores())]
+
+
+class MemoryQuery(LocalQuery):
+    def local(self, machine: Machine) -> list[Finding]:
+        return [_memory()]
+
+
+class LoadQuery(LocalQuery):
+    def local(self, machine: Machine) -> list[Finding]:
+        return _load(_cores())
+
+
+class UserManagerQuery(LocalQuery):
+    """What `scut submit --local --at` needs: the user manager, and lingering."""
+
+    def local(self, machine: Machine) -> list[Finding]:
+        # Query one harmless property; show-environment would include the user's
+        # environment, and the doctor's JSON records the raw output of each command.
+        out = machine.run(["systemctl", "--user", "show", "--property=Version", "--value"])
+        if isinstance(out, Answer):
+            manager = _fact("systemd user manager", "reachable")
+        else:
+            manager = Finding(
+                "systemd user manager",
+                "unknown",
+                Verdict.UNKNOWN,
+                out.why(),
+                "check that this shell can reach the user manager before using --at",
+            )
+        return [manager, _lingering(machine)]
+
+
+class CgroupQuery(LocalQuery):
+    def local(self, machine: Machine) -> list[Finding]:
+        uid = os.getuid()
+        user_slice = f"user-{uid}.slice"
+        return [
+            _cgroup_fact(
+                machine, "user manager controllers", f"user@{uid}.service", "cgroup.controllers"
+            ),
+            _cgroup_fact(
+                machine,
+                "user slice memory.max",
+                user_slice,
+                "memory.max",
+                "Memory ceiling in bytes, or max for no ceiling at this slice.",
+            ),
+            _cgroup_fact(
+                machine,
+                "user slice cpu.max",
+                user_slice,
+                "cpu.max",
+                "CPU quota and period in microseconds; max means no quota at this slice.",
+            ),
+        ]

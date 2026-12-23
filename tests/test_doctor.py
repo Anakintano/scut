@@ -294,7 +294,7 @@ def test_without_slurm_only_local_facts_are_gathered(monkeypatch, capsys, tmp_pa
     assert report["partitions"] == report["qos"] == report["associations"] == []
     assert cli.main(["doctor", "--json", "--todo"]) == 0
     todo = json.loads(capsys.readouterr().out)["todo"]
-    assert "loginctl enable-linger" in next(
+    assert f"`sudo loginctl enable-linger {Machine().user}`" in next(
         f["remedy"] for f in todo if f["topic"] == "user lingering"
     )
     assert all(f["verdict"] in {"warn", "unknown"} for f in todo)
@@ -323,6 +323,22 @@ def test_local_doctor_unavailable_sources_are_unknown(monkeypatch, capsys, tmp_p
         "user slice cpu.max",
     ):
         assert _finding(report, topic)["verdict"] == "unknown"
+    for topic, command in (
+        ("systemd user manager", "systemctl"),
+        ("user lingering", "loginctl"),
+        ("user manager controllers", "systemctl"),
+        ("user slice memory.max", "systemctl"),
+        ("user slice cpu.max", "systemctl"),
+    ):
+        assert _finding(report, topic)["note"].startswith(f"`{command}` could not be run")
+
+
+def test_the_local_queries_say_nothing_on_a_slurm_host(monkeypatch):
+    calls = _fake(monkeypatch)  # a Slurm host
+    local_queries = [q for q in doctor.queries() if isinstance(q, local.LocalQuery)]
+    assert len(local_queries) == 5
+    assert [f for q in local_queries for f in q(Machine())] == []
+    assert calls == []
 
 
 def test_a_python_below_the_floor_is_reported_not_refused(monkeypatch, capsys):
