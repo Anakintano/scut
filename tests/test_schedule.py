@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -24,6 +24,8 @@ from scut import __version__, cli, clock, host, systemd
 from scut.agents import manual as agent_help
 from scut.alerts import settings
 from scut.config import Refusal, ScutError
+from scut.doctor import local as doctor_local
+from scut.doctor.queries import Finding, Verdict
 from scut.submit import common, local, outcome
 
 SLEEPER = Path(__file__).parent / "fixtures" / "sleeper"
@@ -383,9 +385,8 @@ def test_dry_run_json_changes_nothing(tmp_path, capsys, fake_systemd):
     ("argv", "slurm_host", "named"),
     [
         (["submit", "--at", "+1h"], True, "--at"),  # --at without --local
-        (["submit", "--nice", "10"], True, "--nice"),
-        (["submit", "--nice", "0"], True, "--nice"),
         (["submit", "--jobs", "2"], True, "--jobs"),  # local-only flag for Slurm
+        (["submit", "--background"], True, "--background"),
         (["submit", "--local", "--wake"], False, "--wake"),  # --at-only flag without --at
     ],
 )
@@ -395,6 +396,181 @@ def test_flag_combinations_are_refused(tmp_path, monkeypatch, capsys, argv, slur
     monkeypatch.setattr(host, "has_slurm", lambda: slurm_host)
     assert cli.main([*argv, str(tasks)]) == 1
     assert named in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# --background
+# --------------------------------------------------------------------------
+
+SET_IDLE = [
+    *("systemctl", "--user", "set-property", "--runtime"),
+    *("scutbackground.slice", "CPUWeight=idle"),
+]
+
+
+class ExecedError(Exception):
+    """Raised by the fake ``os.execvp``, which like the real one does not return."""
+
+
+@pytest.fixture
+def background(tmp_path, monkeypatch, fake_systemd):
+    """A machine where ``--background`` works, seen from outside the slice.
+    -> a function that moves this process into the slice."""
+    cgroup = tmp_path / "self-cgroup"
+    base = "0::/user.slice/user-1000.slice/user@1000.service"
+    cgroup.write_text(f"{base}/app.slice/terminal.scope\n")
+    monkeypatch.setattr(systemd, "SELF_CGROUP", cgroup)
+    _controllers(monkeypatch, "cpu memory pids")
+
+    def execvp(file, argv):
+        raise ExecedError(file, argv)
+
+    monkeypatch.setattr(os, "execvp", execvp)
+    return lambda: cgroup.write_text(f"{base}/scutbackground.slice/run-1.scope\n")
+
+
+def _controllers(monkeypatch, value: str) -> None:
+    found = Finding("user manager controllers", value, Verdict.INFO)
+    monkeypatch.setattr(doctor_local, "user_manager_controllers", lambda _machine: found)
+
+
+def _fail_set_property(monkeypatch, fake_systemd) -> None:
+    def run(argv):
+        done = fake_systemd(argv)
+        if "set-property" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "Failed to parse CPUWeight\n")
+        return done
+
+    monkeypatch.setattr(systemd, "_run", run)
+
+
+@pytest.mark.parametrize("extra", [[], ["--postprocess"]])
+def test_background_starts_the_same_command_in_the_slice(
+    tmp_path, monkeypatch, capsys, background, fake_systemd, extra
+):
+    tasks = build_sleeper(tmp_path)
+    monkeypatch.setattr(host, "physical_cores", lambda: 1)
+    capsys.readouterr()
+    argv = ["submit", "--local", str(tasks), "--background", "--jobs", "2", *extra]
+    with pytest.raises(ExecedError) as e:
+        cli.main(argv)
+    systemd_run = ["systemd-run", "--user", "--scope", "--quiet", "--collect"]
+    systemd_run += ["--slice=scutbackground.slice", "--"]
+    assert e.value.args == (
+        "systemd-run",
+        [*systemd_run, sys.executable, "-m", "scut.cli", *argv],
+    )
+    assert SET_IDLE in fake_systemd.calls
+    # Left for the command in the slice, which would otherwise repeat or miss them.
+    assert "physical cores" not in capsys.readouterr().err
+    assert not tasks.with_name("tasks.json.lock").exists()
+
+
+def test_background_keeps_a_dollar_in_a_path(background):
+    with pytest.raises(ExecedError) as e:
+        systemd.enter_background_slice(["submit", "--local", "/data/${x}/tasks.json"])
+    assert "--expand-environment=no" in e.value.args[1]
+
+
+def test_background_without_systemd_run_is_refused(monkeypatch, background):
+    def missing(file, argv):
+        raise FileNotFoundError(2, "No such file or directory", file)
+
+    monkeypatch.setattr(os, "execvp", missing)
+    with pytest.raises(Refusal, match="systemd-run"):
+        systemd.enter_background_slice(["submit"])
+
+
+def test_background_in_the_slice_runs_and_is_recorded(tmp_path, capsys, background, fake_systemd):
+    tasks = build_sleeper(tmp_path, seconds=0.2, summary=False)
+    background()
+    capsys.readouterr()
+    argv = ["submit", "--local", str(tasks), "--json"]
+    assert cli.main([*argv, "--background", "--limit", "1"]) == 0  # no exec: it would raise
+    assert json.loads(capsys.readouterr().out)["background"] is True
+    assert fake_systemd.calls.count(SET_IDLE) == 1
+    assert [t.get("background") for t in tasks_of(tasks)] == [True, None, None, None]
+
+
+def test_a_rerun_without_background_forgets_it(tmp_path, capsys):
+    tasks = build_sleeper(tmp_path, seconds=0.2, summary=False)
+    data = json.loads(tasks.read_text())
+    data["tasks"][0]["background"] = True  # interrupted in a background run
+    tasks.write_text(json.dumps(data))
+    capsys.readouterr()
+    assert cli.main(["submit", "--local", str(tasks), "--json", "--limit", "1"]) == 0
+    assert "background" not in json.loads(capsys.readouterr().out)
+    assert "background" not in tasks_of(tasks)[0]
+
+
+# "cpuset" is another controller; "unknown" is what the doctor says on cgroup v1.
+@pytest.mark.parametrize("controllers", ["cpuset memory pids", "unknown"])
+@pytest.mark.parametrize("when", [[], ["--at", "+1h"], ["--at", "+1h", "--dry-run"]])
+def test_background_without_the_cpu_controller_is_refused(
+    tmp_path, monkeypatch, capsys, background, fake_systemd, controllers, when
+):
+    tasks = build_sleeper(tmp_path)
+    _controllers(monkeypatch, controllers)
+    capsys.readouterr()
+    assert cli.main(["submit", "--local", str(tasks), "--json", "--background", *when]) == 1
+    refusal = json.loads(capsys.readouterr().out)
+    assert controllers in refusal["error"]
+    assert refusal["remedy"]
+    assert SET_IDLE not in fake_systemd.calls
+    assert not list(systemd.unit_dir().glob("scut-*"))
+
+
+def test_background_is_refused_when_the_weight_cannot_be_set(
+    tmp_path, monkeypatch, capsys, background, fake_systemd
+):
+    tasks = build_sleeper(tmp_path)
+    _fail_set_property(monkeypatch, fake_systemd)
+    capsys.readouterr()
+    assert cli.main(["submit", "--local", str(tasks), "--json", "--background"]) == 1
+    refusal = json.loads(capsys.readouterr().out)
+    assert "Failed to parse CPUWeight" in refusal["error"]
+    assert refusal["remedy"]
+
+
+def test_a_scheduled_background_run_records_its_refusal(
+    tmp_path, monkeypatch, background, fake_systemd
+):
+    """Not `missed`: `schedule list` must say why nothing ran."""
+    tasks = build_sleeper(tmp_path)
+    background()
+    _fail_set_property(monkeypatch, fake_systemd)
+    argv = ["submit", "--local", str(tasks), "--background", "--schedule-id", "scut-test-bg"]
+    assert cli.main(argv) == 1
+    out = json.loads(outcome.path(tasks, "scut-test-bg").read_text())
+    assert out["outcome"] == "failed"
+    assert out["background"] is True
+    assert "Failed to parse CPUWeight" in out["error"]
+    assert all(t["status"] == "pending" for t in tasks_of(tasks))
+
+
+def test_background_is_in_the_units_only_when_asked_for(tmp_path, capsys, background, fake_systemd):
+    tasks = build_sleeper(tmp_path)
+    at = clock.now() + timedelta(hours=1)
+    plain, idle = (
+        systemd.plan(tasks, at=at, until=None, jobs=1, grace=None, wake=False, background=b)
+        for b in (False, True)
+    )
+    assert "background" not in plain
+    assert idle["background"] is True
+    assert "--background" in idle["exec_start"]
+    service = idle["_units"]["service"]
+    assert "Slice=scutbackground.slice" in service.splitlines()
+    # Those are the only two differences.
+    without = service.replace("Slice=scutbackground.slice\n", "").replace(" --background", "")
+    assert without == plain["_units"]["service"]
+    assert idle["_units"]["timer"] == plain["_units"]["timer"]
+    assert fake_systemd.calls == []  # planning, and so --dry-run, sets nothing
+
+    systemd.install(idle)
+    assert SET_IDLE not in fake_systemd.calls  # it would be lost on a reboot before the run
+    capsys.readouterr()
+    assert cli.main(["schedule", "list"]) == 0
+    assert "  background  " in capsys.readouterr().out
 
 
 def _fake_topology(root: Path, siblings: dict[int, str]) -> Path:
@@ -443,60 +619,11 @@ def test_local_run_records_done_failed_and_timestamps(tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["submit", "--local", str(tasks), "--json"]) == 1  # one cell fails
     out = json.loads(capsys.readouterr().out)  # child stdout kept off stdout
-    assert "nice" not in out
-    assert all("nice" not in task for task in tasks_of(tasks))
     assert out["outcome"] == "failed"
     assert (out["done"], out["failed"]) == (3, 1)
     by_id = {t["id"]: t for t in tasks_of(tasks)}
     assert by_id["sleep/arm=y/cases/b"]["status"] == "failed"
     assert all(t["started_at"] and t["finished_at"] for t in by_id.values())
-
-
-@pytest.mark.parametrize("scheduled", [False, True])
-def test_local_task_and_wrapper_use_requested_niceness(tmp_path, capsys, fake_systemd, scheduled):
-    tasks = build_sleeper(tmp_path, summary=False)
-    data = json.loads(tasks.read_text())
-    data["tasks"] = data["tasks"][:1]
-    data["tasks"][0]["command"] = [
-        "python3",
-        "-c",
-        "import json, os; from pathlib import Path; "
-        "(Path(os.environ['EXPERIMENT_RUN_DIR']) / 'priorities.json').write_text(json.dumps(["
-        "os.getpriority(os.PRIO_PROCESS, pid) for pid in (os.getppid(), 0)]))",
-    ]
-    tasks.write_text(json.dumps(data))
-    capsys.readouterr()
-    argv = ["submit", "--local", str(tasks), "--nice", "10", "--json"]
-    inherited = os.getpriority(os.PRIO_PROCESS, 0)
-    expected = max(10, inherited)
-    if scheduled:
-        assert cli.main([*argv, "--at", "+1h"]) == 0
-        plan = json.loads(capsys.readouterr().out)
-        assert cli.main(["schedule", "list"]) == 0
-        assert "nice=10" in capsys.readouterr().out
-        service = (systemd.unit_dir() / (plan["id"] + ".service")).read_text()
-        command = next(
-            line.removeprefix("ExecStart=")
-            for line in service.splitlines()
-            if line.startswith("ExecStart=")
-        )
-        subprocess.run(shlex.split(command), check=True)
-        summary = json.loads(Path(plan["outcome_file"]).read_text())
-    else:
-        assert cli.main(argv) == 0
-        summary = json.loads(capsys.readouterr().out)
-    [task] = tasks_of(tasks)
-    assert json.loads((Path(task["run_dir"]) / "priorities.json").read_text()) == [expected] * 2
-    assert summary["nice"] == task["nice"] == expected
-    assert os.getpriority(os.PRIO_PROCESS, 0) == inherited
-
-
-@pytest.mark.parametrize("value", [-1, 0, 20])
-def test_nice_refuses_before_running(tmp_path, capsys, value):
-    assert cli.main(["submit", "--local", "--nice", str(value), "--json"]) == 1
-    refusal = json.loads(capsys.readouterr().out)
-    assert "1..19" in refusal["error"]
-    assert refusal["remedy"]
 
 
 def test_jobs_run_in_parallel(tmp_path):

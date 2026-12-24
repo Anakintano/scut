@@ -89,13 +89,7 @@ Now
   core slow each other down, so each runs slower and its time is noisier. That is fine
   when runtimes do not matter (generating instances, say); when they are part of the
   result, stay at or below the number of cores the warning names.
-- For preprocessing or other work whose runtime you will not measure, use
-  ``--nice 10`` to let other work take the CPU first. Choose 1 to 19 (higher
-  means lower priority); if the runner is already below that priority, scut
-  keeps it there. Each task's wrapper and its children inherit the setting. It
-  works with ``--at`` as well: ``schedule list`` shows the request and the run's
-  JSON summary and ``tasks.json`` record the effective niceness. Omit the flag
-  for timing comparisons; schedule those for when the machine will be idle.
+- ``--background`` lets other work have the CPU first; see :ref:`below <local-background>`.
 - The order is the campaign's: an input's arms run next to each other, as on Slurm
   (:ref:`invariant 1 <invariants>`).
 - Ctrl-C stops the run the same way a deadline does (below): nothing is lost, and the
@@ -104,6 +98,46 @@ Now
 With a ``[postprocess]`` hook, the run that leaves nothing pending also runs it, at the end
 and under the same lock (:doc:`postprocess`). A run stopped by ``--until``, Ctrl-C or ``--limit``
 does not: the campaign is not finished yet.
+
+.. _local-background:
+
+In the background
+=================
+
+For preprocessing, instance generation, or anything else whose runtime you will not
+measure, on a machine you keep using:
+
+.. code-block:: bash
+
+   scut submit --local --jobs 4 --background                          # now
+   scut submit --local --jobs 4 --background --at 22:00 --until 07:30 # later
+
+The run, with its tasks and the ``[postprocess]`` hook, goes into a systemd slice of its own,
+``scutbackground.slice``, with ``CPUWeight=idle``: it gets CPU time only when nothing beside
+the slice wants it :footcite:p:`systemd-resource-control`. Niceness could not do this:
+under group scheduling it only ranks threads within one group, and a terminal and a
+scheduled run are different groups :footcite:p:`man-sched`.
+
+- **On a busy machine it makes almost no progress**, so ``--until`` may cut it off with
+  little done. The cut-off tasks go back to ``pending`` as usual.
+- **Other work does not keep its full speed.** The slice decides who gets a logical CPU, not
+  what its neighbour does: a task can still run on the second hyperthread of a core you are
+  using, and slow it down. A lower ``--jobs``, which leaves cores free, helps there.
+- **It yields only to work under your systemd user manager**, as desktop applications
+  usually are. An idle weight ranks a slice against its siblings, and an ssh or console login
+  is a ``session-N.scope`` beside the whole user manager, not beside the slice
+  :footcite:p:`systemd-user-service`. Work you run there may not be favoured.
+- **It may end when you log out**, even inside ``tmux`` or ``screen``: the user manager stops
+  shortly after your last session :footcite:p:`systemd-logind-conf`, and the run with it,
+  unless lingering is on (see :ref:`later <local-later>`).
+- Do not use it for a timing comparison; schedule that for when the machine is idle.
+
+It needs cgroup v2, the ``cpu`` controller delegated to your user manager (``scut doctor``
+lists the controllers) and systemd 252 or newer, the first with the idle weight
+:footcite:p:`systemd-news`. Where one is missing the run is refused; it never falls back to normal priority. The run's JSON summary, its tasks in ``tasks.json`` and
+``schedule list`` say ``background``.
+
+.. _local-later:
 
 Later
 =====

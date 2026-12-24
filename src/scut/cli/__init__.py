@@ -294,7 +294,7 @@ def _print_arrays(data: TasksFile) -> None:
         )
 
 
-_LOCAL_ONLY = ("at", "until", "jobs", "nice", "json")
+_LOCAL_ONLY = ("at", "until", "jobs", "background", "json")
 _AT_ONLY = ("catch_up", "wake", "grace", "no_linger_check", "dry_run")
 
 
@@ -303,7 +303,7 @@ def _flag(name: str) -> str:
 
 
 def _used(args: argparse.Namespace, names: Iterable[str]) -> list[str]:
-    return [n for n in names if getattr(args, n) is not None and getattr(args, n) is not False]
+    return [n for n in names if getattr(args, n) not in (None, False)]
 
 
 def _check_slurm_options(args: argparse.Namespace) -> None:
@@ -316,7 +316,7 @@ def _check_slurm_options(args: argparse.Namespace) -> None:
     if used:
         raise Refusal(
             f"{', '.join(map(_flag, used))} only apply with --local",
-            "omit those flags when submitting to Slurm",
+            "omit them: on a cluster, when and where a task runs is Slurm's business",
         )
 
 
@@ -327,12 +327,6 @@ def _check_local_options(args: argparse.Namespace) -> None:
             raise Refusal(f"{', '.join(map(_flag, used))} only apply with --at")
     if (args.jobs or 1) < 1:
         raise Refusal("--jobs must be at least 1")
-    if args.nice is not None and not 1 <= args.nice <= 19:
-        raise Refusal(
-            "--nice must be in 1..19",
-            "omit --nice to keep the current priority; raising priority needs privileges",
-        )
-    _warn_if_jobs_exceed_cores(args.jobs or 1)
     if args.at and args.postprocess:
         raise Refusal(
             "--postprocess is not supported with --at",
@@ -359,12 +353,17 @@ def _warn_if_jobs_exceed_cores(jobs: int) -> None:
 
 
 def cmd_submit(args: argparse.Namespace) -> int:
-    from scut import alerts
+    from scut import alerts, systemd
 
     if not args.local:
         _check_slurm_options(args)
     else:
         _check_local_options(args)
+        if args.background and not args.at:
+            # Starts this command again, in the slice: so before anything that must
+            # happen (a lock) or be said (a warning) only once.
+            systemd.enter_background_slice(args.argv)
+        _warn_if_jobs_exceed_cores(args.jobs or 1)
     if alerts.is_muted(_default_tasks_path(args.tasks_path)):
         # Said every time: a mute that is forgotten is a campaign nobody hears about.
         logger.info(
@@ -392,7 +391,7 @@ def _run_local_now(args: argparse.Namespace, tasks_path: Path) -> int:
         tasks_path,
         limit=args.limit,
         jobs=args.jobs or 1,
-        nice=args.nice,
+        background=args.background,
         until=until,
         not_after=not_after,
         schedule_id=args.schedule_id,
@@ -410,7 +409,13 @@ def _schedule_local(args: argparse.Namespace, tasks_path: Path) -> int:
     until = clock.parse_when(args.until, base=at) if args.until else None
     grace = None if args.catch_up else clock.parse_duration(args.grace or systemd.DEFAULT_GRACE)
     info = systemd.plan(
-        tasks_path, at=at, until=until, jobs=jobs, nice=args.nice, grace=grace, wake=args.wake
+        tasks_path,
+        at=at,
+        until=until,
+        jobs=jobs,
+        grace=grace,
+        wake=args.wake,
+        background=args.background,
     )
     if args.dry_run:
         units = info.pop("_units")
@@ -490,8 +495,8 @@ def cmd_schedule_list(args: argparse.Namespace) -> int:
         return 0
     for s in found:
         counts = "  ".join(f"{k}={v}" for k, v in sorted(s["counts"].items()))
-        if "nice" in s:
-            counts += f"  nice={s['nice']}"
+        if s.get("background"):
+            counts += "  background"
         print(f"{s['state']:<12s} {s['scheduled_for'] or '?':<26s} {s['id']}")
         print(f"{'':12s} {counts}  {s['tasks_path']}")
     return 0
@@ -871,13 +876,13 @@ def _add_submit_parser(sub: Subcommands) -> None:
         "(it is run automatically after new work; this is for a hook that failed)",
     )
     loc = s.add_argument_group("local runs", host.refused_here(needs_slurm=False))
-    loc.add_argument(
-        "--nice",
-        type=int,
-        metavar="N",
-        help="run local tasks at niceness N (1..19), never raising their priority",
-    )
     loc.add_argument("--jobs", type=int, metavar="N", help="tasks at once (default 1)")
+    loc.add_argument(
+        "--background",
+        action="store_true",
+        help="run only on CPU time that other work leaves idle; almost no progress on a busy "
+        "machine, so not for runs whose runtimes matter",
+    )
     loc.add_argument(
         "--until",
         metavar="WHEN",
@@ -1217,7 +1222,9 @@ def _banner(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     args = build_argparser().parse_args(argv)
+    args.argv = argv  # as given, for `systemd.enter_background_slice`
     _setup_logging(args.verbose)
     logger.debug(host.describe())
     try:

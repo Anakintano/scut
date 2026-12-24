@@ -65,9 +65,9 @@ class Task(TypedDict):
     # The history of a run, written by the runners.
     #: When the local runner started and reaped the task's last run (``clock.iso``).
     started_at: NotRequired[str | None]
-    #: Effective niceness of the last explicitly lowered-priority local run.
-    nice: NotRequired[int]
     finished_at: NotRequired[str | None]
+    #: True if the last local run was a ``--background`` one: its time says little.
+    background: NotRequired[bool]
     #: The exit code of the run that settled the task as ``done`` or ``failed``:
     #: the wrapper's under the local runner, ``outcome.json``'s under Slurm
     #: (None there for a run that never exited by itself).
