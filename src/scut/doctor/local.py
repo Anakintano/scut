@@ -136,6 +136,12 @@ def _cgroup_fact(machine: Machine, topic: str, unit: str, file: str, note: str =
     return _fact(topic, "none" if value == "" else value, note)
 
 
+def user_manager_controllers(machine: Machine) -> Finding:
+    """The cgroup v2 controllers the user manager may use; ``--background`` needs ``cpu``."""
+    unit = f"user@{os.getuid()}.service"
+    return _cgroup_fact(machine, "user manager controllers", unit, "cgroup.controllers")
+
+
 class LocalQuery(Query):
     """A question about running here, so there is none to ask on a Slurm host."""
 
@@ -186,12 +192,9 @@ class UserManagerQuery(LocalQuery):
 
 class CgroupQuery(LocalQuery):
     def local(self, machine: Machine) -> list[Finding]:
-        uid = os.getuid()
-        user_slice = f"user-{uid}.slice"
+        user_slice = f"user-{os.getuid()}.slice"
         return [
-            _cgroup_fact(
-                machine, "user manager controllers", f"user@{uid}.service", "cgroup.controllers"
-            ),
+            user_manager_controllers(machine),
             _cgroup_fact(
                 machine,
                 "user slice memory.max",

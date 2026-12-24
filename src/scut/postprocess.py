@@ -183,12 +183,7 @@ def command(table: PostprocessTable, tasks_path: Path, generation: int) -> list[
 
 
 def wrapper_argv(
-    data: TasksFile,
-    tasks_path: Path,
-    generation: int,
-    *,
-    on_this_machine: bool = False,
-    nice: int | None = None,
+    data: TasksFile, tasks_path: Path, generation: int, *, on_this_machine: bool = False
 ) -> list[str]:
     """The exact argv a runner starts for one generation: the wrapper, which
     refuses to start while the campaign is halted, and the hook's command.
@@ -211,7 +206,6 @@ def wrapper_argv(
         python,
         wrapper,
         "run",
-        *(["--nice", str(nice)] if nice is not None else []),
         "--redir",
         "--halt-file",
         str(halt.path(tasks_path).resolve()),

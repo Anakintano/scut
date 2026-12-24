@@ -12,6 +12,10 @@ Versions before 0.8.0 were not published: their history is in git.
 
 - On a local host, `scut doctor` reports capacity, scheduling prerequisites and user slice limits.
 
+- `scut submit --local --background`, now or with `--at`, runs a campaign only on CPU time
+  that other work leaves idle, for runs whose runtimes do not matter. It needs cgroup v2 and
+  systemd 252, and is refused where it cannot work.
+
 - `scut status` says what is happening now, and `scut status --watch` keeps saying it,
   refreshing in place with a bounded load on Slurm and on the filesystem.
 - `scut view` shows one campaign full-screen and live, with every task in a table and
